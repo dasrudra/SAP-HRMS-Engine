@@ -30,40 +30,39 @@
  * a row is pointless, because the next scan overwrites it.
  *
  * ---------------------------------------------------------------------------
- * TWO ROOTS NOW, AND THAT IS THE ONLY STRUCTURAL CHANGE
+ * WHAT THIS IS FOR TODAY, AND WHAT IT IS FOR LATER
  * ---------------------------------------------------------------------------
  *
- *     TVL-EAS_SOP-Policy-User Guideline/           the library
- *     TVL-EAS_SOP-Policy-User Guideline _Archive/  what it replaced
+ * The LEARN tab already holds Title, Type, Module and Business, because
+ * Learn.gs worked them out when it walked the folder. So import-learn.js
+ * loads those columns as they are, and none of the parsing below runs on
+ * the way in. It would be silly to re-derive what the export already says.
  *
- * `archived` is which of the two a file was found under, and nothing else -
- * see the long note in db/19-learn-archive.sql. So archiving a document is
- * one action and not two: the file moves in Drive, and the next scan agrees.
+ * IT IS HERE FOR THE DAY THE TAB STOPS BEING REFRESHED, which is cutover.
+ * The documents stay in Drive - they are up to 27MB each and Drive serves
+ * them - but the hourly Apps Script scan that keeps the tab current goes
+ * when Apps Script goes. Whatever replaces it has to classify a filename,
+ * and this is that, proved identical to the original over 7,424
+ * comparisons by learn-equivalence-test.js.
  *
- * THE ARCHIVE ROOT IS A SIBLING, NOT A CHILD, and that is not a preference.
- * walk() below takes every non-trashed file under the root it is given and
- * has no skip list - the same as walkLearnFolder - so an _Archive folder
- * inside the live tree would put every superseded SOP straight back into the
- * library, filed as Common with no business.
+ * So it is written, proved and not yet wired in. That is deliberate and is
+ * worth saying out loud, because unused code usually means forgotten code:
+ * this is the half of the port that cannot be written after Learn.gs is
+ * gone, and it costs nothing to carry.
  *
  * ---------------------------------------------------------------------------
- * NOTHING HERE TALKS TO DRIVE
+ * ARCHIVING DOES NOT TOUCH DRIVE
  * ---------------------------------------------------------------------------
  *
- * walk() takes a `lister` - something that, given a folder id, answers with
- * its files and subfolders. api/drive.js supplies the real one. That is not
- * indirection for its own sake: the classification below is the part that
- * can be wrong, it is proved identical to Learn.gs by
- * learn-equivalence-test.js, and a test that needed Google credentials to
- * run would not be run.
+ * `archived` is a column this system owns - see the header of
+ * db/19-learn-archive.sql for what that buys and what it gives up. The
+ * importer below carries it, and archived_at and archived_by, across every
+ * reload BY FILE ID. Without that, refreshing the index would un-archive
+ * every document that had ever been archived.
  */
 
 const db = require('./db');
 const content = require('./content');
-
-
-/** How deep the walk goes. CONFIG.LEARN.MAX_DEPTH. */
-const MAX_DEPTH = 4;
 
 
 /**
@@ -201,20 +200,20 @@ function parseLearnName(filename) {
 
 
 /**
- * One document, from a Drive file and where it was found.
+ * One document's classification, from its name and the folders above it.
  *
  * THE FOLDER DECIDES THE MODULE AND THE BUSINESS, not the filename. trail[0]
  * is the top-level folder, trail[1] the one under it. A file sitting loose
  * in the root has neither, which Learn.gs calls "a real state and not an
  * error".
  */
-function documentFrom(file, trail) {
-  const parsed = parseLearnName(file.name);
-  const mod = trail.length ? learnModule(trail[0]) : null;
-  const biz = trail.length > 1 ? learnBusiness(trail[1]) : '';
+function classify(filename, trail) {
+  const parsed = parseLearnName(filename);
+  const folders = trail || [];
+  const mod = folders.length ? learnModule(folders[0]) : null;
+  const biz = folders.length > 1 ? learnBusiness(folders[1]) : '';
 
   return {
-    id: file.id,
     title: parsed.title,
     type: parsed.type,
     typed: parsed.typed,
@@ -222,154 +221,86 @@ function documentFrom(file, trail) {
     business: biz,
     // What the filename claimed, so a check can compare it with the folder.
     claimed: parsed.biz,
-    kind: content.learnKind(file.mimeType, file.name),
-    bytes: Number(file.size) || 0,
-    updated: file.modifiedTime || null,
-    path: trail.concat([file.name]).join(' / ')
+    kind: content.learnKind('', filename)
   };
 }
 
 
 /**
- * Every document under one root.
+ * Reloads the whole index from an export of the LEARN tab.
  *
- * ITERATIVE RATHER THAN RECURSIVE, which Learn.gs chose for a reason worth
- * keeping even though Node's stack is deeper than Apps Script's: "a folder
- * loop - which a Drive shortcut can make - overflows it with an error that
- * names nothing useful. A queue just stops at the depth cap."
- *
- * @param {Object} lister  { list(folderId) -> { files, folders } }
- * @param {string} rootId
- */
-async function walk(lister, rootId) {
-  const docs = [];
-  let folders = 0;
-
-  const queue = [{ id: rootId, trail: [], depth: 0 }];
-
-  while (queue.length) {
-    const here = queue.shift();
-    folders++;
-
-    const got = await lister.list(here.id);
-
-    (got.files || []).forEach(function (file) {
-      /*
-        Drive keeps a trashed file reachable through its parent folder's
-        iterator. A document somebody deleted last week should not still be
-        on the page.
-      */
-      if (file.trashed) return;
-      docs.push(documentFrom(file, here.trail));
-    });
-
-    if (here.depth >= MAX_DEPTH) continue;
-    (got.folders || []).forEach(function (folder) {
-      if (folder.trashed) return;
-      queue.push({ id: folder.id, trail: here.trail.concat([folder.name]),
-                   depth: here.depth + 1 });
-    });
-  }
-
-  return { docs: docs, folders: folders };
-}
-
-
-/**
- * Reads both roots and rewrites the `learn` table from what it found.
- *
- * WHOLE, IN ONE TRANSACTION, because this is a cache of the folders and a
- * half-written cache is worse than a stale one: a scan that fell over
+ * WHOLE, IN ONE TRANSACTION, because this is a cache of that tab and a
+ * half-written cache is worse than a stale one: a load that fell over
  * between the delete and the insert would leave the Learnings page empty
  * and nothing would say why.
  *
- * `archived_at` and `archived_by` SURVIVE THE REWRITE. They are the only two
- * facts here that Drive does not hold - see db/19-learn-archive.sql - so the
- * rewrite carries them across by file id rather than dropping them. Without
- * that, who archived a document would be forgotten an hour later by the
- * scan that noticed it had been archived.
+ * THE THREE ARCHIVE COLUMNS ARE CARRIED ACROSS BY FILE ID. They are the only
+ * facts here that the export does not hold, and the file id is Drive's own -
+ * rename the document, move it, change its contents, and it does not change.
+ * Without this, every reload would un-archive everything.
  *
- * @param {Object} lister  the Drive lister, or any stand-in
- * @param {Object} roots   { live: folderId, archive: folderId }
+ * @param {Array} rows  { file_id, title, type, module, business, kind,
+ *                        size, updated, path }
  */
-async function scanInto(lister, roots) {
-  const live = roots.live ? await walk(lister, roots.live)
-                          : { docs: [], folders: 0 };
-  const archive = roots.archive ? await walk(lister, roots.archive)
-                                : { docs: [], folders: 0 };
-
-  live.docs.forEach(function (d) { d.archived = false; });
-  archive.docs.forEach(function (d) { d.archived = true; });
-
-  /*
-    A FILE IN BOTH ROOTS IS COUNTED ONCE, as archived. It should not happen -
-    moving a file is not copying it - but a shortcut, or somebody who
-    duplicated rather than moved, can produce it, and the shelf is the safer
-    of the two answers: a document that has been superseded must not go on
-    being served as current because a stray copy was left behind.
-  */
-  const seen = {};
-  const all = [];
-  archive.docs.concat(live.docs).forEach(function (d) {
-    if (seen[d.id]) return;
-    seen[d.id] = true;
-    all.push(d);
-  });
-
+async function loadRows(rows) {
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
 
     const kept = {};
     const was = await client.query(
-      'SELECT file_id, archived_at, archived_by FROM learn');
+      'SELECT file_id, archived, archived_at, archived_by FROM learn');
     was.rows.forEach(function (r) { kept[r.file_id] = r; });
 
     await client.query('DELETE FROM learn');
 
-    for (const d of all) {
-      const before = kept[d.id] || {};
+    let loaded = 0;
+    let stillArchived = 0;
+    for (const row of rows) {
+      const before = kept[row.file_id] || {};
+      const archived = Boolean(before.archived);
+      if (archived) stillArchived++;
+
       await client.query(
         `INSERT INTO learn (file_id, title, type, module, business, kind,
                             size, updated, path, archived, archived_at,
                             archived_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [d.id, d.title, d.type, d.module, d.business, d.kind,
-         content.learnSize(d.bytes), d.updated, d.path, d.archived,
-         d.archived ? (before.archived_at || null) : null,
-         d.archived ? (before.archived_by || '') : '']);
+        [row.file_id, row.title, row.type || '', row.module || '',
+         row.business || '', row.kind || 'file', row.size || '',
+         row.updated || null, row.path || '',
+         archived, before.archived_at || null, before.archived_by || '']);
+      loaded++;
     }
 
     await client.query('COMMIT');
+
+    /*
+      WHAT WENT, AND IT IS WORTH REPORTING. A document that was archived and
+      is no longer in the export has been deleted from Drive, and its row is
+      gone with it - correct, because the Previous Version tab exists so
+      somebody can READ the old document, and a row pointing at a file
+      nobody can open is worse than no row. But it is a thing that happened
+      and the person running the import should be told.
+    */
+    const here = {};
+    rows.forEach(function (r) { here[r.file_id] = true; });
+    const lostArchived = Object.keys(kept).filter(function (id) {
+      return kept[id].archived && !here[id];
+    });
+
+    return { loaded: loaded, archived: stillArchived,
+             lostArchived: lostArchived.length };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;
   } finally {
     client.release();
   }
-
-  return {
-    documents: all.length,
-    live: live.docs.length,
-    archived: archive.docs.length,
-    folders: live.folders + archive.folders,
-    /* What checkLearnFolder reports: the ones the convention did not fit. */
-    untyped: all.filter(function (d) { return !d.typed; }).length,
-    homeless: all.filter(function (d) { return !d.module; }).length,
-    /*
-      A filename that names a business the folder disagrees with. The folder
-      wins - see documentFrom - and the disagreement is worth reporting
-      rather than silently resolving.
-    */
-    disputed: all.filter(function (d) {
-      return d.claimed && d.business && d.claimed !== d.business;
-    }).length
-  };
 }
 
 
 module.exports = {
-  MAX_DEPTH,
   learnFlat, learnTitle, learnModule, learnBusiness, parseLearnName,
-  documentFrom, walk, scanInto
+  classify, loadRows
 };

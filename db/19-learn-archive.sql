@@ -18,45 +18,56 @@
 -- Learnings page grows a Previous Version tab that reads it.
 --
 -- ---------------------------------------------------------------------------
--- THE FOLDER IS STILL THE AUTHORITY, AND THAT DECIDES THE SHAPE OF THIS
+-- ARCHIVED IS A FACT THIS SYSTEM KEEPS, NOT ONE IT READS BACK OFF DRIVE
 -- ---------------------------------------------------------------------------
 --
--- Learn.gs is emphatic about it: the LEARN tab "is a CACHE OF THE FOLDER and
--- is rewritten whole on every scan - editing a cell in it is pointless,
--- because the next scan overwrites it. The folder is the authority."
+-- The first version of this file made `archived` derived: the scanner was to
+-- read two Drive folders and record which one a file was found under, so the
+-- folder stayed the authority exactly as Learn.gs has it.
 --
--- That rule survives here, and it is why `archived` is NOT a flag anybody
--- sets. It records WHICH OF THE TWO DRIVE ROOTS the scanner found the file
--- under:
+-- That is a defensible design and it was the wrong one, because of what it
+-- costs. For the page to move a file in Drive, this system needs its own
+-- Google credential - a Cloud project, a service account, a key file to
+-- protect, and two-step verification turned on for the account that makes
+-- it. All of that to express one bit per document.
 --
---     TVL-EAS_SOP-Policy-User Guideline/           -> archived = false
---     TVL-EAS_SOP-Policy-User Guideline _Archive/  -> archived = true
+-- So the bit lives here. The Archive button sets it, the Previous Version
+-- tab reads it, and nothing has to hold a Google key.
 --
--- Archiving a document is therefore one thing and not two: the file moves in
--- Drive, and the next scan says so. Nothing can get into the state where the
--- database calls a document archived and Drive still has it in the live tree,
--- because the database is not what decides.
---
--- THE ARCHIVE FOLDER IS A SIBLING OF THE LIVE ONE, NOT A CHILD. walkLearnFolder
--- takes every non-trashed file under the root it is given and has no skip
--- list, so an _Archive folder inside the tree would put every superseded SOP
--- back on the shelf it was taken off, filed as Common with no business. A
--- sibling is invisible to the live scan.
+-- WHAT IS GIVEN UP, SAID PLAINLY. Drive no longer knows. Somebody browsing
+-- the Drive folder sees a superseded SOP sitting where it always was, and
+-- only this system knows it has been replaced. That is a real loss and it is
+-- worth less than the setup it saves - the Drive folder is where the team
+-- PUTS documents, and the page is where the team READS them.
 --
 -- ---------------------------------------------------------------------------
--- THE TWO COLUMNS THAT ARE NOT DERIVED
+-- AND IT SURVIVES EVERY RE-IMPORT
 -- ---------------------------------------------------------------------------
 --
--- `archived_at` and `archived_by` cannot be read off Drive - a file's
--- modifiedTime is when its CONTENT last changed, not when somebody shelved
--- it, and Drive does not record who moved a file in a way this can read. The
--- endpoint that performs the move writes them.
+-- `learn` is a cache of the LEARN tab, reloaded whole by import-learn.js in
+-- the way import-objectives.js reloads the objectives. A reload that dropped
+-- these three columns would un-archive every document the next time somebody
+-- refreshed the index - so the importer carries them across BY FILE ID, which
+-- is the primary key and is Drive's own id for the file. Rename the document,
+-- move it, change its contents: the id does not change, and neither does what
+-- this system knows about it.
 --
--- SO THEY CAN BE EMPTY ON AN ARCHIVED ROW, and that is a real state rather
--- than a fault: it means the file was moved in Drive by hand instead of
--- through the button. The page says "archived" either way and only names a
--- person when it knows one. Inventing "unknown" would read as a person.
--- ===========================================================================
+-- A FILE DELETED FROM DRIVE DOES LEAVE. It drops out of the export, so its
+-- row goes and the Previous Version tab loses it. That is correct rather than
+-- unfortunate: the tab exists so somebody can READ the old version, and a row
+-- pointing at a document nobody can open is worse than no row.
+--
+-- ---------------------------------------------------------------------------
+-- THE TWO COLUMNS BESIDE IT
+-- ---------------------------------------------------------------------------
+--
+-- `archived_at` and `archived_by` are written by the endpoint that sets the
+-- flag. They can be empty on an archived row, which is a real state and not a
+-- fault: it means the row was archived before these were recorded, or by
+-- something other than the button. The page says "archived" either way and
+-- only names a person when it knows one. Inventing "unknown" would read as a
+-- person.
+-- ---------------------------------------------------------------------------
 
 BEGIN;
 
@@ -81,12 +92,12 @@ CREATE INDEX IF NOT EXISTS learn_archived_idx ON learn (archived, module, title)
 */
 
 COMMENT ON COLUMN learn.archived IS
-  'Found under the archive root rather than the live one. Derived by the '
-  'scanner from WHICH Drive folder the file is in - never set by hand, '
-  'because the folder is the authority.';
+  'Superseded: shown on the Previous Version tab instead of in the library. '
+  'Set by the Archive button, ADMIN and above, and carried across every '
+  're-import of the index by file id.';
 COMMENT ON COLUMN learn.archived_at IS
-  'When the archive button moved it. Empty when the file was moved in Drive '
-  'by hand, which is a real state and not a fault.';
+  'When it was archived. May be empty on an archived row, which is a real '
+  'state and not a fault - see the header.';
 COMMENT ON COLUMN learn.archived_by IS
   'Employee ID of whoever pressed Archive. Empty for a file moved by hand. '
   'Not a foreign key: removing somebody''s login must not erase what they did.';
@@ -103,8 +114,8 @@ COMMIT;
 --   COMMENT  x3
 --   COMMIT
 --
--- Run this to check, and expect every row to read false until the first scan
--- of the archive folder:
+-- Run this to check, and expect every row to read false until somebody
+-- presses Archive:
 --
 --   SELECT archived, count(*) FROM learn GROUP BY archived;
 -- ---------------------------------------------------------------------------
