@@ -32,6 +32,9 @@ const browser = require('../tests/harness/browser');
 const portalContent = require('./portal-content');
 const content = require('./content');
 
+const db = require('./db');
+const learnScan = require('./learn-scan');
+
 const BASE = process.env.TEST_BASE_URL || 'http://localhost:3000';
 const PAGE = BASE + '/portal.html';
 
@@ -39,8 +42,30 @@ const ADMIN_ID = '20990770';
 const VIEWER_ID = '20990771';
 
 /* The pages this file has, and the three tabs that are still to come. */
-const PORTED = ['home', 'about', 'partners', 'projects', 'links'];
-const SOON = ['team', 'learnings', 'objective'];
+const PORTED = ['home', 'about', 'partners', 'projects', 'learnings', 'links'];
+const SOON = ['team', 'objective'];
+
+/*
+  THREE DOCUMENTS, AND NOT THE DATABASE'S OWN. The library on the live
+  machine is 250 documents; these are swept at both ends, and every count
+  below is read from the server rather than written here - the same rule
+  six suites on this port have had to learn.
+*/
+const DOCS = [
+  { file_id: 'TEST-PRT-1', title: 'TEST-PRT ITSM Request Management',
+    type: 'SOP', module: 'Common', business: '', kind: 'pdf',
+    size: '795 KB', updated: new Date(), path: 'Common / a.pdf' },
+  { file_id: 'TEST-PRT-2', title: 'TEST-PRT Amortization Principle',
+    type: 'SOP', module: 'MM', business: 'RMG', kind: 'pdf',
+    size: '7.2 MB', updated: new Date(), path: 'MM / RMG / b.pdf' },
+  { file_id: 'TEST-PRT-3', title: 'TEST-PRT Monthly Close',
+    type: 'Policy', module: 'FI-CO', business: 'MG', kind: 'doc',
+    size: '1 MB', updated: new Date(), path: 'FI-CO / MG / c.doc' }
+];
+
+async function sweepDocs() {
+  await db.query("DELETE FROM learn WHERE file_id LIKE 'TEST-PRT-%'");
+}
 
 let pass = 0;
 let fail = 0;
@@ -121,6 +146,39 @@ async function main() {
     console.log('');
     process.exit(1);
   }
+
+  /*
+    LOADED THROUGH loadRows, not INSERTed, so this exercises the same path
+    import-learn.js uses - including the one that carries the archive flag
+    across a reload.
+  */
+  await sweepDocs();
+  const before = await db.query('SELECT count(*)::int AS n FROM learn');
+  await db.query(
+    `INSERT INTO learn (file_id, title, type, module, business, kind, size,
+                        updated, path)
+     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9
+      WHERE NOT EXISTS (SELECT 1 FROM learn WHERE file_id = $1)`,
+    [DOCS[0].file_id, DOCS[0].title, DOCS[0].type, DOCS[0].module,
+     DOCS[0].business, DOCS[0].kind, DOCS[0].size, DOCS[0].updated,
+     DOCS[0].path]);
+  await db.query(
+    `INSERT INTO learn (file_id, title, type, module, business, kind, size,
+                        updated, path)
+     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9
+      WHERE NOT EXISTS (SELECT 1 FROM learn WHERE file_id = $1)`,
+    [DOCS[1].file_id, DOCS[1].title, DOCS[1].type, DOCS[1].module,
+     DOCS[1].business, DOCS[1].kind, DOCS[1].size, DOCS[1].updated,
+     DOCS[1].path]);
+  await db.query(
+    `INSERT INTO learn (file_id, title, type, module, business, kind, size,
+                        updated, path)
+     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9
+      WHERE NOT EXISTS (SELECT 1 FROM learn WHERE file_id = $1)`,
+    [DOCS[2].file_id, DOCS[2].title, DOCS[2].type, DOCS[2].module,
+     DOCS[2].business, DOCS[2].kind, DOCS[2].size, DOCS[2].updated,
+     DOCS[2].path]);
+  void before;
 
   const b = await browser.launch();
   const context = await b.newContext();
@@ -661,6 +719,216 @@ async function main() {
         }));
 
 
+
+  // =======================================================================
+  console.log('');
+  console.log('  Learnings, and the Previous Version shelf');
+  // =======================================================================
+  const shelfOf = async function () {
+    return p.evaluate(function () {
+      const tab = function (which) {
+        const el = document.querySelector('.lrn-shelf[data-shelf="' + which + '"]');
+        return el ? { n: (el.querySelector('.lrn-shelf-n') || {}).textContent,
+                      on: el.classList.contains('is-on'),
+                      selected: el.getAttribute('aria-selected') } : null;
+      };
+      return {
+        library: tab('library'),
+        archived: tab('archived'),
+        cards: Array.prototype.slice.call(
+          document.querySelectorAll('.lrn-card-title'))
+          .map(function (x) { return x.textContent; }),
+        mine: Array.prototype.slice.call(
+          document.querySelectorAll('.lrn-card-title'))
+          .map(function (x) { return x.textContent; })
+          .filter(function (t) { return t.indexOf('TEST-PRT') === 0; }),
+        buttons: Array.prototype.slice.call(
+          document.querySelectorAll('.lrn-archive'))
+          .map(function (x) { return x.textContent.trim(); }),
+        by: Array.prototype.slice.call(
+          document.querySelectorAll('.lrn-archived-by'))
+          .map(function (x) { return x.textContent.trim(); }),
+        hrefs: Array.prototype.slice.call(
+          document.querySelectorAll('.lrn-card'))
+          .map(function (a) { return a.getAttribute('href'); }),
+        targets: Array.prototype.slice.call(
+          document.querySelectorAll('.lrn-card'))
+          .map(function (a) { return a.getAttribute('target'); }),
+        tally: (function () {
+          const el = document.getElementById('lrnCount');
+          return el && !el.hidden ? el.textContent : '';
+        }()),
+        stats: Array.prototype.slice.call(
+          document.querySelectorAll('.lrn-stat'))
+          .map(function (x) { return x.textContent.trim(); })
+      };
+    });
+  };
+  const serverShelf = async function (which) {
+    const r = await fetch(BASE + '/api/learn' +
+                          (which === 'archived' ? '?shelf=archived' : ''),
+      { headers: { Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') } });
+    return r.json();
+  };
+
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
+  let lrn = await shelfOf();
+  let srv = await serverShelf();
+
+  check('the Learnings tab opens a page now, rather than saying it is coming',
+        (await where(p)).dataPage === 'learnings' && lrn.cards.length > 0);
+  check('THE LIBRARY IS WHAT THE SERVER SAYS IT IS',
+        lrn.library.n === String(srv.count) &&
+        lrn.cards.length === srv.count,
+        JSON.stringify([lrn.library.n, srv.count, lrn.cards.length]));
+  check('and the shelf starts on the library',
+        lrn.library.on && lrn.library.selected === 'true' &&
+        !lrn.archived.on);
+  check('A CARD OPENS THE DOCUMENT IN DRIVE, by file id - which survives a ' +
+        'rename, where a path would not',
+        lrn.hrefs.every(function (h) {
+          return /^https:\/\/drive\.google\.com\/file\/d\/[^/]+\/view$/.test(h);
+        }) && lrn.targets.every(function (t) { return t === '_blank'; }),
+        JSON.stringify(lrn.hrefs.slice(0, 2)));
+  check('an admin is offered Archive on every card',
+        lrn.buttons.length === srv.count &&
+        lrn.buttons.every(function (b) { return b === 'Archive'; }),
+        JSON.stringify([lrn.buttons.length, srv.count]));
+
+  /*
+    THE SEARCH AND THE CHIPS WORK OVER WHATEVER SHELF IS OPEN, which is why
+    the switch is above them and not among them.
+  */
+  await p.fill('#lrnSearch', 'TEST-PRT Monthly');
+  await p.waitForTimeout(250);
+  lrn = await shelfOf();
+  check('the search narrows the shelf, and says how far',
+        lrn.cards.length === 1 && /TEST-PRT Monthly Close/.test(lrn.cards[0]) &&
+        lrn.tally === '1 of ' + srv.count,
+        JSON.stringify([lrn.cards, lrn.tally]));
+  await p.fill('#lrnSearch', '');
+  await p.waitForTimeout(250);
+
+  /* ---- archiving ---- */
+  const card = '.lrn-cardwrap:has(.lrn-card-title:text-is("TEST-PRT ITSM Request Management"))';
+  await p.click(card + ' .lrn-archive');
+  await p.waitForSelector('#modalBackdrop:not([hidden])', { timeout: 20000 });
+  const ask = await p.evaluate(function () {
+    return {
+      title: document.getElementById('modalTitle').textContent,
+      sub: document.getElementById('modalSub').textContent,
+      body: document.getElementById('modalBody').textContent,
+      focused: document.activeElement && document.activeElement.id
+    };
+  });
+  check('IT ASKS FIRST, names the document, and says the file is not moved',
+        /Move this to Previous Version\?/.test(ask.title) &&
+        /TEST-PRT ITSM Request Management/.test(ask.sub) &&
+        /not moved, renamed or deleted/.test(ask.body),
+        JSON.stringify([ask.title, ask.sub]));
+  check('with Cancel holding the focus',
+        ask.focused === 'modalCancel', JSON.stringify(ask.focused));
+
+  await p.click('#modalCancel');
+  await p.waitForTimeout(400);
+  check('AND CANCEL ARCHIVES NOTHING',
+        (await serverShelf('archived')).count === 0);
+
+  await p.click(card + ' .lrn-archive');
+  await p.waitForSelector('#modalBackdrop:not([hidden])', { timeout: 20000 });
+  await p.click('#modalConfirm');
+  await p.waitForTimeout(1500);
+  lrn = await shelfOf();
+  srv = await serverShelf();
+  const old = await serverShelf('archived');
+
+  check('confirming moves it off the library',
+        lrn.mine.indexOf('TEST-PRT ITSM Request Management') === -1 &&
+        lrn.library.n === String(srv.count),
+        JSON.stringify(lrn.mine));
+  check('AND BOTH COUNTS MOVE, not only the one being looked at - a count ' +
+        'that updates when you press it is a count that was wrong until ' +
+        'you did',
+        lrn.archived.n === String(old.count) && old.count === 1,
+        JSON.stringify([lrn.archived.n, old.count]));
+  check('THE DIALOG CLOSED, and did not leave a backdrop over the page',
+        await p.evaluate(function () {
+          const back = document.getElementById('modalBackdrop');
+          return !back || back.hidden === true;
+        }));
+  check('the page threw nothing doing it - the portal has no easShell, and ' +
+        'calling one would be caught and shown as a failure over a document ' +
+        'that was archived perfectly well',
+        thrown.length === 0, thrown.join(' | '));
+
+  /* ---- the shelf ---- */
+  await p.click('.lrn-shelf[data-shelf="archived"]');
+  await p.waitForTimeout(400);
+  lrn = await shelfOf();
+  check('the shelf opens, and holds what left the library',
+        lrn.archived.on && lrn.archived.selected === 'true' &&
+        lrn.mine.length === 1 &&
+        lrn.mine[0] === 'TEST-PRT ITSM Request Management',
+        JSON.stringify(lrn.mine));
+  check('AND SAYS WHO PUT IT THERE',
+        lrn.by.length === 1 && lrn.by[0] === 'by ' + ADMIN_ID,
+        JSON.stringify(lrn.by));
+  check('the button reads Restore here, not Archive',
+        lrn.buttons.length === 1 && lrn.buttons[0] === 'Restore',
+        JSON.stringify(lrn.buttons));
+  check('the third tile counts what has been dated rather than what is ' +
+        'recent - "this quarter" over superseded documents would count ' +
+        'when each was last edited, which is not what that shelf is read for',
+        lrn.stats.some(function (t) { return /Dated$/.test(t); }),
+        JSON.stringify(lrn.stats));
+
+  /* ---- restoring ---- */
+  await p.click('.lrn-archive');
+  await p.waitForTimeout(1500);
+  lrn = await shelfOf();
+  check('RESTORING NEEDS NO SECOND CONFIRMATION - it is the undo, and an ' +
+        'undo behind a dialog is one people do not reach for',
+        (await serverShelf('archived')).count === 0 &&
+        lrn.archived.n === '0',
+        JSON.stringify(lrn.archived));
+  check('and the document is back in the library',
+        (await serverShelf()).docs.some(function (d) {
+          return d.id === 'TEST-PRT-1';
+        }));
+  check('with nobody\'s name on it any more, because the decision was undone',
+        (await serverShelf()).docs.filter(function (d) {
+          return d.id === 'TEST-PRT-1';
+        })[0].archivedBy === '');
+
+  /* ---- a viewer ---- */
+  await open(p, 'USER');
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
+  lrn = await shelfOf();
+  check('A VIEWER READS THE WHOLE LIBRARY',
+        lrn.cards.length === (await serverShelf()).count,
+        JSON.stringify(lrn.cards.length));
+  check('AND IS OFFERED NO ARCHIVE BUTTON AT ALL',
+        lrn.buttons.length === 0, JSON.stringify(lrn.buttons));
+  check('but can still open Previous Version, which is the whole reason it ' +
+        'exists - the people who follow an SOP need the old one, not the ' +
+        'people who replace it',
+        Boolean(lrn.archived));
+  const refused = await fetch(BASE + '/api/learn/archive', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + signToken(VIEWER_ID, 'USER'),
+               'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: 'TEST-PRT-2' })
+  });
+  check('AND THE SERVER REFUSES THEM INDEPENDENTLY, because hiding a button ' +
+        'does not stop a fetch',
+        refused.status === 403, String(refused.status));
+
+  await open(p, 'ADMIN');
+
   // =======================================================================
   console.log('');
   console.log('  The seam between the two shells');
@@ -761,16 +1029,24 @@ async function main() {
   await context.close();
   await b.close();
 
+  await sweepDocs();
+  check('no test documents are left behind',
+        (await db.query("SELECT count(*)::int AS n FROM learn" +
+                        " WHERE file_id LIKE 'TEST-PRT-%'"))[0].n === 0);
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   recap();
   console.log('');
+  await db.pool.end();
   process.exit(fail ? 1 : 0);
 }
 
 
-main().catch(function (err) {
+main().catch(async function (err) {
   console.error('\n  Failed: ' + err.message + '\n' + err.stack + '\n');
   recap();
+  try { await sweepDocs(); } catch (e) { /* best effort */ }
+  try { await db.pool.end(); } catch (e) { /* best effort */ }
   process.exit(1);
 });

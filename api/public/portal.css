@@ -4539,3 +4539,106 @@
     .bw-disc { width: 86px; height: 86px; }
     .bw-disc svg { width: 34px; height: 34px; }
   }
+
+  /* =========================================================
+     THE TWO SHELVES, AND ARCHIVING
+     =========================================================
+     Added for the Previous Version tab. Everything above this
+     point is ported verbatim from src/PortalStyles.html; this
+     block is the only part of this file that is new, and it is
+     kept at the end so that stays easy to see.
+
+     It borrows rather than invents: the shelf switch is the
+     chip row's shape at a larger size, and the Archive button
+     is the card's own foot type. A new control that looks new
+     reads as a different product bolted on. */
+
+  .lrn-shelves {
+    display: flex; gap: 6px;
+    margin: 0 0 14px;
+  }
+
+  /* A TAB, NOT A CHIP, and bigger than the filters under it on
+     purpose: it chooses which set of documents those filters
+     then work over, and a control that governs another should
+     not be the same size as the one it governs. */
+  .lrn-shelf {
+    appearance: none; border: 1px solid rgba(255,255,255,.22);
+    background: rgba(255,255,255,.07);
+    color: rgba(255,255,255,.78);
+    font: inherit; font-size: 13px; font-weight: 600;
+    padding: 9px 16px; border-radius: 999px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 8px;
+    transition: background .14s ease, border-color .14s ease,
+                color .14s ease;
+  }
+  .lrn-shelf:hover {
+    background: rgba(255,255,255,.13);
+    border-color: rgba(255,255,255,.34);
+    color: #fff;
+  }
+  .lrn-shelf.is-on {
+    background: #fff; border-color: #fff; color: var(--navy-700);
+  }
+  .lrn-shelf:focus-visible {
+    outline: 2px solid #fff; outline-offset: 2px;
+  }
+  .lrn-shelf-n {
+    font-size: 11px; font-weight: 700;
+    padding: 1px 7px; border-radius: 999px;
+    background: rgba(255,255,255,.16); color: inherit;
+  }
+  .lrn-shelf.is-on .lrn-shelf-n {
+    background: var(--blue-050); color: var(--blue-600);
+  }
+
+  /* The card and its button are siblings - a <button> inside an
+     <a> is invalid markup and browsers disagree about which one
+     a click reaches. The wrapper is what holds them together. */
+  .lrn-cardwrap { position: relative; display: flex; }
+  .lrn-cardwrap > .lrn-card { flex: 1 1 auto; }
+
+  /* SUPERSEDED, AND IT SHOULD LOOK IT. Not greyed out - these
+     are readable documents and greying says "disabled" - but
+     dimmer than the library, so the two shelves cannot be
+     confused in a screenshot. */
+  .lrn-cardwrap.is-archived > .lrn-card { opacity: .76; }
+  .lrn-cardwrap.is-archived > .lrn-card:hover { opacity: 1; }
+
+  .lrn-archive {
+    position: absolute; top: 10px; right: 10px;
+    appearance: none; border: 1px solid rgba(255,255,255,.26);
+    background: rgba(12,20,34,.55); color: rgba(255,255,255,.86);
+    font: inherit; font-size: 10.5px; font-weight: 700;
+    letter-spacing: .03em; text-transform: uppercase;
+    padding: 4px 9px; border-radius: 6px; cursor: pointer;
+    opacity: 0;
+    transition: opacity .14s ease, background .14s ease,
+                border-color .14s ease, color .14s ease;
+  }
+  /* SHOWN ON HOVER AND ON FOCUS, and the focus half is not
+     optional: a control that only appears under a mouse cannot
+     be reached by a keyboard at all. */
+  .lrn-cardwrap:hover .lrn-archive,
+  .lrn-archive:focus-visible { opacity: 1; }
+  .lrn-archive:hover {
+    background: var(--blue-500); border-color: var(--blue-500);
+    color: #fff;
+  }
+  .lrn-archive:focus-visible {
+    outline: 2px solid #fff; outline-offset: 2px;
+  }
+  .lrn-archive[disabled] { opacity: .5; cursor: default; }
+
+  .lrn-archived-by {
+    position: absolute; left: 14px; bottom: -16px;
+    font-size: 10.5px; color: rgba(255,255,255,.5);
+  }
+
+  /* On a phone there is no hover, so the button is always
+     there - and the card has room for it because the grid is
+     one column wide. */
+  @media (max-width: 700px) {
+    .lrn-archive { opacity: 1; }
+    .lrn-shelf { padding: 8px 13px; font-size: 12.5px; }
+  }

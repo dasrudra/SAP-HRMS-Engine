@@ -1585,19 +1585,108 @@ app.post('/api/knowledge/delete', requireAuth, async function (req, res) {
 // GET /api/learn - the approved document library.
 // ---------------------------------------------------------------------------
 /*
-  Ported from getLearning [Learn.gs:909]. READ ONLY from the page, and that
-  is correct - "an SOP anybody can edit from a browser is not an SOP."
-  Documents arrive by a folder scan, which this port has not replaced yet.
+  Ported from getLearning [Learn.gs:909]. STILL READ ONLY as far as the
+  documents go, and that is correct - "an SOP anybody can edit from a
+  browser is not an SOP." The documents arrive by an export of the LEARN
+  tab, loaded by import-learn.js.
+
+  ?shelf=archived asks for the Previous Version tab instead of the library.
+  No guard on it: the shelf holds documents that were on the library a
+  moment ago, so somebody who may read one may read the other, and a reader
+  looking for what a process USED to say is the whole reason it exists.
 */
 app.get('/api/learn', requireAuth, async function (req, res) {
   try {
-    const library = await content.readLearn();
+    const library = await content.readLearn({
+      archived: String(req.query.shelf || '') === 'archived'
+    });
     library.ok = true;
+    /*
+      WHETHER THIS PERSON MAY ARCHIVE, sent with the library rather than
+      worked out on the page from the role. The page draws a button from
+      it; the endpoint below refuses regardless of what the page drew.
+    */
+    library.canArchive = rankOf(req.user.role) >= ROLE_RANK.ADMIN;
     res.json(library);
   } catch (err) {
     fail(res, err, 'could not read the library');
   }
 });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/learn/archive - supersede a document, or put one back. ADMINS.
+// ---------------------------------------------------------------------------
+/*
+  THE ONE WRITE ON THIS SCREEN, and it does not touch the document. It moves
+  a card from the library to the Previous Version tab and records who did
+  it; the file in Drive is not renamed, moved or deleted. db/19-learn-archive
+  .sql says what that gives up and why it is worth it.
+
+  REVERSIBLE, AND THAT IS NOT A CONVENIENCE. Archiving the wrong SOP is a
+  mistake somebody will make - the titles are long and four of them start
+  with the same eleven words - and the alternative to a Restore button is an
+  admin editing a row in pgAdmin. `restore: true` puts it back.
+
+  ADMIN AND ABOVE, which is what Rudra asked for: "only admins and me can
+  archive any files". Checked here and not only on the page, because hiding
+  a button does not stop a fetch reaching this.
+*/
+app.post('/api/learn/archive', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const id = String(body.id || '').trim();
+      const restore = body.restore === true;
+
+      if (!id) {
+        return res.status(400).json({ ok: false, error: 'No document named.' });
+      }
+
+      /*
+        ARCHIVED_AT AND ARCHIVED_BY ARE CLEARED ON A RESTORE rather than
+        left behind. A document back in the library carrying the name of
+        whoever once archived it reads as a fact about the document, and it
+        is a fact about a decision that has since been undone.
+      */
+      const got = await db.query(
+        `UPDATE learn
+            SET archived = $2,
+                archived_at = CASE WHEN $2 THEN now() ELSE NULL END,
+                archived_by = CASE WHEN $2 THEN $3 ELSE '' END
+          WHERE file_id = $1
+        RETURNING file_id, title, archived`,
+        [id, !restore, req.user.employeeId]);
+
+      if (!got.length) {
+        /*
+          GONE FROM THE INDEX, not "does not exist". The likeliest cause is
+          that somebody deleted the document from Drive and the index has
+          been reloaded since the page was opened, and "no such document"
+          would send an admin looking for a bug.
+        */
+        return res.status(400).json({
+          ok: false,
+          error: 'That document is no longer in the library. It may have ' +
+                 'been removed from Drive since this page was opened.'
+        });
+      }
+
+      console.log('  ' + (restore ? 'Restored' : 'Archived') + ' "' +
+                  got[0].title + '" by ' + req.user.employeeId);
+
+      res.json({
+        ok: true,
+        id: got[0].file_id,
+        archived: got[0].archived,
+        message: restore
+          ? 'Back in the library.'
+          : 'Moved to Previous Version.'
+      });
+    } catch (err) {
+      fail(res, err, 'could not change that document');
+    }
+  });
 
 
 // ===========================================================================

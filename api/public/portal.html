@@ -43,6 +43,12 @@
 <!-- After app.css, so anything shared resolves the same way and anything
      in the portal's own sheet wins a tie. PortalStyles.html says so too. -->
 <link rel="stylesheet" href="portal.css">
+<!-- confirm() and tell(), shared with the dashboard screens. The
+     Archive button asks before it takes a document out of the
+     library, and this is the same dialog the rest of the system
+     asks with - two ways of asking the same question is how one of
+     them ends up not asking. -->
+<script src="dialog.js"></script>
 <style>
   /* Only while the sign-in card has the screen to itself. */
   .signin { max-width: 400px; margin: 60px auto; }
@@ -162,8 +168,7 @@
         bookmarked ?view=partners still lands here.
       -->
       <button class="portal-tab" data-view="partners">Customers</button>
-      <button class="portal-tab is-soon" data-view="learnings" disabled
-              data-soon="1" title="Learnings is not ported yet">Learnings</button>
+      <button class="portal-tab" data-view="learnings">Learnings</button>
       <button class="portal-tab" data-view="projects">Projects</button>
       <button class="portal-tab is-soon" data-view="objective" disabled
               data-soon="1" title="Objectives is not ported yet">Objective</button>
@@ -556,6 +561,109 @@
       </div>
     </section>
 
+    <section class="view portal-page" id="view-learnings" hidden>
+
+      <!-- ================= THE LIBRARY ================= -->
+      <div class="lrn-library" id="lrnLibrary">
+
+        <div class="lrn-head">
+          <div class="lrn-head-words">
+            <span class="lrn-eyebrow">Learnings</span>
+            <h1 class="lrn-title">Everything we wrote down</h1>
+            <p class="lrn-sub">
+              SOPs, policies, user guidelines and training, for every module
+              EAS runs.
+            </p>
+          </div>
+          <div class="lrn-stats" id="lrnStats"></div>
+        </div>
+
+        <!--
+          ---- THE WAY ACROSS TO KNOWLEDGE SHARE ----
+
+          Above the search box, because it is the other answer to the same
+          question. Somebody arriving here is looking for how to do
+          something; the library has it if it has been written up, and if
+          it has not then a colleague's note is the next best thing. The
+          bar says so before the search that will come back empty.
+
+          IN ITS OWN COLOUR, and that is the point of it rather than
+          decoration: everything on the Learnings page is approved, signed
+          off and named to a convention, and nothing on the other page is.
+          Two pages that look the same would invite somebody to quote a
+          colleague's screenshot as policy.
+        -->
+        <button class="kn-portal" type="button" data-view="knowledge">
+          <span class="kn-portal-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
+                 stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                 stroke-linejoin="round">
+              <path d="M12 7.5c0-1.9-1.8-3-4.5-3S3 5.3 3 5.3v12s1.8-1.3 4.5-1.3
+                       S12 17.1 12 19"/>
+              <path d="M12 7.5c0-1.9 1.8-3 4.5-3S21 5.3 21 5.3v12s-1.8-1.3-4.5-1.3
+                       S12 17.1 12 19"/>
+            </svg>
+          </span>
+          <span class="kn-portal-who">
+            <strong>Knowledge Share portal</strong>
+            <span>What the team has worked out - notes, screenshots and
+                  walkthroughs from colleagues</span>
+          </span>
+          <span class="kn-portal-go" aria-hidden="true">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+                 stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                 stroke-linejoin="round">
+              <path d="M6 3.5L10.5 8 6 12.5"/>
+            </svg>
+          </span>
+        </button>
+
+
+        <!--
+          ---- THE TWO SHELVES ----
+
+          Above the search box and above the chips, because it is not a
+          filter - it chooses which set of documents the filters then work
+          over. A Previous Version chip sitting in the row with SOP and MM
+          would read as "SOP documents AND superseded ones", and somebody
+          would press All expecting it to clear.
+
+          Previous Version is shown to EVERYBODY, not only to the people
+          who can archive. Reading what a process used to say is the whole
+          reason the shelf exists, and it is the people who follow the SOP
+          rather than the people who replace it who need to.
+        -->
+        <div class="lrn-shelves" id="lrnShelves" role="tablist"
+             aria-label="Which documents">
+          <button class="lrn-shelf is-on" type="button" data-shelf="library"
+                  role="tab" aria-selected="true">Library<span
+                  class="lrn-shelf-n" id="lrnShelfLive"></span></button>
+          <button class="lrn-shelf" type="button" data-shelf="archived"
+                  role="tab" aria-selected="false">Previous Version<span
+                  class="lrn-shelf-n" id="lrnShelfOld"></span></button>
+        </div>
+
+        <!--
+          type="search" and not type="text": it gets the clear cross for
+          free, and on a phone the keyboard's return key says Search.
+        -->
+        <div class="lrn-search">
+          <svg viewBox="0 0 16 16" width="16" height="16" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+               aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/>
+          </svg>
+          <input type="search" id="lrnSearch" autocomplete="off"
+                 aria-label="Search the library"
+                 placeholder="Search SOPs, guidelines, policies">
+          <span class="lrn-search-count" id="lrnCount" hidden></span>
+        </div>
+
+        <div class="lrn-chips" id="lrnChips"></div>
+        <div class="lrn-grid" id="lrnGrid"></div>
+      </div>
+    </section>
+
     <!--
       ---- LINKS ----
       Drawn by renderLinks() in App.html, because the addresses live in CONFIG
@@ -584,7 +692,8 @@
   const TOKEN_STORE = 'easToken';
 
   /* Which pages this file actually has, in nav order. */
-  const PAGES = ['home', 'about', 'partners', 'projects', 'links'];
+  const PAGES = ['home', 'about', 'partners', 'projects',
+               'learnings', 'links'];
 
   /*
     THE ONE TAB THAT IS NOT A PAGE. Portal.html: "KPI Engine carries
@@ -626,6 +735,7 @@
   }
 
   const get = function (path) { return api('GET', path); };
+  const post = function (path, body) { return api('POST', path, body || {}); };
 
 
   // =======================================================================
@@ -763,6 +873,7 @@
     } catch (e) { /* a page that cannot rewrite its address still works */ }
 
     window.scrollTo(0, 0);
+    onView(name);
   }
 
   /** Back to the screen before this one, inside the app. */
@@ -803,6 +914,18 @@
    * (undefined) falls back to Home and quietly changes the screen behind
    * the tab it just opened.
    */
+  /*
+    LEARNINGS FETCHES WHEN IT IS OPENED, not at boot. It is two reads of a
+    250-row table and most visits to the portal never go near it; a front
+    door that pays for every page before showing one is a slow front door.
+  */
+  function onView(name) {
+    if (name !== 'learnings') return;
+    if (LEARN.got.library) return;
+    openLearnings();
+  }
+
+
   function wireNavigation() {
     document.querySelectorAll('.portal-tab, .portal-brand, .portal-cta')
       .forEach(function (button) {
@@ -1103,6 +1226,571 @@
   }
 
 
+
+  // =======================================================================
+  // LEARNINGS - the library, and the shelf it was replaced from
+  // =======================================================================
+  //
+  // Ported from renderLearn, renderLearnEmpty, renderLearnStats,
+  // renderLearnChips, renderLearnGrid, learnVisible, learnAccent, learnIcon
+  // and learnGlyph in src/App.html.
+  //
+  // THE READER IS NOT PORTED. The original has a second half: a folder tree
+  // and a Drive preview pane, for somebody who does not know what exists
+  // and walks the tree. A card here opens the document in Drive instead,
+  // which is where it lives - Learn.gs: "the page does not serve a single
+  // byte of any document ... Drive serves the file; this serves the index."
+  // The tree is worth having and is not worth holding this screen up for.
+  //
+  // TWO SHELVES, ONE RENDERER. The library and Previous Version are the
+  // same page over a different set of rows, so they share every line below
+  // and the server answers both from one readLearn(). Two copies would
+  // answer differently the first time one was corrected.
+
+  const LEARN = {
+    shelf: 'library',
+    /* What each shelf last returned, so switching back does not refetch. */
+    got: { library: null, archived: null },
+    q: '',
+    type: '',
+    module: '',
+    biz: '',
+    canArchive: false
+  };
+
+  /* The tile drawings, from App.html, by what sort of file it is. */
+  const LEARN_GLYPH = {
+    // A page with a folded corner and a text block in it.
+    pdf: '<path d="M6 2.5h7l5 5v12a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5 19.5v-15A1.5 1.5 0 0 1 6.5 3z" ' +
+         'fill="currentColor" opacity=".18"/>' +
+         '<path d="M6.5 2.5h7l5 5v12a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5.5 19.5v-15.5A1.5 1.5 0 0 1 7 2.5z"/>' +
+         '<path d="M13.5 2.5v5h5"/>' +
+         '<path d="M8.5 13h7M8.5 16h4.5"/>',
+
+    // A slide on a stand - a deck, not a document.
+    slide: '<rect x="3.5" y="4" width="17" height="11.5" rx="1.5"/>' +
+           '<path d="M12 15.5v4M8.5 19.5h7"/>' +
+           '<path d="M7 11.5l3-3 2.5 2.5L17 7" fill="none"/>',
+
+    // A grid. Nothing else on this page is a grid.
+    sheet: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/>' +
+           '<path d="M3.5 9.5h17M3.5 14.5h17M9.5 4.5v15M15 4.5v15"/>',
+
+    // A page with lines, and no fold - so it is not the PDF at a glance.
+    doc: '<rect x="5" y="2.5" width="14" height="19" rx="1.5"/>' +
+         '<path d="M8.5 7.5h7M8.5 11.5h7M8.5 15.5h4"/>',
+
+    // A play triangle. The one shape nobody has to be taught.
+    video: '<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/>' +
+           '<path d="M10 9.5l5 2.5-5 2.5z" fill="currentColor"/>',
+
+    // A framed picture.
+    image: '<rect x="3" y="4.5" width="18" height="15" rx="2"/>' +
+           '<circle cx="8.5" cy="9.5" r="1.6"/>' +
+           '<path d="M3.5 16.5l5-4.5 4 3.5 3-2.5 5 4"/>',
+
+    file: '<path d="M6.5 2.5h7l5 5v12a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 5.5 19.5v-15.5A1.5 1.5 0 0 1 7 2.5z"/>' +
+          '<path d="M13.5 2.5v5h5"/>'
+  };
+
+  function learnKindName(kind) {
+    return { pdf: 'PDF', video: 'Video', slide: 'Presentation',
+             sheet: 'Spreadsheet', doc: 'Document', image: 'Image' }[kind] ||
+           'File';
+  }
+
+  function learnGlyph(kind) {
+    return '<svg viewBox="0 0 24 24" width="19" height="19" ' +
+        'fill="none" stroke="currentColor" stroke-width="1.6" ' +
+        'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+        (LEARN_GLYPH[kind] || LEARN_GLYPH.file) +
+      '</svg>' +
+      /*
+        Named for anybody who cannot see the glyph. Not a title attribute:
+        the whole card is already a control with its own label, and a
+        tooltip on a decorative tile inside it fights with that one.
+      */
+      '<span class="sr-only">' + escapeHtml(learnKindName(kind)) + '</span>';
+  }
+
+  function learnIcon(kind) {
+    return '<span class="lrn-mark" data-kind="' + escapeHtml(kind) + '">' +
+      learnGlyph(kind) + '</span>';
+  }
+
+  function learnAccent(typeName) {
+    const types = (shelf() && shelf().types) || [];
+    for (let i = 0; i < types.length; i++) {
+      if (types[i].name === typeName) return types[i].accent;
+    }
+    return 3;
+  }
+
+  /** Whichever shelf is open, as the server last sent it. */
+  function shelf() {
+    return LEARN.got[LEARN.shelf];
+  }
+
+
+  async function loadLearn(which) {
+    const want = which || LEARN.shelf;
+    const url = '/api/learn' + (want === 'archived' ? '?shelf=archived' : '');
+    const lib = await get(url);
+    LEARN.got[want] = lib;
+    LEARN.canArchive = Boolean(lib.canArchive);
+    return lib;
+  }
+
+
+  /**
+   * Opens Learnings, fetching whatever it has not got yet.
+   *
+   * BOTH SHELVES ON THE FIRST OPEN, because the switch carries a count on
+   * each and a count that appears a second after the tab does is a count
+   * that moves under the cursor. They are two small reads of one indexed
+   * table.
+   */
+  async function openLearnings() {
+    try {
+      await Promise.all([loadLearn('library'), loadLearn('archived')]);
+      renderLearn();
+    } catch (err) {
+      if (String(err && err.message) === 'signed out') return;
+      const grid = byId('lrnGrid');
+      if (grid) {
+        grid.innerHTML = '<div class="portal-empty">' +
+          '<h2>The library could not be read</h2><p>' +
+          escapeHtml(err.message) + '</p></div>';
+      }
+    }
+  }
+
+
+  function renderLearn() {
+    renderLearnShelves();
+
+    const lib = shelf();
+    if (!lib || !lib.count) { renderLearnEmpty(lib); return; }
+
+    renderLearnStats(lib);
+    renderLearnChips(lib);
+    renderLearnGrid();
+  }
+
+
+  /**
+   * The two shelves, each with its own count.
+   *
+   * PREVIOUS VERSION IS SHOWN EVEN WHEN IT IS EMPTY, and that is the one
+   * place this differs from the filter chips above it - a type nothing uses
+   * gets no chip, because a Training chip reading 0 says the page is
+   * broken. A shelf reading 0 says nothing has been replaced yet, which is
+   * a fact about the library rather than about the page.
+   */
+  function renderLearnShelves() {
+    const live = LEARN.got.library;
+    const old = LEARN.got.archived;
+
+    setText('lrnShelfLive', live ? String(live.count) : '');
+    setText('lrnShelfOld', old ? String(old.count) : '');
+
+    document.querySelectorAll('.lrn-shelf').forEach(function (tab) {
+      const on = tab.dataset.shelf === LEARN.shelf;
+      tab.classList.toggle('is-on', on);
+      tab.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+
+
+  /**
+   * What the page says when a shelf has nothing on it.
+   *
+   * NAMED STEPS AND NOT AN APOLOGY on the library, because the person who
+   * sees it is the person who can fix it and what they need is the command.
+   * Previous Version gets a different sentence: an empty shelf there is not
+   * a fault at all.
+   */
+  function renderLearnEmpty(lib) {
+    const grid = byId('lrnGrid');
+    if (!grid) return;
+
+    setHtml('lrnStats', '');
+    setHtml('lrnChips', '');
+    const tally = byId('lrnCount');
+    if (tally) tally.hidden = true;
+
+    if (LEARN.shelf === 'archived') {
+      grid.innerHTML =
+        '<div class="portal-empty"><h2>Nothing has been replaced yet</h2>' +
+        '<p>When a document is superseded, ' +
+        (LEARN.canArchive
+          ? 'press <b>Archive</b> on its card in the library and it appears here.'
+          : 'somebody with an administrator account archives it and it ' +
+            'appears here, so the version it replaced can still be read.') +
+        '</p></div>';
+      return;
+    }
+
+    grid.innerHTML =
+      '<div class="portal-empty"><h2>The library has not been loaded yet</h2>' +
+      '<p>The documents live in a Drive folder and this page reads an index ' +
+      'of it. Export the <b>LEARN</b> tab as a CSV into <b>data\\LEARN.csv</b>, ' +
+      'then run <b>node import-learn.js</b> in the api folder.</p></div>';
+  }
+
+
+  function renderLearnStats(lib) {
+    const box = byId('lrnStats');
+    if (!box) return;
+
+    const modules = {};
+    lib.docs.forEach(function (d) { if (d.module) modules[d.module] = true; });
+
+    const tiles = [
+      { n: lib.count, label: 'Documents' },
+      { n: Object.keys(modules).length, label: 'Modules' },
+      /*
+        THE THIRD TILE CHANGES WITH THE SHELF. "This quarter" over the
+        superseded documents would count when each was last EDITED, which
+        is not what anybody reading that shelf wants to know; when it was
+        replaced is.
+      */
+      LEARN.shelf === 'archived'
+        ? { n: lib.docs.filter(function (d) { return d.archivedAt; }).length,
+            label: 'Dated' }
+        : { n: lib.quarter, label: 'This quarter' }
+    ];
+
+    box.innerHTML = tiles.map(function (t) {
+      return '<span class="lrn-stat"><strong>' + t.n + '</strong>' +
+        '<span>' + escapeHtml(t.label) + '</span></span>';
+    }).join('');
+  }
+
+
+  /**
+   * The filter chips: All, then the types, then the modules, then MG/RMG.
+   *
+   * COUNTS ARE OVER THE WHOLE SHELF and do not move as other chips are
+   * pressed. App.html: "Counts that recalculate against the current filter
+   * are more clever and much worse: every chip's number changes every time
+   * any chip is pressed, so the row flickers and none of the numbers mean
+   * anything stable."
+   */
+  function renderLearnChips(lib) {
+    const box = byId('lrnChips');
+    if (!box) return;
+
+    const count = function (field, value) {
+      return lib.docs.filter(function (d) { return d[field] === value; }).length;
+    };
+
+    const chip = function (group, value, label, n, accent) {
+      const on = LEARN[group] === value;
+      return '<button class="lrn-chip' + (on ? ' is-on' : '') + '" ' +
+        'type="button" data-group="' + group + '" ' +
+        'data-value="' + escapeHtml(value) + '"' +
+        (accent === undefined ? '' : ' data-accent="' + accent + '"') +
+        ' aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        escapeHtml(label) +
+        (n === null ? '' : '<span class="lrn-chip-n">' + n + '</span>') +
+      '</button>';
+    };
+
+    const none = !LEARN.type && !LEARN.module && !LEARN.biz;
+
+    let html = '<button class="lrn-chip is-all' + (none ? ' is-on' : '') +
+      '" type="button" data-group="all" data-value="" aria-pressed="' +
+      (none ? 'true' : 'false') + '">All<span class="lrn-chip-n">' +
+      lib.count + '</span></button>';
+
+    html += '<span class="lrn-chip-gap" aria-hidden="true"></span>';
+    (lib.types || []).forEach(function (t) {
+      const n = count('type', t.name);
+      /*
+        A type nothing on this shelf uses gets no chip. The vocabulary is
+        the config's and the shelf is the folder's; a Training chip reading
+        0 says the page is broken rather than that nobody has written one.
+      */
+      if (n) html += chip('type', t.name, t.name, n, t.accent);
+    });
+
+    html += '<span class="lrn-chip-gap" aria-hidden="true"></span>';
+    (lib.modules || []).forEach(function (m) {
+      const n = count('module', m.name);
+      if (n) html += chip('module', m.name, m.name, n, m.accent);
+    });
+
+    html += '<span class="lrn-chip-gap" aria-hidden="true"></span>';
+    (lib.businesses || []).forEach(function (b) {
+      const n = count('business', b);
+      if (n) html += chip('biz', b, b, n);
+    });
+
+    box.innerHTML = html;
+  }
+
+
+  /** Everything on this shelf, or what the chips and the box allow. */
+  function learnVisible() {
+    const lib = shelf();
+    const docs = (lib && lib.docs) || [];
+    const q = LEARN.q.trim().toLowerCase();
+
+    return docs.filter(function (d) {
+      if (LEARN.type && d.type !== LEARN.type) return false;
+      if (LEARN.module && d.module !== LEARN.module) return false;
+      if (LEARN.biz && d.business !== LEARN.biz) return false;
+      if (!q) return true;
+
+      /*
+        Searched across the title, the type and the folder, not the title
+        alone. App.html: "'mm rmg' should find the MM/RMG documents, and
+        typing 'guideline' should narrow to the guidelines - both are
+        things somebody will try, and both fail against a title-only
+        search."
+      */
+      return (d.title + ' ' + d.type + ' ' + d.module + ' ' +
+              d.business + ' ' + d.path).toLowerCase().indexOf(q) !== -1;
+    });
+  }
+
+
+  function renderLearnGrid() {
+    const grid = byId('lrnGrid');
+    if (!grid) return;
+
+    const docs = learnVisible();
+    const lib = shelf();
+
+    /*
+      "38 of 48", and only when it is not all of them. A count that always
+      reads "48 of 48" is a number somebody stops reading.
+    */
+    const tally = byId('lrnCount');
+    if (tally) {
+      if (docs.length === lib.count) {
+        tally.hidden = true;
+      } else {
+        tally.textContent = docs.length + ' of ' + lib.count;
+        tally.hidden = false;
+      }
+    }
+
+    if (!docs.length) {
+      grid.innerHTML = '<div class="lrn-none"><strong>Nothing matches</strong>' +
+        '<span>Try a different word, or clear the filters with ' +
+        '<b>All</b>.</span></div>';
+      return;
+    }
+
+    grid.innerHTML = docs.map(learnCard).join('');
+    wireLearnCards();
+  }
+
+
+  /**
+   * One document.
+   *
+   * AN ANCHOR, NOT A BUTTON, which the original did not have to decide: it
+   * opened a reading pane in the same page. This opens the document in
+   * Drive, and a thing that opens a document in a new tab should be a link
+   * - middle-click, ctrl-click and "copy address" all work, and none of
+   * them do on a button.
+   */
+  function learnCard(d) {
+    const admin = LEARN.canArchive;
+    const archived = LEARN.shelf === 'archived';
+
+    return '<div class="lrn-cardwrap' + (archived ? ' is-archived' : '') + '">' +
+      '<a class="lrn-card" href="' + escapeHtml(driveUrl(d.id)) + '" ' +
+          'target="_blank" rel="noopener noreferrer" ' +
+          'data-id="' + escapeHtml(d.id) + '" ' +
+          'data-accent="' + learnAccent(d.type) + '">' +
+        learnIcon(d.kind) +
+        '<span class="lrn-card-body">' +
+          '<strong class="lrn-card-title">' + escapeHtml(d.title) + '</strong>' +
+          '<span class="lrn-card-tags">' +
+            '<span class="lrn-tag is-type">' + escapeHtml(d.type) + '</span>' +
+            (d.module
+              ? '<span class="lrn-tag">' + escapeHtml(d.module) + '</span>' : '') +
+            (d.business
+              ? '<span class="lrn-tag">' + escapeHtml(d.business) + '</span>' : '') +
+          '</span>' +
+        '</span>' +
+        '<span class="lrn-card-foot">' +
+          '<span>' + escapeHtml(d.size || '') + '</span>' +
+          /*
+            ON THE SHELF THE DATE IS WHEN IT WAS REPLACED, not when the
+            document was last edited. Somebody reading Previous Version
+            wants to know when this stopped being the current one.
+          */
+          '<span>' + escapeHtml(archived ? (d.archivedAt || 'archived')
+                                         : (d.updated || '')) + '</span>' +
+        '</span>' +
+      '</a>' +
+      /*
+        OUTSIDE THE ANCHOR, not inside it. A button nested in a link is
+        invalid markup and browsers disagree about which one a click
+        reaches - one of them will open Drive AND archive the document.
+      */
+      (admin
+        ? '<button class="lrn-archive" type="button" ' +
+            'data-archive="' + escapeHtml(d.id) + '" ' +
+            'data-restore="' + (archived ? '1' : '') + '" ' +
+            'title="' + (archived
+              ? 'Put this back in the library'
+              : 'Replaced? Move it to Previous Version') + '">' +
+            (archived ? 'Restore' : 'Archive') +
+          '</button>'
+        : '') +
+      (archived && d.archivedBy
+        ? '<span class="lrn-archived-by">by ' + escapeHtml(d.archivedBy) +
+          '</span>'
+        : '') +
+    '</div>';
+  }
+
+
+  /**
+   * Where a document actually is.
+   *
+   * Drive's own viewer, by file id. The id is what the index is keyed on
+   * and what Drive keeps when a file is renamed or moved, so a link built
+   * this way does not go stale the way one built from a path would.
+   */
+  function driveUrl(id) {
+    return 'https://drive.google.com/file/d/' + encodeURIComponent(id) + '/view';
+  }
+
+
+  function wireLearnCards() {
+    document.querySelectorAll('[data-archive]').forEach(function (button) {
+      button.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        archiveDoc(button);
+      });
+    });
+  }
+
+
+  /**
+   * Moves a document to the other shelf.
+   *
+   * ASKS FIRST, AND ONLY ONE WAY ROUND. Archiving takes a document out of
+   * the library everybody reads, so it is worth a sentence; restoring puts
+   * one back, which is the undo and should not need a second confirmation
+   * to reach.
+   */
+  async function archiveDoc(button) {
+    const id = button.getAttribute('data-archive');
+    const restore = button.getAttribute('data-restore') === '1';
+    const title = (button.parentElement.querySelector('.lrn-card-title') || {})
+      .textContent || 'this document';
+
+    if (!restore) {
+      const yes = await easDialog.confirm({
+        title: 'Move this to Previous Version?',
+        subtitle: String(title).trim(),
+        body: '<p>It leaves the library and appears under <b>Previous ' +
+              'Version</b>, where anybody can still read it.</p>' +
+              '<p>The file in Drive is not moved, renamed or deleted. You ' +
+              'can put it back from that tab.</p>',
+        confirmLabel: 'Yes, archive it',
+        tone: 'info'
+      });
+      if (!yes) return;
+    }
+
+    button.disabled = true;
+    try {
+      const out = await post('/api/learn/archive',
+                             { id: id, restore: restore });
+      /*
+        BOTH SHELVES, because the document left one and joined the other
+        and the counts on the switch are drawn from both. Refreshing only
+        the one in front of you leaves the other count wrong until
+        somebody presses it.
+      */
+      await Promise.all([loadLearn('library'), loadLearn('archived')]);
+      renderLearn();
+
+      /*
+        NO TOAST, AND THE ABSENCE IS DELIBERATE. The dashboard screens say
+        "Done" through easShell.say - and the portal is the other shell,
+        which has no shell.js and no toast. The first version of this
+        called it anyway: easShell was undefined, the TypeError was caught
+        by the handler below, and pressing Archive quietly opened an error
+        dialog ON TOP of a document that had in fact been archived
+        perfectly well.
+
+        Inventing a toast here for one button is not the answer either.
+        The card leaves one shelf, joins the other, and both counts on the
+        switch change - which is the confirmation, shown rather than
+        announced.
+      */
+      void out;
+    } catch (err) {
+      if (String(err && err.message) === 'signed out') return;
+      button.disabled = false;
+      await easDialog.tell({
+        title: 'That could not be changed',
+        body: '<p>' + escapeHtml(err.message) + '</p>'
+      });
+    }
+  }
+
+
+  function wireLearnings() {
+    const shelves = byId('lrnShelves');
+    if (shelves) {
+      shelves.addEventListener('click', function (e) {
+        const tab = e.target.closest('.lrn-shelf');
+        if (!tab || tab.dataset.shelf === LEARN.shelf) return;
+        LEARN.shelf = tab.dataset.shelf;
+        /*
+          THE FILTERS CLEAR WITH THE SHELF. A chip that is lit over a set
+          it no longer applies to is worse than no chip: Previous Version
+          may hold no SOPs at all, and arriving on it filtered to SOP shows
+          "Nothing matches" about a shelf that has documents on it.
+        */
+        LEARN.type = LEARN.module = LEARN.biz = '';
+        LEARN.q = '';
+        const box = byId('lrnSearch');
+        if (box) box.value = '';
+        renderLearn();
+      });
+    }
+
+    const chips = byId('lrnChips');
+    if (chips) {
+      chips.addEventListener('click', function (e) {
+        const chip = e.target.closest('.lrn-chip');
+        if (!chip) return;
+        const group = chip.dataset.group;
+        if (group === 'all') {
+          LEARN.type = LEARN.module = LEARN.biz = '';
+        } else {
+          /* Pressing the lit one clears it, which is what a toggle does. */
+          LEARN[group] = LEARN[group] === chip.dataset.value
+            ? '' : chip.dataset.value;
+        }
+        renderLearnChips(shelf());
+        renderLearnGrid();
+      });
+    }
+
+    const search = byId('lrnSearch');
+    if (search) {
+      search.addEventListener('input', function () {
+        LEARN.q = search.value || '';
+        renderLearnGrid();
+      });
+    }
+  }
+
+
   // =======================================================================
   // SMALL THINGS
   // =======================================================================
@@ -1118,6 +1806,16 @@
       .replace(/'/g, '&#39;');
   }
 
+  function setText(id, text) {
+    const el = byId(id);
+    if (el) el.textContent = text;
+  }
+
+  function setHtml(id, html) {
+    const el = byId(id);
+    if (el) el.innerHTML = html;
+  }
+
   function bind(id, event, handler) {
     const el = byId(id);
     if (el) el.addEventListener(event, handler);
@@ -1130,6 +1828,7 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     wireNavigation();
+    wireLearnings();
 
     bind('signinGo', 'click', function () { signIn(); });
     bind('password', 'keydown', function (e) { if (e.key === 'Enter') signIn(); });
@@ -1158,6 +1857,9 @@
     renderPartners: renderPartners,
     renderLinks: renderLinks,
     renderHeroLinks: renderHeroLinks,
+    openLearnings: openLearnings,
+    learnVisible: learnVisible,
+    LEARN: LEARN,
     state: state
   };
 }());

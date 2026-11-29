@@ -690,11 +690,25 @@ function learnModuleList() {
  * the thing that cache was protecting against, and dropping it means
  * scanLearnFolder no longer has to remember to clear anything.
  */
-async function readLearn() {
+async function readLearn(options) {
+  /*
+    WHICH SHELF. The library is what has not been superseded; Previous
+    Version is what has. One function and not two, because everything below
+    it - the type chips, the module counts, the freshness tile, the sort -
+    is the same question asked of a different set of rows, and two copies
+    of it would answer differently the first time one was corrected.
+
+    DEFAULTS TO THE LIBRARY. A caller that has not been told about
+    archiving gets what it has always got, which is what kept this change
+    from reaching into the Learnings endpoint that already existed.
+  */
+  const archived = Boolean(options && options.archived);
+
   const rows = await db.query(
-    `SELECT file_id, title, type, module, business, kind, size, updated, path
+    `SELECT file_id, title, type, module, business, kind, size, updated,
+            path, archived, archived_at, archived_by
        FROM learn
-      WHERE btrim(title) <> ''`);
+      WHERE btrim(title) <> '' AND archived = $1`, [archived]);
 
   // Ninety days, not a calendar quarter. The tile says "this quarter" and
   // means "recently"; a calendar quarter makes that number collapse to
@@ -718,7 +732,17 @@ async function readLearn() {
       // view, and '1 Nov 2026' sorts before '2 Oct 2026' as text.
       stamp: updated ? updated.getTime() : 0,
       path: String(r.path || '').trim(),
-      id: r.file_id
+      id: r.file_id,
+      /*
+        ONLY ON AN ARCHIVED DOCUMENT, and only when it is known. A library
+        card carrying "archived: false" invites a reader to wonder what the
+        other state looks like; an archived one with an empty `by` is a row
+        archived before anybody was recorded, and the page says "archived"
+        without naming a person. Inventing "unknown" would read as a name.
+      */
+      archivedAt: archived ? shortDate(r.archived_at
+        ? new Date(r.archived_at) : null) : '',
+      archivedBy: archived ? String(r.archived_by || '').trim() : ''
     };
   });
 
@@ -729,6 +753,7 @@ async function readLearn() {
     businesses: LEARN_BUSINESS,
     count: docs.length,
     quarter: quarter,
+    archived: archived,
     // The original answers filled:false for an empty tab, and the page
     // draws "nothing here yet, run a scan" rather than an empty library
     // that looks broken.
