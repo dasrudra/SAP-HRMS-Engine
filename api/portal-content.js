@@ -130,4 +130,71 @@ function plantCount() {
 }
 
 
-module.exports = { PORTFOLIO, PARTNERS, plantCount };
+/**
+ * The section-wise group mailboxes, announced by the department head.
+ *                                                          [Config.gs:666]
+ *
+ * ONE LIST, READ IN TWO PLACES - the strip on the front page and the section
+ * bar on the organogram - so an address is corrected once. Adding a fifth
+ * section here puts its mailbox on both screens and nothing else has to be
+ * touched.
+ *
+ * `match` IS MATCHED AGAINST THE SECTION NAME BY SUBSTRING, lower-cased, and
+ * not by an exact key. Deliberately, and Config.gs gives the reason: the
+ * TEAM tab says 'Sales and Customer Applications', the roster says 'Sales
+ * Applications' and the organogram's own label says 'Sales & Customer
+ * Applications'. Three spellings of one section, and an exact key would have
+ * to pick one and lose the mailbox on the two screens that use the others.
+ * 'customer' is in all three places that matter and 'sales' is in every one
+ * of them, so the substring holds.
+ *
+ * ORDER IS THE TEST ORDER. The first entry whose `match` appears in the name
+ * wins, so a word that could belong to two sections must be listed under the
+ * more specific one first. None of the current four overlap.
+ *
+ * `name` is the display name from the announcement rather than our own
+ * wording - these are what the aliases resolve to in Outlook, and a page
+ * that calls them something else teaches people the wrong name for the
+ * mailbox they are writing to.
+ *
+ * THESE ARE GROUP ADDRESSES AND NOT ANYBODY'S. That is why they can sit in
+ * a public repository while the directory's thirty-seven personal addresses
+ * cannot: an alias belongs to a section and keeps working when the head
+ * changes, which is the whole point of having it.
+ */
+const SECTION_MAIL = [
+  { match: 'supply',     name: 'Supply Chain Applications',
+    address: 'sca.eas@tekvision.com.bd' },
+  { match: 'customer',   name: 'Sales & Customer Applications',
+    address: 'scua.eas@tekvision.com.bd' },
+  { match: 'sales',      name: 'Sales & Customer Applications',
+    address: 'scua.eas@tekvision.com.bd' },
+  { match: 'manufactur', name: 'Manufacturing Applications',
+    address: 'ma.eas@tekvision.com.bd' },
+  { match: 'financ',     name: 'Financial Applications',
+    address: 'fa.eas@tekvision.com.bd' }
+];
+
+
+/**
+ * Which mailbox a section name belongs to, or null.       [App.html:8591]
+ *
+ * Here as well as in the browser because the organogram asks it per section
+ * and the suite asks it directly - and a second copy of the substring rule
+ * is a second place for it to go wrong.
+ */
+function sectionMailFor(name) {
+  const flat = String(name === null || name === undefined ? '' : name)
+                 .toLowerCase();
+  if (!flat) return null;
+  for (let i = 0; i < SECTION_MAIL.length; i++) {
+    if (SECTION_MAIL[i].match && flat.indexOf(SECTION_MAIL[i].match) !== -1) {
+      return SECTION_MAIL[i];
+    }
+  }
+  return null;
+}
+
+
+module.exports = { PORTFOLIO, PARTNERS, SECTION_MAIL,
+                   plantCount, sectionMailFor };

@@ -36,6 +36,7 @@ const msgRead = require('./messenger-read');
 const msgWrite = require('./messenger-write');
 const content = require('./content');
 const portalContent = require('./portal-content');
+const teamDirectory = require('./team-directory');
 const kpiRead = require('./kpi-read');
 const backup = require('./backup');
 const uploads = require('./uploads');
@@ -551,16 +552,48 @@ app.post('/api/presence/tick', requireAuth, async function (req, res) {
     const away = Boolean(req.body && req.body.away);
     const state = away ? 'AWAY' : 'ACTIVE';
 
-    await db.query(
+    /*
+      A BEAT FROM SOMEBODY WHO IS NOT IN THE DIRECTORY IS NOT AN ERROR.
+
+      presence.employee_id REFERENCES team(employee_id), which is right -
+      a dot has to belong to a card - and a plain INSERT therefore FAILED
+      for anybody with a login and no directory row. That is a real person:
+      HR issues the login before somebody's row is pasted into the TEAM
+      tab, and it is also every test and service account.
+
+      What that failure looked like is worth recording, because nothing
+      about it said "foreign key". The browser posts a beat the moment it
+      signs in and every three minutes after, so such a person got a 500 on
+      every page of the portal, for ever, with the server log filling up -
+      and the page showed nothing wrong at all, because presenceBeat()
+      swallows a failed beat on purpose ("a dropped beat costs one dot for
+      a few minutes").
+
+      SELECT ... WHERE EXISTS stores the beat for anybody who has a card
+      and quietly stores nothing for anybody who has not. Zero rows, 200,
+      no error path - the rule is in the SQL rather than in a catch block
+      guessing at error codes.
+    */
+    const wrote = await db.query(
       `INSERT INTO presence (employee_id, state, seen_at)
-       VALUES ($1, $2, now())
+       SELECT $1, $2, now()
+        WHERE EXISTS (SELECT 1 FROM team WHERE employee_id = $1)
        ON CONFLICT (employee_id) DO UPDATE
-         SET state = EXCLUDED.state, seen_at = EXCLUDED.seen_at`,
+         SET state = EXCLUDED.state, seen_at = EXCLUDED.seen_at
+       RETURNING employee_id`,
       [req.user.employeeId, state]);
 
     await presenceSweep();
 
-    res.json({ ok: true, me: state });
+    /*
+      `me` IS WHAT THE CALLER ASKED FOR EITHER WAY, and deliberately so.
+      The browser paints its own dot from this, and somebody with no
+      directory row pressing Away should still see their own button change:
+      their state is simply nobody else's business, because there is no
+      card of theirs for it to appear on. `stored` says which happened, for
+      anybody who wants to know.
+    */
+    res.json({ ok: true, me: state, stored: wrote.length > 0 });
   } catch (err) {
     fail(res, err, 'could not record your presence');
   }
@@ -1476,10 +1509,82 @@ app.get('/api/portal/boot', requireAuth, async function (req, res) {
         from, so a system added to it appears in both by being given a
         `hero` label and nothing else having to change.
       */
-      links: content.portalLinks()
+      links: content.portalLinks(),
+
+      // The organogram's section bar and the front page's strip read the
+      // same list. See portal-content.js.
+      sectionMail: portalContent.SECTION_MAIL
     });
   } catch (err) {
     fail(res, err, 'could not open the portal');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/portal/team - the directory, grouped and headed.
+// ---------------------------------------------------------------------------
+/*
+  WHY THIS IS NOT /api/team, which already reads the same table.
+
+  That one answers the Master screen's table: employee id, name,
+  designation, module, section, office, extension, role, presence. Nine
+  columns for a grid with nine headings.
+
+  The directory cards print five more - email, mobile, blood group,
+  photograph and note - and they are worked out rather than selected: who
+  heads each section, which sections exist, what order they come in, who is
+  in each one and in what order, and where the directory and the KPI roster
+  disagree. api/team-directory.js is that, proved against readTeam() in
+  src/Team.gs by team-equivalence-test.js.
+
+  Adding the five columns to /api/team instead would send thirty-seven
+  mobile numbers to a screen that has no field to put them in, and the
+  grouping would have to happen in the browser - where the first version of
+  the presence dots lived, and where the grey-dot bug came from.
+
+  ---------------------------------------------------------------------------
+  THE GUARD IS THE WHOLE SECURITY OF THIS ENDPOINT
+  ---------------------------------------------------------------------------
+
+  Team.gs says it plainly, about the Apps Script original:
+
+      "Guarded, and that guard is the only thing between thirty-seven mobile
+       numbers and anybody who knows the /exec address."
+
+  Signed in, same as there - everybody in the department needs the
+  directory, so it is not restricted further. What has changed for the
+  better is that there is no /exec address: requireAuth checks a signed
+  token on a server that answers nothing else without one, rather than a
+  deployment published to "Anyone" because people without a Google account
+  had to be able to reach it.
+*/
+app.get('/api/portal/team', requireAuth, async function (req, res) {
+  try {
+    const minutes = String(Number(process.env.PRESENCE_WINDOW_MINUTES) || 8);
+    const team = await teamDirectory.read(minutes);
+
+    /*
+      THE DRIFT REPORT IS FOR ADMINS, and it is left out rather than hidden
+      with CSS. It names people, so a viewer who opened the network tab
+      would have the list whatever the page chose to draw - and the page
+      has no use for it: a viewer can do nothing about a name that is in
+      the directory and not the roster, and would reasonably read the
+      notice as the page being broken.
+    */
+    const canAdmin = rankOf(req.user.role) >= ROLE_RANK.ADMIN;
+
+    res.json({
+      ok: true,
+      filled: team.filled,
+      count: team.count,
+      lead: team.lead,
+      sections: team.sections,
+      canAdmin: canAdmin,
+      drift: canAdmin ? team.drift : { missing: [], unknown: [] }
+    });
+  } catch (err) {
+    fail(res, err, 'could not read the directory');
   }
 });
 

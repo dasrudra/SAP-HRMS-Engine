@@ -144,7 +144,7 @@ DELETE FROM team;   -- clears the six fake test people
 INSERT INTO team (
   employee_id, full_name, designation, module, department, sub_department,
   blood_group, computer_name, office, extension, mobile, email,
-  is_head, photo_file_id, note)
+  is_head, heads_section, photo_file_id, note)
 SELECT
   -- EVERY FIELD GETS trim(). Spreadsheet cells collect spaces nobody can
   -- see, and ' 20990002' never matches '20990002'.
@@ -172,6 +172,21 @@ SELECT
   -- four different things to a computer. lower() settles it here, once,
   -- and the column is boolean from then on.
   lower(coalesce(trim(head), '')) IN ('yes', 'y', 'true', '1'),
+
+  -- THE THIRD THING THE HEAD CELL CAN SAY, which the line above throws away.
+  -- A cell holding a section name means "heads THAT section", not theirs -
+  -- the interim arrangement - and reduced to the boolean above it comes out
+  -- false, quietly un-heading somebody. db/20-team-head.sql is the whole
+  -- argument; run it before this.
+  --
+  -- Anything that is not one of the yes-words is kept verbatim, 'ALL'
+  -- included. Deciding here that 'ALL' means the department would put one
+  -- more rule in one more place; api/team-directory.js already knows what
+  -- the department section is called and applies it to this column and to
+  -- sub_department with the same test.
+  CASE WHEN lower(coalesce(trim(head), '')) IN ('yes', 'y', 'true', '1')
+       THEN ''
+       ELSE coalesce(trim(head), '') END,
 
   nullif(trim(photo), ''),
   nullif(trim(note),  '')
@@ -205,8 +220,12 @@ WHERE dup_rank = 1
 SELECT count(*)                                        AS people,
        count(employee_id)                              AS with_id,
        count(*) - count(employee_id)                   AS without_id,
-       count(*) FILTER (WHERE is_head)                 AS heads
+       count(*) FILTER (WHERE is_head)                 AS heads,
+       count(*) FILTER (WHERE heads_section <> '')     AS covering
   FROM team;
+
+-- `covering` is people whose Head cell names a section that is not their
+-- own - interim heads. Normally 0 or 1. See db/20-team-head.sql.
 
 -- 5b. Eyeball the result. Does it look like your team?
 SELECT employee_id, full_name, designation, sub_department, extension, is_head

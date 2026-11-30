@@ -1,0 +1,97 @@
+-- ===========================================================================
+-- 20-team-head.sql - the third thing the Head cell can say.
+-- ===========================================================================
+--
+-- HOW TO RUN: all of it, in one go. Press F5. Safe to run again.
+--
+-- WHAT THIS FIXES, and it is a fact the schema could not hold.
+--
+-- The TEAM tab's Head column says one of THREE things:
+--
+--     empty              not a head
+--     Yes                heads their own Sub-Department
+--     a section name     heads THAT section, which is not theirs
+--
+-- db/01-schema.sql stores that as `is_head boolean`, and 05-import-team.sql
+-- converts it with
+--
+--     lower(coalesce(trim(head), '')) IN ('yes', 'y', 'true', '1')
+--
+-- which is right about the first two states and SILENTLY WRONG about the
+-- third: a cell reading 'Supply Chain Applications' is not in that list, so
+-- it comes out false and the person stops being a head at all.
+--
+-- That third state is not a curiosity. Supply Chain has no head of its own
+-- and the head of the department covers it, while sitting in no section
+-- himself. The organogram calls that "Section Head (Interim)". Reduced to a
+-- boolean, the arrangement the team is actually in cannot be written down -
+-- the page would show Supply Chain as unled, which is not true, or show him
+-- inside it, which is also not true.
+--
+-- SO WHY NOT MAKE is_head A text COLUMN and keep all three in one place,
+-- the way the sheet does. Because then every reader has to know that the
+-- column is sometimes a yes/no and sometimes a name, and the one thing
+-- 01-schema.sql set out to fix was exactly that:
+--
+--     "is_head is boolean, not the word Yes. The sheet stores 'Yes', and
+--      every piece of code that reads it has to know that 'Yes', 'yes' and
+--      'YES' all mean the same thing and anything else means no."
+--
+-- Two columns say it without a spelling to get wrong:
+--
+--     is_head = true                     heads their own sub_department
+--     heads_section = '<a section>'      heads that one instead
+--
+-- and a query that only wants to know "is this person a head" asks
+-- `is_head OR heads_section <> ''`, which reads like the question.
+--
+-- EMPTY STRING RATHER THAN NULL, which is the opposite of the choice made
+-- for employee_id in 01-schema.sql, so the difference is worth a line. NULL
+-- there means "HR has not issued one yet" - a real unknown, and the thing
+-- being unknown is the point. Here there is no unknown: everybody either
+-- covers another section or does not, and '' is the second of those. A
+-- nullable column would add a third state that means nothing, and every
+-- comparison would need coalesce() to avoid it.
+-- ===========================================================================
+
+
+ALTER TABLE team
+  ADD COLUMN IF NOT EXISTS heads_section text NOT NULL DEFAULT '';
+
+
+-- ---------------------------------------------------------------------------
+-- NO INDEX, and that is the considered answer rather than an omission.
+-- ---------------------------------------------------------------------------
+-- There are thirty-seven rows in this table. Every query that reads it reads
+-- all of it, because the directory page shows everybody. PostgreSQL will
+-- sequentially scan thirty-seven rows faster than it can open an index, and
+-- it is right to. 01-schema.sql says the same thing about presence.seen_at:
+-- "Add an index when a real query is measurably slow, never in advance."
+
+
+-- ---------------------------------------------------------------------------
+-- WHAT TO PUT IN IT
+-- ---------------------------------------------------------------------------
+-- Nothing, here. This file has no names in it and no section assignments,
+-- because the repository is public and because a value typed into a
+-- migration is a value that goes stale the first time somebody is appointed.
+--
+-- It is filled by the import, from the sheet, like every other column:
+--
+--     1  export the TEAM tab as data\TEAM.csv
+--     2  run db/05-import-team.sql
+--
+-- PART 4 of that file now carries heads_section across, and the import is
+-- re-runnable, so a person appointed to Supply Chain is recorded by typing
+-- their name's section into their Head cell and running the import again.
+-- Nothing in this repository has to change.
+--
+-- CHECK IT LANDED. After the import, this says who heads what:
+--
+--     SELECT full_name, sub_department, is_head, heads_section
+--     FROM   team
+--     WHERE  is_head OR heads_section <> ''
+--     ORDER  BY heads_section, sub_department;
+--
+-- A row with heads_section set AND a different sub_department is an interim
+-- head, and is the row this file exists for.

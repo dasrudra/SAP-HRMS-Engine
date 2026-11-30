@@ -148,8 +148,7 @@
     <nav class="portal-nav" id="portalNav" aria-label="Portal">
       <button class="portal-tab" data-view="home">Home</button>
       <button class="portal-tab" data-view="about">About us</button>
-      <button class="portal-tab is-soon" data-view="team" disabled
-              data-soon="1" title="The EAS Team directory is not ported yet">EAS Team</button>
+      <button class="portal-tab" data-view="team">EAS Team</button>
 
       <!--
         It used to be a white pill, on the argument that a tab which leaves
@@ -547,6 +546,73 @@
       <div id="aboutBody"></div>
     </section>
 
+    <!--
+      ---- EAS TEAM ----
+
+      Empty markup, and it is the point rather than an implementation
+      detail. Portal.html says it about the original and it is truer here:
+
+        "This page shows thirty-seven people's work email, extension and
+         personal mobile number, and this repository is public. Written into
+         this file they would be on the open internet, kept in the git
+         history after any deletion, for people who were never asked. Read
+         from the database they are behind the sign-in, and correcting
+         somebody's extension is an edit to a cell."
+
+      So everything inside #teamBody and #teamChart is drawn by renderTeam()
+      and renderOrganogram() below, from what /api/portal/team returns, and
+      that endpoint reads the team table. There is not one name, address or
+      number in this file.
+    -->
+    <section class="view portal-page" id="view-team" hidden>
+      <div class="portal-page-head">
+        <h1 class="portal-page-title">EAS Team</h1>
+        <p class="portal-page-sub" id="teamSub">Loading the team&#x2026;</p>
+      </div>
+
+      <!--
+        TWO VIEWS OF THE SAME THIRTY-SIX PEOPLE, and the switch between
+        them. The directory answers "how do I reach this person" - four
+        cards you open one at a time, every contact detail inside. The
+        organogram answers "how is this team arranged" - everybody at once,
+        a face and a title each, no detail and nothing to open.
+
+        Neither is a better version of the other, which is why this is a
+        switch and not a setting: the question you arrived with decides it.
+
+        Drawn here rather than by the script because it is the one part of
+        this screen that exists before the team data does - pressing it
+        while the directory is still loading should still work.
+      -->
+      <div class="team-switch" role="tablist" aria-label="How to view the team">
+        <button class="team-switch-btn is-on" type="button" role="tab"
+                id="teamViewList" aria-selected="true" aria-controls="teamBody">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <rect x="1.8" y="2.4" width="12.4" height="4.2" rx="1.2"/>
+            <rect x="1.8" y="9.4" width="12.4" height="4.2" rx="1.2"/>
+          </svg>
+          EAS Team
+        </button>
+        <button class="team-switch-btn" type="button" role="tab"
+                id="teamViewChart" aria-selected="false" aria-controls="teamChart">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+               stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <rect x="5.6" y="1.4" width="4.8" height="3.4" rx="1"/>
+            <rect x="1" y="11.2" width="4.4" height="3.4" rx="1"/>
+            <rect x="10.6" y="11.2" width="4.4" height="3.4" rx="1"/>
+            <path d="M8 4.8v3M3.2 11.2V7.8h9.6v3.4"/>
+          </svg>
+          Organogram
+        </button>
+      </div>
+
+      <div id="teamBody"></div>
+      <div id="teamChart" hidden></div>
+    </section>
+
     <!-- ---- PARTNERS ---- Drawn by renderPartners() from CONFIG.PARTNERS. -->
     <section class="view portal-page" id="view-partners" hidden>
       <div id="partnersBody"></div>
@@ -692,7 +758,7 @@
   const TOKEN_STORE = 'easToken';
 
   /* Which pages this file actually has, in nav order. */
-  const PAGES = ['home', 'about', 'partners', 'projects',
+  const PAGES = ['home', 'about', 'team', 'partners', 'projects',
                'learnings', 'links'];
 
   /*
@@ -708,6 +774,8 @@
   const state = {
     token: '', user: null, boot: null,
     view: 'home',
+    /* The directory, fetched once per session. See loadTeam(). */
+    team: null,
     /* Where Back goes. A trail, as in App.html, not the browser's history. */
     trail: []
   };
@@ -743,9 +811,25 @@
   // =======================================================================
 
   function signedOut(why) {
+    /*
+      THE BEAT STOPS FIRST, before the token goes. A timer left running
+      posts to /api/presence/tick with no token, gets a 401, and the 401
+      handler in api() calls this function again - which is a loop, every
+      three minutes, on a signed-out page.
+
+      The dot is NOT cleared on the server here. /api/presence/clear exists
+      for that and signing out should use it, which is one line and a
+      question of whose job it is: this function is also what a 401 lands
+      on, and a cleared dot is the one thing a signed-out session cannot
+      ask for. So the dot goes stale and the window takes it off, which is
+      the same thing that happens to somebody who closes their laptop.
+    */
+    stopPresence();
+
     state.token = '';
     state.user = null;
     state.boot = null;
+    state.team = null;
     state.trail = [];
     try { sessionStorage.removeItem(TOKEN_STORE); } catch (e) { /* fine */ }
     byId('portalRoot').hidden = true;
@@ -788,11 +872,22 @@
     byId('portalSignOut').hidden = false;
 
     /*
-      PRESENCE IS NOT PORTED YET, so the dot and the Away toggle stay as
-      the markup left them: hidden. Portal.html's own note on the dot says
-      why half of it would be worse than none - "a dot reading OFFLINE
-      because nothing updates it is a lie about a colleague."
+      THE DOT AND THE AWAY TOGGLE COME OUT OF HIDING. They have been in the
+      markup since the shell was ported, hidden, with a note saying why
+      half of this would be worse than none: "a dot reading OFFLINE because
+      nothing updates it is a lie about a colleague." Both halves are here
+      now - paintPresenceSelf() unhides them and startPresence() keeps them
+      true.
+
+      PAINTED BEFORE THE FIRST BEAT IS SENT, not after it. The first beat is
+      a round trip, and a dot that appears a second after the rest of the
+      top bar reads as something still loading. presenceAway is false at
+      this point and the person is demonstrably at their desk - they just
+      signed in - so the first paint is right before anybody is asked.
     */
+    paintPresenceSelf();
+    startPresence();
+
 
     renderAbout(boot.portfolio);
     renderPartners(boot.partners);
@@ -920,6 +1015,24 @@
     door that pays for every page before showing one is a slow front door.
   */
   function onView(name) {
+    /*
+      THE DOTS REPAINT ONLY WHILE THE TEAM PAGE IS UP. A minute-timer
+      asking the server for everybody's presence from the Links page would
+      be a round trip a minute for a screen with no dots on it - and the
+      beat, which is the part that matters to other people, keeps running
+      regardless.
+    */
+    if (name === 'team') startTeamPresence();
+    else stopTeamPresence();
+
+    if (name === 'team') { loadTeam(); return; }
+
+    /*
+      LEARNINGS FETCHES WHEN IT IS OPENED, not at boot. It is two reads of
+      a 250-row table and most visits to the portal never go near it; a
+      front door that pays for every page before showing one is a slow
+      front door. The directory is the same bargain.
+    */
     if (name !== 'learnings') return;
     if (LEARN.got.library) return;
     openLearnings();
@@ -941,6 +1054,17 @@
 
     bind('portalBack', 'click', goBack);
     bind('portalSignOut', 'click', function () { signedOut(''); });
+    bind('portalAway', 'click', toggleAway);
+
+    /*
+      AND THE BAND IS RE-MEASURED WHEN THE WINDOW CHANGES SHAPE. The
+      sections are a four-column grid above about 1100px and stack below
+      it, so the bottom of the cards moves by several hundred pixels on a
+      resize - and the blue stayed where the first measurement put it.
+    */
+    window.addEventListener('resize', function () {
+      if (state.view === 'team') sizeTeamSky();
+    });
 
     /*
       AND THE BROWSER'S OWN BACK. The page does not reload on a hop
@@ -1792,6 +1916,1058 @@
 
 
   // =======================================================================
+  // PRESENCE  -  who is at their desk
+  // =======================================================================
+  /*
+    THIS IS THE HALF OF THE PORTAL THAT WAS LEFT HIDDEN. The markup has
+    carried #portalPresDot and #portalAway since the shell was ported, with
+    both hidden and a note saying why half of it would be worse than none:
+    "a dot reading OFFLINE because nothing updates it is a lie about a
+    colleague." This is the other half, so they come out of hiding.
+
+    HOW OFTEN THE BEAT GOES OUT. Three minutes, and App.html is worth
+    quoting on the figure because the reason has changed:
+
+        "Thirty-seven people beating through an eight-hour day is on the
+         order of six thousand calls, and this is a consumer Google account
+         with a daily script-runtime allowance the KPI engine also has to
+         fit inside."
+
+    None of that is true any more. Six thousand UPSERTs on a four-column
+    table is nothing at all to PostgreSQL, and there is no daily allowance
+    to fit inside. The interval stays at three minutes regardless, because
+    what it buys has not changed either: the thing a shorter beat would
+    improve is how fast a closed laptop goes grey, and nobody has ever
+    asked for that to be faster. A number kept for a reason that expired is
+    worth a line saying which reason it is kept for now.
+  */
+  const PRESENCE_POLL_MS = 180000;
+
+  /*
+    HOW OFTEN THE TEAM PAGE REPAINTS, while it is open. Faster than the
+    beat, and not pointlessly so: pressing Away writes through immediately
+    rather than waiting for the next beat, so a minute is what somebody
+    else's Away press takes to appear here. Going grey still takes the full
+    window, because there is no message for a closed laptop.
+  */
+  const PRESENCE_PAINT_MS = 60000;
+
+  /*
+    What the dots say when you hover them. Other people in the third
+    person, yourself in the second: the dot in the top bar is about you,
+    and "At their desk" sitting beside your own name reads like somebody
+    else's.
+  */
+  const PRESENCE_WORDS = {
+    ACTIVE: 'At their desk',
+    AWAY: 'Away from their desk',
+    OFFLINE: 'Not signed in'
+  };
+  const PRESENCE_WORDS_SELF = {
+    ACTIVE: 'At your desk - press Away to change it',
+    AWAY: 'Showing as away - press Back to change it',
+    OFFLINE: 'Not signed in'
+  };
+
+  let presenceTimer = null;
+  let presencePaintTimer = null;
+
+  /*
+    Which beat is the current one. Replies carrying an older number have
+    been overtaken by a newer intent and are discarded; see presenceBeat().
+  */
+  let presenceSeq = 0;
+
+  /*
+    My own state, held here rather than read back from the server, because
+    this is the one state in the system the client is the authority on: the
+    server knows what it was last told and nothing more.
+  */
+  let presenceAway = false;
+
+  /*
+    Everybody else's, as of the last paint. Kept so that renderTeam() can
+    draw the dots in their right colours immediately instead of flashing a
+    page of grey while a round trip happens.
+  */
+  let presenceMap = {};
+
+
+  function startPresence() {
+    stopPresence();
+    presenceBeat();
+    presenceTimer = setInterval(presenceBeat, PRESENCE_POLL_MS);
+  }
+
+
+  function stopPresence() {
+    if (presenceTimer) { clearInterval(presenceTimer); presenceTimer = null; }
+    stopTeamPresence();
+  }
+
+
+  /**
+   * One beat. Says I am here, and says whether I am at my desk.
+   *
+   * WHICH PERSON THIS IS ABOUT IS NOT SENT. The server takes that from the
+   * token, so there is nothing here that could name somebody else, by
+   * accident or on purpose. /api/presence/tick says the same thing from the
+   * other side: "an endpoint that took an employee ID would be a button for
+   * marking a colleague away from the other side of the building."
+   *
+   * THE SEQUENCE NUMBER IS NOT CEREMONY. Press Away during the half second
+   * a scheduled beat is in the air and its reply - which says ACTIVE,
+   * because that was true when it was sent - lands after the press and puts
+   * the dot back to green. The button would have looked broken,
+   * intermittently, about once in every few hundred presses, which is the
+   * worst frequency a bug can have. A reply that a newer beat has already
+   * overtaken is stale, and stale answers are dropped rather than painted.
+   */
+  function presenceBeat() {
+    const mine = ++presenceSeq;
+
+    // Returned, so that a caller who needs the server to have HEARD this
+    // before it asks a follow-up question can wait for it. See toggleAway.
+    return post('/api/presence/tick', { away: presenceAway })
+      .then(function (res) {
+        if (mine !== presenceSeq) return;   // overtaken; this answer is old
+        // Otherwise the server's answer wins over the local flag, so the
+        // button cannot end up disagreeing with the dot beside it.
+        presenceAway = Boolean(res && res.me === 'AWAY');
+        paintPresenceSelf();
+      })
+      .catch(function () {
+        // A dropped beat costs one dot for a few minutes, and the next beat
+        // fixes it. Not worth saying anything about.
+      });
+  }
+
+
+  /**
+   * Away, or back again.
+   *
+   * Painted before the server is told. The person pressed a button about
+   * their own state and knows the answer already; making them watch a round
+   * trip for it would make a toggle feel like a form.
+   */
+  function toggleAway() {
+    presenceAway = !presenceAway;
+    paintPresenceSelf();
+
+    /*
+      AND MY OWN CARD, NOW, WITHOUT ASKING ANYBODY. This used to ask the
+      server for the whole directory here - a round trip racing the beat
+      sent on the line below, and answering from before it often enough to
+      be noticed. The one dot the person is certain to be watching was the
+      one that took a second to turn.
+
+      paintTeamPresence reads my state from presenceAway, which the line
+      above has already set, so this is instant and cannot be wrong.
+    */
+    paintTeamPresence();
+
+    /*
+      The others only AFTER the server has taken the beat. Everyone else's
+      state may genuinely have changed while this page sat open, and asking
+      is the only way to find out - but asking before the write lands is
+      what made this unreliable in the first place.
+    */
+    const beat = presenceBeat();
+    if (beat && beat.then && state.view === 'team') {
+      beat.then(function () { refreshTeamPresence(); })
+          .catch(function () { /* the dots keep their last colours */ });
+    }
+  }
+
+
+  /** My own dot and my own button. */
+  function paintPresenceSelf() {
+    const now = presenceAway ? 'AWAY' : 'ACTIVE';
+
+    const dot = byId('portalPresDot');
+    if (dot) {
+      dot.hidden = false;
+      dot.setAttribute('data-state', now);
+      dot.setAttribute('title', PRESENCE_WORDS_SELF[now]);
+    }
+
+    /*
+      "Away" to go away, "Back" to come back. The label names what pressing
+      it will do, not what the state currently is - a button reading "Away"
+      while you are already away says nothing about which of those it means.
+    */
+    const button = byId('portalAway');
+    if (button) {
+      button.hidden = false;
+      button.textContent = presenceAway ? 'Back' : 'Away';
+      button.setAttribute('aria-pressed', presenceAway ? 'true' : 'false');
+      button.setAttribute('title', presenceAway
+        ? 'You are showing as away. Press to show as at your desk.'
+        : 'Show as away from your desk, without signing out.');
+    }
+  }
+
+
+  function startTeamPresence() {
+    if (presencePaintTimer) return;
+    refreshTeamPresence();
+    presencePaintTimer = setInterval(refreshTeamPresence, PRESENCE_PAINT_MS);
+  }
+
+
+  function stopTeamPresence() {
+    if (presencePaintTimer) {
+      clearInterval(presencePaintTimer);
+      presencePaintTimer = null;
+    }
+  }
+
+
+  function refreshTeamPresence() {
+    return get('/api/presence')
+      .then(function (res) {
+        presenceMap = (res && res.presence) || {};
+        paintTeamPresence();
+      })
+      .catch(function () { /* the dots keep their last colours */ });
+  }
+
+
+  /**
+   * The dots, without touching anything else on the page.
+   *
+   * Every place a person is drawn carries a span with data-pres set to the
+   * same string the server keys the map by - employee ID, or the name when
+   * there is no ID - so this is a lookup and an attribute, and the open
+   * section stays open.
+   *
+   * BOTH VIEWS, which is one word wider than App.html's version. That one
+   * reads '#teamBody [data-pres]', so the organogram's dots were painted
+   * once when the chart was built and never again: switch to the chart,
+   * leave it up, and every dot on it is as old as the page. The directory
+   * and the chart are the same feature shown two ways and the repaint
+   * should cover both - so the selector names the pair rather than one.
+   */
+  function paintTeamPresence() {
+    const dots = document.querySelectorAll(
+      '#teamBody [data-pres], #teamChart [data-pres]');
+    for (let i = 0; i < dots.length; i++) {
+      const who = dots[i].getAttribute('data-pres');
+      const now = presenceStateOf(who);
+      dots[i].setAttribute('data-state', now);
+      dots[i].setAttribute('title', presenceTitleOf(who, now));
+    }
+  }
+
+
+  /*
+    MY OWN DOT IS NOT READ BACK FROM THE SERVER.
+
+    Everybody else's state arrives in presenceMap, which is right: the only
+    way to know whether a colleague is at their desk is to ask. My own is
+    different - this is the one state in the system the client is the
+    authority on - and reading it back cost two visible bugs on the original.
+
+    SHOWING AS NOT ACTIVE WHILE SITTING THERE. Opening the team page fires
+    two calls at once: the beat that writes my state, and the read of
+    everybody's. When the read is answered first it answers from before the
+    write, so my own card came back OFFLINE and stayed that way until the
+    sixty-second repaint.
+
+    AND THE AWAY BUTTON LOOKING DEAD, which is the race toggleAway's comment
+    above describes.
+
+    So: my dot comes from presenceAway, which is already correct the instant
+    the button is pressed, and the words are the second-person ones the top
+    bar uses.
+  */
+  function presenceMine(who) {
+    const me = String((state.boot && state.boot.username) || '').trim();
+    return Boolean(me && who && String(who).trim() === me);
+  }
+
+
+  function presenceStateOf(who) {
+    if (presenceMine(who)) return presenceAway ? 'AWAY' : 'ACTIVE';
+    return presenceMap[who] || 'OFFLINE';
+  }
+
+
+  function presenceTitleOf(who, now) {
+    return presenceMine(who) ? PRESENCE_WORDS_SELF[now] : PRESENCE_WORDS[now];
+  }
+
+
+  /** The span itself. One shape, drawn in four places. */
+  function presenceDot(person) {
+    const who = (person && (person.id || person.name)) || '';
+    if (!who) return '';
+    const now = presenceStateOf(who);
+    return '<span class="pres-dot" data-pres="' + escapeHtml(who) + '" ' +
+                 'data-state="' + now + '" ' +
+                 'title="' + escapeHtml(presenceTitleOf(who, now)) + '"></span>';
+  }
+
+
+  // =======================================================================
+  // EAS TEAM  -  the directory, and the same people as a chart
+  // =======================================================================
+  /**
+   * Fetches the directory once per session and draws it.
+   *
+   * Once, because it is thirty-seven rows that change when somebody joins -
+   * re-reading them every time the tab is opened would cost a round trip to
+   * tell the page what it already knows. A sign-out clears state, so a
+   * correction shows up on the next sign-in without a refresh.
+   */
+  function loadTeam() {
+    if (state.team) { renderTeam(state.team); return Promise.resolve(); }
+
+    return get('/api/portal/team')
+      .then(function (team) { state.team = team; renderTeam(team); })
+      .catch(function (err) {
+        setText('teamSub', 'The team list could not be loaded.');
+        setHtml('teamBody', '<div class="portal-empty">' +
+          '<h2>The directory could not be read</h2><p>' +
+          escapeHtml(err && err.message ? err.message : String(err)) +
+          '</p></div>');
+      });
+  }
+
+
+  /** One small labelled link, or nothing when the cell was empty. */
+  function teamLink(kind, value, label) {
+    if (!value) return '';
+
+    const icons = {
+      mail: '<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/>' +
+            '<path d="M2 4.5l6 4 6-4"/>',
+      // A handset, not a telephone: the number in these cells is a mobile.
+      phone: '<path d="M3 2.5h3l1.2 3-1.6 1.2a9 9 0 0 0 3.7 3.7L10.5 9l3 1.2v3' +
+             'a1 1 0 0 1-1.1 1A12 12 0 0 1 2 3.6 1 1 0 0 1 3 2.5z"/>',
+      // A hash, not a clock. The first drawing of this was a circle with two
+      // hands in it, which is a clock to everybody who has ever seen one -
+      // and "Ext 2438" under a clock face reads as a time.
+      ext: '<path d="M6 2.5L4.5 13.5M11.5 2.5L10 13.5M2.5 6h11M2 10h11"/>'
+    };
+
+    const icon = '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" ' +
+                 'stroke="currentColor" stroke-width="1.5" ' +
+                 'stroke-linecap="round" stroke-linejoin="round" ' +
+                 'aria-hidden="true">' + icons[kind] + '</svg>';
+
+    // tel: and mailto: are given to the browser to act on; an extension is
+    // not dialable from outside the building, so it is text.
+    const href = kind === 'mail' ? 'mailto:' + value
+               : kind === 'phone' ? 'tel:' + value.replace(/[^0-9+]/g, '')
+               : '';
+
+    const inner = icon + '<span>' + escapeHtml(value) + '</span>';
+
+    return href
+      ? '<a class="team-line" href="' + escapeHtml(href) + '" title="' +
+        escapeHtml(label) + '">' + inner + '</a>'
+      : '<span class="team-line" title="' + escapeHtml(label) + '">' +
+        inner + '</span>';
+  }
+
+
+  /**
+   * What somebody does, and which module they do it in.
+   *
+   * Both, separated, rather than one or the other. The cards showed the
+   * designation alone, and the section heads did not even get that - the
+   * organogram role replaced it, so the one card that named a manager was
+   * the one that did not say they were a manager.
+   *
+   * The module comes from moduleLabel rather than module, because the
+   * department head's is the department: his Module cell names one module
+   * because the sheet has to put something there, and he does not belong to
+   * one.
+   */
+  function roleLine(person) {
+    const bits = [];
+    if (person.title) bits.push(person.title);
+    if (person.moduleLabel) bits.push(person.moduleLabel);
+    return bits.length ? bits.join(' \u00b7 ') : '\u2014';
+  }
+
+
+  /**
+   * Initials, for somebody with no photograph.
+   *
+   * It knows that Md., Mohammad, Muhammad and Syed are honorifics and not
+   * somebody's first name - without that, a third of the cards read "MS",
+   * "MA", "MR" and tell you nothing about whose card you are looking at.
+   */
+  function initials(name) {
+    const words = String(name || '').replace(/[^A-Za-z& ]/g, ' ').split(/\s+/)
+      .filter(function (w) {
+        if (!w) return false;
+        const lower = w.toLowerCase();
+        return lower !== 'md' && lower !== 'mohammad' &&
+               lower !== 'muhammad' && lower !== 'mohd' && lower !== 'syed' &&
+               lower !== 'and' && w !== '&' && w.length > 1;
+      });
+
+    if (!words.length) return String(name || '?').slice(0, 2).toUpperCase();
+    if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+    return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+  }
+
+
+  /**
+   * Somebody's face: the photograph when there is one, initials when not.
+   *
+   * ONE PLACE, because there were three - the person card, the section card
+   * above it and the lead card above that - each building the same <img>
+   * with its own copy of the same decision. They agreed by luck.
+   *
+   * Initials rather than a silhouette: a page of identical grey outlines
+   * tells you nothing.
+   *
+   * data-alt carries the second address. wireTeamFaces() uses it if the
+   * first will not load - see photoAltUrl() in api/team-directory.js for
+   * why there are two.
+   */
+  function faceFor(person) {
+    const who = person || {};
+    if (!who.photo) {
+      return '<span class="team-face is-initials">' +
+             escapeHtml(initials(who.name || '?')) + '</span>';
+    }
+    return '<img class="team-face" src="' + escapeHtml(who.photo) + '" ' +
+           (who.photoAlt ? 'data-alt="' + escapeHtml(who.photoAlt) + '" ' : '') +
+           'alt="" loading="lazy">';
+  }
+
+
+  /**
+   * The second address, tried once, when the first will not load.
+   *
+   * Once, and then it gives up: swapping back and forth between two
+   * addresses that are both failing is a loop, and a loop that makes a
+   * network request each time round.
+   *
+   * The initials are what a failure finally lands on, because a broken
+   * image icon on a directory card reads as a broken page, and the initials
+   * were a perfectly good answer before any of these photographs existed.
+   */
+  function wireTeamFaces(root) {
+    (root || document).querySelectorAll('img.team-face').forEach(function (img) {
+      img.addEventListener('error', function () {
+        const second = img.getAttribute('data-alt');
+        if (second && !img.hasAttribute('data-tried')) {
+          img.setAttribute('data-tried', '1');
+          img.src = second;
+          return;
+        }
+        const span = document.createElement('span');
+        span.className = 'team-face is-initials';
+        const card = img.closest('.team-card, .team-sec-card, .team-lead, ' +
+                                 '.og-person');
+        const name = card && card.querySelector('strong')
+          ? card.querySelector('strong').textContent.trim() : '';
+        span.textContent = initials(name || '?');
+        img.replaceWith(span);
+      });
+    });
+  }
+
+
+  /**
+   * A blood group, as a pill on the card.
+   *
+   * Everything else on these cards is a way of reaching somebody. This is
+   * the one fact on them that is read ABOUT somebody, and read exactly
+   * once: when there has been an accident and a colleague is on the phone
+   * to a hospital. So it is marked rather than listed - a red pill the eye
+   * finds without reading the card - and it says what it is to a screen
+   * reader, because "B+" alone is not a sentence.
+   */
+  function bloodPill(person) {
+    const group = String((person && person.blood) || '').trim();
+    if (!group) return '';
+    return '<span class="team-blood" title="Blood group">' +
+             '<span class="sr-only">Blood group </span>' +
+             escapeHtml(group) +
+           '</span>';
+  }
+
+
+  /** One person, as the directory draws them. */
+  function teamCard(person, roleOverride) {
+    return '<article class="team-card">' +
+      '<div class="team-card-top">' +
+        faceFor(person) +
+        '<div class="team-who">' +
+          '<strong>' + escapeHtml(person.name) + presenceDot(person) +
+            '</strong>' +
+          // The organogram role goes ABOVE the designation and no longer in
+          // place of it. Section Head is what they are on this chart;
+          // Senior Manager is what they are, and both belong on the card.
+          (roleOverride
+            ? '<span class="team-flag">' + escapeHtml(roleOverride) + '</span>'
+            : '') +
+          '<span class="team-role">' + escapeHtml(roleLine(person)) + '</span>' +
+        '</div>' +
+        bloodPill(person) +
+      '</div>' +
+      '<div class="team-lines">' +
+        teamLink('mail', person.email, 'Email') +
+        teamLink('phone', person.phone, 'Mobile') +
+        teamLink('ext', person.ext ? 'Ext ' + person.ext : '', 'Extension') +
+      '</div>' +
+    '</article>';
+  }
+
+
+  /**
+   * One section, as the directory draws it: the head on a card, and the
+   * people under them behind it.
+   *
+   * Closed by default, all four of them. Thirty-seven cards opened at once
+   * is a page you scroll rather than read, and the question this screen is
+   * usually asked - who runs Manufacturing - is answered without opening
+   * anything.
+   */
+  function teamSectionCard(section, index) {
+    const head = section.head;
+
+    /*
+      SECTION HEAD, full stop. It used to read "Section Head, Interim" when
+      the person heading a section sits outside it - which is true of the
+      department head covering Supply Chain, and which nobody on this chart
+      needed told. The word read as a caveat on the one card that carries
+      the most authority. The arrangement it describes has not changed; the
+      page has simply stopped editorialising about it.
+
+      The flag is still computed and still sent - section.interim - because
+      a thing the system knows should not be forgotten just because one
+      screen has stopped printing it.
+    */
+    const role = head ? 'Section Head' : 'No head marked';
+
+    /*
+      ONE CARD PER HEAD, NOT TWO. The head appeared twice: once on the card
+      above the section, and again as the first card inside it the moment
+      you opened it. The second one existed because the first was a BUTTON -
+      the whole card was the control that opened the section - and an email
+      address inside a button is not a link anybody can press.
+
+      The card is a plain div now and only the footer row opens the section,
+      which leaves the contact lines free to be real links.
+    */
+    return '<div class="team-sec" data-section="' + index + '">' +
+      '<div class="team-sec-card">' +
+        '<span class="team-sec-name">' + escapeHtml(section.name) + '</span>' +
+        '<span class="team-sec-person">' +
+          faceFor(head) +
+          '<span class="team-sec-who">' +
+            // No head marked: the role line carries the whole message, so a
+            // name line here would be an em dash sitting where a person
+            // should be, which reads as a name that failed to load.
+            (head ? '<strong>' + escapeHtml(head.name) + presenceDot(head) +
+                    '</strong>' : '') +
+            '<span class="team-sec-role">' + escapeHtml(role) + '</span>' +
+            (head ? '<span class="team-sec-sub">' +
+                    escapeHtml(roleLine(head)) + '</span>' : '') +
+          '</span>' +
+          (head ? bloodPill(head) : '') +
+        '</span>' +
+
+        (head
+          ? '<div class="team-lines">' +
+              teamLink('mail', head.email, 'Email') +
+              teamLink('phone', head.phone, 'Mobile') +
+              teamLink('ext', head.ext ? 'Ext ' + head.ext : '', 'Extension') +
+            '</div>'
+          : '') +
+
+        /*
+          WHAT OPENING IT WILL SHOW, which is no longer the whole section.
+          The head is on this card, so the panel behind it holds everybody
+          else - and "9 members" over a list of eight is the kind of small
+          wrongness that makes somebody stop trusting the figures on the
+          rest of the site. A section with no head marked still says
+          members, because then the panel really does hold all of them.
+        */
+        '<button class="team-sec-open" type="button" aria-expanded="false" ' +
+                'aria-controls="teamSecBody' + index + '">' +
+          '<span class="team-sec-count">' +
+            (head ? section.members.length + ' more'
+                  : section.count + ' member' +
+                    (section.count === 1 ? '' : 's')) +
+          '</span>' +
+          '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" ' +
+               'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+               'stroke-linejoin="round" aria-hidden="true">' +
+               '<path d="M4 6l4 4 4-4"/></svg>' +
+        '</button>' +
+      '</div>' +
+
+      '<div class="team-sec-body" id="teamSecBody' + index + '" hidden>' +
+        '<div class="team-grid">' +
+          section.members.map(function (p) { return teamCard(p); }).join('') +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+
+
+  /** The directory. */
+  function renderTeam(team) {
+    const body = byId('teamBody');
+    if (!body) return;
+
+    // ---- nobody has filled the table in yet ----
+    if (!team || !team.filled || !team.count) {
+      setText('teamSub', 'The team directory has not been filled in yet.');
+      body.innerHTML =
+        '<div class="portal-empty">' +
+          '<h2>The team table is empty</h2>' +
+          '<p>This page is drawn from the <b>team</b> table rather than from ' +
+          'the code, so that nobody\'s mobile number ends up in a public ' +
+          'repository. Export the TEAM tab as <b>data\\TEAM.csv</b>, then run ' +
+          '<b>db/05-import-team.sql</b> in pgAdmin to load it.</p>' +
+        '</div>';
+      renderOrganogram(team);
+      wireTeamSwitch();
+      return;
+    }
+
+    setText('teamSub', team.count + ' people in ' + team.sections.length +
+                       ' section' + (team.sections.length === 1 ? '' : 's') +
+                       '.');
+
+    // ---- the department head, above everything, in the middle ----
+    let html = '';
+    if (team.lead) {
+      html +=
+        '<div class="team-lead-wrap">' +
+          '<article class="team-lead">' +
+            '<span class="team-lead-flag">Department Head</span>' +
+            '<div class="team-card-top">' +
+              faceFor(team.lead) +
+              '<div class="team-who">' +
+                '<strong>' + escapeHtml(team.lead.name) +
+                  presenceDot(team.lead) + '</strong>' +
+                /*
+                  Not roleLine() here. This card already carries a
+                  "Department Head" badge above it and names the department
+                  in full below, so the module - which for him IS the
+                  department, abbreviated - would be the same word twice.
+                */
+                '<span class="team-role">' +
+                  escapeHtml(team.lead.title || '\u2014') +
+                  ' \u00b7 Enterprise Application Services</span>' +
+              '</div>' +
+              /*
+                NO BLOOD GROUP ON THIS CARD. It carries one person and it
+                sits alone at the top of the chart, where a red pill is not
+                a detail on a card in a grid of thirty-six - it is the
+                second thing on the page. His group is on his card inside
+                Supply Chain, with everybody else's, which is where
+                somebody looking for one would look.
+              */
+            '</div>' +
+            '<div class="team-lines">' +
+              teamLink('mail', team.lead.email, 'Email') +
+              teamLink('phone', team.lead.phone, 'Mobile') +
+              teamLink('ext', team.lead.ext ? 'Ext ' + team.lead.ext : '',
+                       'Extension') +
+            '</div>' +
+          '</article>' +
+          /*
+            The line down to the sections, as on the organogram. Drawn
+            rather than implied: four cards under a fifth is a row of five
+            without it.
+          */
+          '<span class="team-stem" aria-hidden="true"></span>' +
+        '</div>';
+    }
+
+    html += '<div class="team-sections">' +
+      team.sections.map(teamSectionCard).join('') +
+    '</div>';
+
+    /*
+      ---- where the directory and the roster disagree ----
+
+      Admins only, and the server has already decided that: a viewer's
+      /api/portal/team comes back with both lists empty, so there is
+      nothing here to hide. It is a maintenance note rather than news - a
+      viewer can do nothing about it and would reasonably read it as the
+      page being broken - but the consequence is real: somebody in the
+      directory and not the roster has tickets that are not counted towards
+      any section's figures.
+    */
+    const drift = team.drift || { missing: [], unknown: [] };
+    if (drift.missing.length || drift.unknown.length) {
+      html += '<div class="team-drift">' +
+        '<b>The directory and the KPI roster do not name the same people.</b> ' +
+        'Section figures are worked out from the roster, so this is worth ' +
+        'closing.' +
+        (drift.missing.length
+          ? '<div>In the roster, missing from the directory: ' +
+            escapeHtml(drift.missing.join(', ')) + '</div>' : '') +
+        (drift.unknown.length
+          ? '<div>In the directory, missing from the roster: ' +
+            escapeHtml(drift.unknown.join(', ')) + '</div>' : '') +
+      '</div>';
+    }
+
+    body.innerHTML = html;
+
+    /*
+      The photographs, after the HTML is in place for the same reason the
+      buttons below are: the <img> elements do not exist until this line has
+      run, and an error listener attached later than the error is no
+      listener at all.
+    */
+    wireTeamFaces(body);
+    renderOrganogram(team);
+    wireTeamSwitch();
+    sizeTeamSky();
+
+    /*
+      ---- opening a section ----
+
+      ONE SECTION OPEN AT A TIME. Not a preference. Every open panel is
+      placed in the same cell of the grid - full width, second row - so two
+      of them land on top of each other and the one drawn last wins. Three
+      sections showing an open chevron above a single list of people is what
+      that looks like from the outside, and the people in the other two are
+      not hidden, they are underneath.
+
+      Closing the others is therefore the fix and not a nicety; the layout
+      has exactly one place to put a list.
+    */
+    const closeAll = function () {
+      body.querySelectorAll('.team-sec-open').forEach(function (other) {
+        other.setAttribute('aria-expanded', 'false');
+        other.closest('.team-sec').classList.remove('is-open');
+        const panel = byId(other.getAttribute('aria-controls'));
+        if (panel) panel.hidden = true;
+      });
+    };
+
+    body.querySelectorAll('.team-sec-open').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const wasOpen = button.getAttribute('aria-expanded') === 'true';
+        closeAll();
+
+        // Pressing the open one shuts it, which is what the chevron
+        // pointing up has been promising.
+        if (wasOpen) return;
+
+        const panel = byId(button.getAttribute('aria-controls'));
+        button.setAttribute('aria-expanded', 'true');
+        button.closest('.team-sec').classList.add('is-open');
+        if (panel) panel.hidden = false;
+        sizeTeamSky();
+      });
+    });
+  }
+
+
+  /**
+   * People grouped by the module label their cards print.
+   *
+   * In the order the people are already in - which is the roster's order,
+   * which is the order the printed chart uses. Sorting by size would
+   * reshuffle the chart every time somebody joined.
+   */
+  function moduleGroups(people) {
+    const order = [];
+    const byName = {};
+    people.forEach(function (person) {
+      const key = String(person.moduleLabel || person.module || '').trim() ||
+                  'No module';
+      if (!byName[key]) { byName[key] = []; order.push(key); }
+      byName[key].push(person);
+    });
+    return order.map(function (key) {
+      return { name: key, people: byName[key] };
+    });
+  }
+
+
+  /** Which group mailbox a section name belongs to, or null. */
+  function sectionMailFor(name) {
+    const flat = String(name || '').toLowerCase();
+    if (!flat) return null;
+
+    const table = (state.boot && state.boot.sectionMail) || [];
+    for (let i = 0; i < table.length; i++) {
+      if (table[i] && table[i].match && flat.indexOf(table[i].match) !== -1) {
+        return table[i];
+      }
+    }
+    return null;
+  }
+
+
+  /** A small envelope, at whatever size the caller needs. */
+  function mailIcon(size) {
+    return '<svg viewBox="0 0 16 16" width="' + size + '" height="' + size +
+      '" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+      'aria-hidden="true">' +
+      '<rect x="1.5" y="3.5" width="13" height="9" rx="1.5"/>' +
+      '<path d="M2 4.5l6 4 6-4"/></svg>';
+  }
+
+
+  /**
+   * One person on the chart.
+   *
+   * THE DOT GOES BESIDE THE DESIGNATION, NOT THE NAME. It followed the
+   * name, which is where it belongs on a card wide enough to hold both.
+   * These are a quarter of the row wide and some of these names are four
+   * words: a long name wraps, and a dot that will not fit on the second
+   * line takes a third line of its own for itself. One card in a column of
+   * eleven standing taller than the rest for no reason anybody can see.
+   *
+   * The designation is one short word on every card here, so it has the
+   * room, and the dot means the same thing beside either.
+   */
+  function chartPerson(person, isHead) {
+    return '<article class="og-person' + (isHead ? ' is-head' : '') + '">' +
+      faceFor(person) +
+      '<span class="og-person-who">' +
+        '<strong>' + escapeHtml(person.name) + '</strong>' +
+        (isHead ? '<span class="og-flag">Section Head</span>' : '') +
+        '<span class="og-title">' + escapeHtml(person.title || '\u2014') +
+          presenceDot(person) + '</span>' +
+        (person.id ? '<span class="og-id">' + escapeHtml(person.id) +
+                     '</span>' : '') +
+      '</span>' +
+    '</article>';
+  }
+
+
+  /**
+   * The team as a chart: everybody at once, a face and a title each.
+   *
+   * THE OTHER VIEW ANSWERS A DIFFERENT QUESTION. The directory is for "how
+   * do I reach this person" - four cards you open one at a time, with every
+   * contact detail inside. This is for "how is this team arranged", and the
+   * answer to that is useless one quarter at a time: you cannot see a shape
+   * by looking at a quarter of it. So nothing here opens, nothing here is
+   * hidden, and nothing here carries a telephone number.
+   *
+   *   EAS
+   *    |
+   *   the head of the department
+   *    |
+   *   the sections
+   *    |
+   *   the modules each section owns
+   *    |
+   *   the people in each module
+   */
+  function renderOrganogram(team) {
+    const chart = byId('teamChart');
+    if (!chart) return;
+
+    if (!team || !team.filled || !team.count) {
+      chart.innerHTML = '<div class="portal-empty">' +
+        '<h2>The team table is empty</h2>' +
+        '<p>There is nothing to draw a chart from yet.</p></div>';
+      return;
+    }
+
+    const columns = team.sections.map(function (section, index) {
+      /*
+        THE HEAD IS DRAWN IN THE SECTION THEY LEAD, whether or not they sit
+        in it. The department head covers Supply Chain from outside it, and
+        the first version of this left him off that column on the reasoning
+        that one person should appear once - which is tidy, and wrong: the
+        question this chart answers is who runs what, and a column whose
+        head is missing does not answer it. He is at the top as the
+        department head and here as the person who runs this section, which
+        is two facts about one person rather than one fact said twice.
+
+        Which module he lands in is his Module cell, like everybody else's.
+        Nothing here decides it.
+      */
+      const inSection = section.head
+        ? [section.head].concat(section.members)
+        : section.members.slice();
+
+      const groups = moduleGroups(inSection).map(function (group) {
+        return '<div class="og-module">' +
+          '<div class="og-module-head">' +
+            '<span class="og-module-name">' + escapeHtml(group.name) +
+              '</span>' +
+            '<span class="og-module-count">' + group.people.length +
+              '</span>' +
+          '</div>' +
+          '<div class="og-people">' +
+            group.people.map(function (p) {
+              return chartPerson(p,
+                Boolean(section.head && p.name === section.head.name));
+            }).join('') +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      /*
+        THE SECTION'S GROUP MAILBOX, under the bar that names it.
+
+        On the bar rather than on a card, because it belongs to the section
+        and not to the person heading it - the whole point of the alias is
+        that it keeps working when the head changes. An anchor, so it opens
+        a message; mailto and not a copy button, because the thing somebody
+        wants at that moment is a message to that section.
+
+        A section with no alias gets no line at all. Falling back to the
+        department address would invite people to write to all of EAS about
+        one section's work, which is what the four aliases were created to
+        stop.
+      */
+      const mail = sectionMailFor(section.name);
+      const mailLine = mail
+        ? '<a class="og-section-mail" href="mailto:' +
+            escapeHtml(mail.address) + '" title="' +
+            escapeHtml(mail.name) + '">' +
+            mailIcon(11) +
+            '<span>' + escapeHtml(mail.address) + '</span>' +
+          '</a>'
+        : '';
+
+      return '<div class="og-col" data-accent="' + (index % 4) + '">' +
+        '<div class="og-section' + (mailLine ? ' has-mail' : '') + '">' +
+          '<span class="og-section-top">' +
+            '<span class="og-section-name">' + escapeHtml(section.name) +
+              '</span>' +
+            '<span class="og-section-count">' + inSection.length + '</span>' +
+          '</span>' +
+          mailLine +
+        '</div>' +
+        '<div class="og-modules">' + groups + '</div>' +
+      '</div>';
+    }).join('');
+
+    /*
+      HOW MANY COLUMNS THERE ACTUALLY ARE. The grid and the bar the columns
+      hang from both need it, and both had it written in as four - which
+      drew four tracks for three sections and ran the bar out past the last
+      one into empty space.
+    */
+    chart.style.setProperty('--og-cols', String(team.sections.length || 1));
+
+    chart.innerHTML =
+      '<div class="og">' +
+        '<div class="og-root">' +
+          '<span class="og-crown">Enterprise Application Services</span>' +
+          '<span class="og-drop" aria-hidden="true"></span>' +
+          (team.lead
+            ? '<article class="og-person og-lead">' +
+                faceFor(team.lead) +
+                '<span class="og-person-who">' +
+                  '<strong>' + escapeHtml(team.lead.name) + '</strong>' +
+                  '<span class="og-flag">Department Head</span>' +
+                  '<span class="og-title">' +
+                    escapeHtml(team.lead.title || '\u2014') +
+                    presenceDot(team.lead) + '</span>' +
+                  (team.lead.id
+                    ? '<span class="og-id">' + escapeHtml(team.lead.id) +
+                      '</span>'
+                    : '') +
+                '</span>' +
+              '</article>'
+            : '') +
+          '<span class="og-drop" aria-hidden="true"></span>' +
+        '</div>' +
+        '<div class="og-cols">' + columns + '</div>' +
+      '</div>';
+
+    wireTeamFaces(chart);
+  }
+
+
+  /**
+   * The switch between the directory and the chart.
+   *
+   * Both are drawn when the team arrives and one is hidden, rather than
+   * drawn on demand: the whole of this screen is already in hand by then,
+   * so building the second costs a few milliseconds once and saves a blank
+   * pause every time somebody presses the other button.
+   *
+   * The blue band is re-measured on every switch. It is sized to the bottom
+   * of whatever is on screen, and the two views are nothing like the same
+   * height.
+   */
+  function wireTeamSwitch() {
+    const list = byId('teamViewList');
+    const chartBtn = byId('teamViewChart');
+    const body = byId('teamBody');
+    const chart = byId('teamChart');
+    if (!list || !chartBtn || !body || !chart) return;
+
+    const show = function (wantChart) {
+      body.hidden = wantChart;
+      chart.hidden = !wantChart;
+      list.classList.toggle('is-on', !wantChart);
+      chartBtn.classList.toggle('is-on', wantChart);
+      list.setAttribute('aria-selected', wantChart ? 'false' : 'true');
+      chartBtn.setAttribute('aria-selected', wantChart ? 'true' : 'false');
+      sizeTeamSky();
+    };
+
+    // Replaced rather than added to: renderTeam runs again whenever the
+    // team is reloaded, and a second listener on the same button would
+    // switch the view twice and land back where it started.
+    list.onclick = function () { show(false); };
+    chartBtn.onclick = function () { show(true); };
+  }
+
+
+  /**
+   * Stretches the blue band to the bottom of the section cards.
+   *
+   * The band is a painted element rather than a background, because the
+   * cards on it are real backdrop-filter glass and glass needs something
+   * behind it to blur. That means its height is a number, and the number
+   * was 700px: right for the cards as they were, wrong the day the heads'
+   * contact details moved onto them and the cards grew past it. The blue
+   * stopped halfway down their footers.
+   *
+   * So it is measured. Written as a custom property rather than an inline
+   * height: the band is shared with every other page, and an inline height
+   * would follow the reader to Home and sit there. The rule that reads it
+   * is scoped to the team page, so leaving it set costs nothing.
+   */
+  function sizeTeamSky() {
+    const root = byId('portalRoot');
+    const sky = document.querySelector('.portal-sky');
+    const chart = byId('teamChart');
+    const onChart = chart && !chart.hidden;
+
+    /*
+      THE WHOLE CHART, not the head's card. Everything on the organogram
+      below that card is glass too - the section headings and the module
+      panels - and glass over the white page is a grey box. The directory is
+      the other way round: only its top row is glass, and the people
+      underneath are solid cards that want the light surface.
+    */
+    const cards = document.querySelectorAll(
+      onChart ? '#teamChart .og' : '#teamBody .team-sec-card');
+    if (!root || !sky || !cards.length) return;
+
+    const top = sky.getBoundingClientRect().top;
+    let lowest = 0;
+    cards.forEach(function (card) {
+      lowest = Math.max(lowest, card.getBoundingClientRect().bottom);
+    });
+    // A little under the cards, so the blue finishes as a margin rather
+    // than as a line ruled against their edge.
+    root.style.setProperty('--team-sky', Math.round(lowest - top + 34) + 'px');
+  }
+
+
+  // =======================================================================
   // SMALL THINGS
   // =======================================================================
 
@@ -1860,6 +3036,42 @@
     openLearnings: openLearnings,
     learnVisible: learnVisible,
     LEARN: LEARN,
+
+    /*
+      THE TEAM SCREEN'S OWN HANDLES. In the same spirit as the rest of this
+      object and safe to ship for the same reason: none of them can say
+      anything the page could not say by itself a minute later, and none of
+      them names a person - whose state a beat sets comes out of the signed
+      token on the server and is not reachable from here at all.
+    */
+    loadTeam: loadTeam,
+    renderTeam: renderTeam,
+    renderOrganogram: renderOrganogram,
+    teamCard: teamCard,
+    teamSectionCard: teamSectionCard,
+    roleLine: roleLine,
+    initials: initials,
+    faceFor: faceFor,
+    bloodPill: bloodPill,
+    teamLink: teamLink,
+    moduleGroups: moduleGroups,
+    sectionMailFor: sectionMailFor,
+    presenceDot: presenceDot,
+    presenceStateOf: presenceStateOf,
+    presenceTitleOf: presenceTitleOf,
+    paintTeamPresence: paintTeamPresence,
+    refreshTeamPresence: refreshTeamPresence,
+    toggleAway: toggleAway,
+    beatNow: presenceBeat,
+    /*
+      The last map the server sent. A test asserting "my dot is right even
+      though the server did not mention me" has to be able to show that the
+      server really did not mention me, or it passes whatever happens.
+    */
+    presenceMap: function () { return presenceMap; },
+    away: function () { return presenceAway; },
+    beating: function () { return Boolean(presenceTimer); },
+    painting: function () { return Boolean(presencePaintTimer); },
     state: state
   };
 }());

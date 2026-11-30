@@ -27,6 +27,8 @@
  * does so against the modules rather than against numbers typed in here.
  */
 require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 const { signToken } = require('./auth');
 const browser = require('../tests/harness/browser');
 const portalContent = require('./portal-content');
@@ -41,9 +43,10 @@ const PAGE = BASE + '/portal.html';
 const ADMIN_ID = '20990770';
 const VIEWER_ID = '20990771';
 
-/* The pages this file has, and the three tabs that are still to come. */
-const PORTED = ['home', 'about', 'partners', 'projects', 'learnings', 'links'];
-const SOON = ['team', 'objective'];
+/* The pages this file has, and the one tab that is still to come. */
+const PORTED = ['home', 'about', 'team', 'partners', 'projects', 'learnings',
+                'links'];
+const SOON = ['objective'];
 
 /*
   THREE DOCUMENTS, AND NOT THE DATABASE'S OWN. The library on the live
@@ -65,6 +68,96 @@ const DOCS = [
 
 async function sweepDocs() {
   await db.query("DELETE FROM learn WHERE file_id LIKE 'TEST-PRT-%'");
+}
+
+/*
+  ONE ROSTER NAME THAT CANNOT MATCH ANYBODY, and it is here to stop a check
+  passing by accident.
+
+  The drift report names people who are in the KPI roster and not in the
+  directory, or the other way round. On a freshly built sandbox it is never
+  empty - the roster table has not been imported - but on the live machine
+  the two lists may well agree, and then "a viewer is sent no drift" would
+  pass against an admin who was sent none either. The check would be
+  measuring nothing and would say so to nobody.
+
+  So one name is inserted that no directory row can ever match, which makes
+  the admin's report non-empty on any machine, and the test can then show
+  that the viewer's is empty while the admin's is not. Swept at both ends.
+
+  IT CHANGES NO FIGURE. roster is read for KPI attribution by person_key,
+  and this key belongs to nobody, so no ticket can be attributed to it. The
+  2099 block is reserved for exactly this.
+*/
+const DRIFT_NAME = 'Test Roster Nobody';
+const DRIFT_KEY = 'testrosternobody';
+
+async function seedDrift() {
+  await sweepDrift();
+  await db.query(
+    `INSERT INTO roster (person_key, display_name, section, is_former)
+     VALUES ($1, $2, 'Supply Chain Applications', false)
+     ON CONFLICT (person_key) DO NOTHING`, [DRIFT_KEY, DRIFT_NAME]);
+}
+
+async function sweepDrift() {
+  await db.query('DELETE FROM roster WHERE person_key = $1', [DRIFT_KEY]);
+}
+
+/*
+  ONE INVENTED PERSON WITH EVERY CONTACT FIELD FILLED IN, and the reason is
+  a check that was measuring nothing.
+
+  It read `['email', 'phone', 'blood', 'photo', 'note'].every(k => k in m)`
+  - and `in` asks whether the KEY is there, not whether it holds anything.
+  api/team-directory.js builds every one of those keys on every person
+  whatever the row says, so blanking the columns in DIRECTORY_SQL left the
+  keys present, the values empty, and the check passing. The cards would
+  have drawn a directory with no email addresses in it.
+
+  Asserting a non-empty value instead runs straight into the problem this
+  whole suite is built around: the contents of the team table are different
+  on every machine. The six invented people in db/01-schema.sql have no
+  photographs; the thirty-seven real ones mostly do. Either way a check
+  that reads whatever is there proves nothing in particular.
+
+  So one row is inserted that is known to carry all of it, read back
+  through the endpoint, and deleted. Swept at both ends, because a run that
+  was killed half way through should not leave a stranger in the directory.
+
+  THE EMPLOYEE ID IS RESERVED - 20990772, beside the two accounts this file
+  already signs in as - and the name, address and number are obviously not
+  anybody's.
+*/
+const SEED = {
+  id: '20990772',
+  name: 'Test Directory Person',
+  title: 'Test Officer',
+  module: 'MM',
+  section: 'Test Section Applications',
+  office: 'Test Office',
+  ext: '9772',
+  mobile: '01700009772',
+  email: 'directory@example.test',
+  blood: 'AB-',
+  photo: '1TestTestTestTestTestTestTest0',
+  note: 'Inserted by portal-ui-test.js'
+};
+
+async function seedPerson() {
+  await sweepPerson();
+  await db.query(
+    `INSERT INTO team (employee_id, full_name, designation, module,
+                       department, sub_department, blood_group, office,
+                       extension, mobile, email, is_head, heads_section,
+                       photo_file_id, note)
+     VALUES ($1,$2,$3,$4,'EAS',$5,$6,$7,$8,$9,$10,false,'',$11,$12)`,
+    [SEED.id, SEED.name, SEED.title, SEED.module, SEED.section, SEED.blood,
+     SEED.office, SEED.ext, SEED.mobile, SEED.email, SEED.photo, SEED.note]);
+}
+
+async function sweepPerson() {
+  await db.query('DELETE FROM team WHERE employee_id = $1', [SEED.id]);
 }
 
 let pass = 0;
@@ -250,9 +343,23 @@ async function main() {
     Portal.html on the dot: "a dot reading OFFLINE because nothing updates
     it is a lie about a colleague."
   */
-  check('the presence dot and the Away toggle stay hidden, since nothing ' +
-        'updates them yet',
-        await p.isHidden('#portalPresDot') && await p.isHidden('#portalAway'));
+  /*
+    THE DOT AND THE TOGGLE ARE LIVE NOW, and this check is the reverse of
+    what it used to assert. It read "they stay hidden, since nothing
+    updates them yet" - which was the honest state of the port and is the
+    rule the markup was written to: Portal.html's own note says half of
+    this feature would be worse than none, because "a dot reading OFFLINE
+    because nothing updates it is a lie about a colleague."
+
+    Both halves are here, so both controls show. The EAS Team section
+    below proves the part that makes them honest.
+  */
+  check('the presence dot and the Away toggle are shown, because something ' +
+        'updates them now',
+        await p.isVisible('#portalPresDot') && await p.isVisible('#portalAway'));
+  check('and the button says what pressing it will do',
+        (await p.textContent('#portalAway')).trim() === 'Away',
+        await p.textContent('#portalAway'));
 
 
   // =======================================================================
@@ -530,7 +637,7 @@ async function main() {
   check('and a name nobody knows falls back to Home rather than to a blank ' +
         'screen',
         (await where(p)).dataPage === 'home');
-  await p.goto(PAGE + '?view=team');
+  await p.goto(PAGE + '?view=objective');
   await p.waitForSelector('#portalRoot:not([hidden])', { timeout: 20000 });
   await p.waitForTimeout(300);
   check('so does a page that is real but not ported yet',
@@ -979,6 +1086,55 @@ async function main() {
           });
           return n === boot.portfolio.pillars.length;
         }()));
+  /*
+    THE DIRECTORY IS EVERYBODY'S TOO. Team.gs guards getTeam with
+    requireSignedIn and nothing more, because everybody in the department
+    needs to be able to reach everybody else - so a viewer gets the same
+    thirty-seven cards, the same mobile numbers and the same chart.
+
+    WHAT THEY DO NOT GET IS THE DRIFT REPORT. It names people, and the
+    server leaves it out rather than the page hiding it: a viewer who opened
+    the network tab would have the list whatever the page chose to draw.
+  */
+  await seedDrift();
+  const both = await p.evaluate(async function (arg) {
+    const ask = async function (token) {
+      const res = await fetch('/api/portal/team',
+        { headers: { Authorization: 'Bearer ' + token } });
+      const d = await res.json();
+      return { status: res.status, ok: d.ok, filled: d.filled,
+               count: d.count, sections: (d.sections || []).length,
+               canAdmin: d.canAdmin,
+               missing: (d.drift && d.drift.missing) || [],
+               unknown: (d.drift && d.drift.unknown) || [] };
+    };
+    return { admin: await ask(arg.admin), viewer: await ask(arg.viewer) };
+  }, { admin: signToken(ADMIN_ID, 'ADMIN'),
+       viewer: signToken(VIEWER_ID, 'USER') });
+  await sweepDrift();
+
+  check('a viewer reads the directory like anybody else - the same people, ' +
+        'the same sections',
+        both.viewer.status === 200 && both.viewer.ok === true &&
+        both.viewer.filled === true &&
+        both.viewer.count === both.admin.count &&
+        both.viewer.sections === both.admin.sections,
+        JSON.stringify({ viewer: both.viewer.count,
+                         admin: both.admin.count }));
+  check('THE ADMIN REALLY IS SENT A DRIFT REPORT, so the next check cannot ' +
+        'pass by both being empty',
+        both.admin.canAdmin === true &&
+        both.admin.missing.indexOf(DRIFT_NAME) !== -1,
+        JSON.stringify(both.admin.missing));
+  check('AND THE VIEWER IS SENT NONE OF IT - it names people, so it is left ' +
+        'out by the server rather than hidden by the page',
+        both.viewer.canAdmin === false &&
+        both.viewer.missing.length === 0 &&
+        both.viewer.unknown.length === 0,
+        JSON.stringify({ canAdmin: both.viewer.canAdmin,
+                         missing: both.viewer.missing,
+                         unknown: both.viewer.unknown }));
+
   check('and the boot refuses them nothing, because there is nothing on it ' +
         'to refuse',
         await (async function () {
@@ -991,6 +1147,953 @@ async function main() {
                  d.links.length === boot.links.length;
         }()));
 
+
+  // =======================================================================
+  console.log('');
+  console.log('  EAS Team');
+  // =======================================================================
+  /*
+    WHAT THIS SECTION WILL NOT DO: ASSERT AGAINST THE DIRECTORY.
+
+    Six suites on this port have now had to learn the same lesson, and this
+    screen is the one where getting it wrong would be worst. The team table
+    on the live machine holds thirty-seven real people in four sections; in
+    a fresh sandbox it holds six invented ones in four differently-named
+    sections. A check reading "four sections" or "the head of Manufacturing
+    is on the card" passes on one machine and fails on the other, and the
+    failure says nothing about the code.
+
+    So the checks below split in two.
+
+    WHAT IS TRUE OF ANY DIRECTORY is asserted against the live data: that
+    it came back filled, that every section has a name and a head or an
+    honest note saying it has none, and - the one that matters - that every
+    section's count equals the number of people the panel actually draws.
+    Those hold for six people and for thirty-seven.
+
+    WHAT THE PAGE DRAWS is asserted against a directory this file invents
+    and hands straight to renderTeam(), which is exported for exactly this.
+    Nine people, four sections, one interim head, one section with no head,
+    one person with no module and one with no blood group - a shape the
+    real data does not currently have and which the page has to get right
+    anyway. Deterministic, identical on both machines, and it never touches
+    the team table, so there is nothing to sweep.
+
+    NO REAL NAMES, and no invented ones that could be mistaken for real:
+    reserved 2099 employee IDs and example.test addresses throughout.
+  */
+  const FIXTURE = {
+    ok: true, filled: true, count: 9, canAdmin: true,
+    lead: {
+      name: 'Test Lead Zero', id: '20990900', title: 'Senior Manager',
+      module: 'MM', moduleLabel: 'MM', section: 'ALL', dept: 'EAS',
+      office: 'Office One', ext: '9900', phone: '01700000900',
+      email: 'lead@example.test', blood: 'A+', photo: '', photoAlt: '',
+      note: '', leads: 'Supply Chain Applications', presence: 'OFFLINE',
+      role: 'MASTER'
+    },
+    sections: [
+      {
+        /* An interim head: he leads this and sits in no section. */
+        name: 'Supply Chain Applications', count: 3, interim: true,
+        head: null,   /* filled in below, so it is the same object */
+        members: [
+          { name: 'Test Person One', id: '20990901', title: 'Senior Officer',
+            module: 'SD', moduleLabel: 'SD', section: 'Supply Chain Applications',
+            dept: 'EAS', office: 'Office One', ext: '9901',
+            phone: '01700000901', email: 'one@example.test', blood: 'B+',
+            photo: '', photoAlt: '', note: '', leads: '',
+            presence: 'ACTIVE', role: 'USER' },
+          { name: 'Test Person Two', id: '20990902', title: 'Officer',
+            /* NO MODULE. roleLine has to print the designation alone
+               rather than "Officer - " with nothing after the dot. */
+            module: '', moduleLabel: '', section: 'Supply Chain Applications',
+            dept: 'EAS', office: 'Office Two', ext: '',
+            phone: '', email: 'two@example.test', blood: '',
+            photo: '', photoAlt: '', note: '', leads: '',
+            presence: 'AWAY', role: 'USER' }
+        ]
+      },
+      {
+        name: 'Sales and Customer Applications', count: 2, interim: false,
+        head: { name: 'Test Lead Three', id: '20990903', title: 'Manager',
+                module: 'SD', moduleLabel: 'SD',
+                section: 'Sales and Customer Applications', dept: 'EAS',
+                office: 'Office One', ext: '9903', phone: '01700000903',
+                email: 'three@example.test', blood: 'O+',
+                /*
+                  A photograph, so the <img> path and its fallback are
+                  exercised rather than only the initials one.
+
+                  A data: URI AND NOT A DRIVE ADDRESS, which the first
+                  draft of this used. A made-up file id is a request to
+                  lh3.googleusercontent.com that cannot succeed - 404 where
+                  there is internet, a tunnel failure where there is not -
+                  and the console check at the end of this suite counts
+                  every request the page made and failed to get. So the
+                  fixture asked for a file that does not exist and then
+                  failed the suite for not receiving it.
+
+                  One transparent pixel, inline, loads instantly and off
+                  nobody's network. data-alt below is still a Drive address
+                  because that is the field under test, and it is never
+                  fetched: the first one loaded.
+                */
+                photo: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP//' +
+                       'ACwAAAAAAQABAAACAUwAOw==',
+                photoAlt: 'https://drive.google.com/thumbnail?id=' +
+                          '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456&sz=w600',
+                note: '', leads: 'Yes', presence: 'OFFLINE', role: 'ADMIN' },
+        members: [
+          { name: 'Md. Test Person Four', id: '20990904', title: 'Officer',
+            module: 'MM', moduleLabel: 'MM',
+            section: 'Sales and Customer Applications', dept: 'EAS',
+            office: 'Office One', ext: '9904', phone: '01700000904',
+            email: 'four@example.test', blood: 'AB+', photo: '',
+            photoAlt: '', note: '', leads: '', presence: 'OFFLINE',
+            role: 'USER' }
+        ]
+      },
+      {
+        /* NO HEAD MARKED, which is a real state and has its own wording. */
+        name: 'Manufacturing Applications', count: 2, interim: false,
+        head: null,
+        members: [
+          { name: 'Test Person Five', id: '20990905', title: 'Officer',
+            module: 'PP', moduleLabel: 'PP',
+            section: 'Manufacturing Applications', dept: 'EAS',
+            office: 'Office Two', ext: '9905', phone: '01700000905',
+            email: 'five@example.test', blood: 'A-', photo: '',
+            photoAlt: '', note: '', leads: '', presence: 'OFFLINE',
+            role: 'USER' },
+          { name: 'Test Person Six', id: '20990906', title: 'Junior Officer',
+            module: 'PP', moduleLabel: 'PP',
+            section: 'Manufacturing Applications', dept: 'EAS',
+            office: 'Office Two', ext: '9906', phone: '01700000906',
+            email: 'six@example.test', blood: 'O-', photo: '',
+            photoAlt: '', note: '', leads: '', presence: 'OFFLINE',
+            role: 'USER' }
+        ]
+      },
+      {
+        name: 'Financial Applications', count: 2, interim: false,
+        head: { name: 'Test Lead Seven', id: '20990907', title: 'Manager',
+                module: 'FI', moduleLabel: 'FI',
+                section: 'Financial Applications', dept: 'EAS',
+                office: 'Office One', ext: '9907', phone: '01700000907',
+                email: 'seven@example.test', blood: 'B-', photo: '',
+                photoAlt: '', note: '', leads: 'Yes', presence: 'OFFLINE',
+                role: 'ADMIN' },
+        members: [
+          { name: 'Test Person Eight', id: '20990908', title: 'Officer',
+            /* A DIFFERENT MODULE FROM THE SECTION'S, so the chart has to
+               draw two module panels in one column rather than one. */
+            module: 'CO', moduleLabel: 'CO',
+            section: 'Financial Applications', dept: 'EAS',
+            office: 'Office One', ext: '9908', phone: '01700000908',
+            email: 'eight@example.test', blood: '', photo: '',
+            photoAlt: '', note: '', leads: '', presence: 'OFFLINE',
+            role: 'USER' }
+        ]
+      }
+    ],
+    drift: { missing: ['Test Roster Nine'], unknown: ['Test Person Two'] }
+  };
+  /* The interim head IS the department head - the same person, one object. */
+  FIXTURE.sections[0].head = FIXTURE.lead;
+
+  await open(p, 'ADMIN');
+  await p.evaluate(function () {
+    window.__portalScreen.showView('team');
+  });
+  await p.waitForTimeout(400);
+
+  check('the EAS Team tab is a tab like the others now, not a disabled one',
+        await p.evaluate(function () {
+          const t = document.querySelector('.portal-tab[data-view="team"]');
+          return Boolean(t) && !t.disabled && !t.classList.contains('is-soon');
+        }));
+  check('and pressing it opens the page',
+        (await where(p)).dataPage === 'team' &&
+        (await where(p)).shown.join(',') === 'team');
+
+  // ---- what is true of any directory ----
+  const live = await p.evaluate(async function () {
+    const res = await fetch('/api/portal/team', {
+      headers: { Authorization: 'Bearer ' +
+                 sessionStorage.getItem('easToken') }
+    });
+    return res.json();
+  });
+  check('the directory came back filled, from whatever is in the table',
+        live.ok === true && live.filled === true && live.count > 0,
+        JSON.stringify({ ok: live.ok, filled: live.filled,
+                         count: live.count }));
+  check('every section has a name',
+        live.sections.length > 0 &&
+        live.sections.every(function (s) {
+          return typeof s.name === 'string' && s.name.trim() !== '';
+        }),
+        JSON.stringify(live.sections.map(function (s) { return s.name; })));
+  /*
+    THE COUNT ON THE CARD HAS TO EQUAL THE PEOPLE BEHIND IT. Team.gs calls
+    a mismatch here "the kind of small wrongness that makes somebody
+    distrust the rest of the page", and it is the one invariant of this
+    screen that holds whatever is in the table.
+  */
+  check('every section counts its head plus the people in its panel, exactly',
+        live.sections.every(function (s) {
+          return s.count === s.members.length + (s.head ? 1 : 0);
+        }),
+        JSON.stringify(live.sections.map(function (s) {
+          return { name: s.name, count: s.count, members: s.members.length,
+                   head: Boolean(s.head) };
+        })));
+  check('and nobody is in two sections at once',
+        (function () {
+          const seen = {};
+          let twice = 0;
+          live.sections.forEach(function (s) {
+            s.members.forEach(function (m) {
+              if (seen[m.name]) twice++;
+              seen[m.name] = true;
+            });
+          });
+          return twice === 0;
+        }()));
+  /*
+    THE FIVE COLUMNS /api/team DOES NOT SEND. They are why this endpoint
+    exists rather than the directory reusing the Master screen's one, so a
+    payload missing any of them means the cards draw blanks - with no error
+    anywhere, because an empty string renders as nothing at all.
+  */
+  await seedPerson();
+  const seeded = await p.evaluate(async function (want) {
+    const res = await fetch('/api/portal/team', {
+      headers: { Authorization: 'Bearer ' +
+                 sessionStorage.getItem('easToken') }
+    });
+    const d = await res.json();
+    let found = null;
+    (d.sections || []).forEach(function (s) {
+      if (s.head && s.head.id === want) found = s.head;
+      (s.members || []).forEach(function (m) {
+        if (m.id === want) found = m;
+      });
+    });
+    if (d.lead && d.lead.id === want) found = d.lead;
+    return found;
+  }, SEED.id);
+  await sweepPerson();
+
+  check('a person in the table comes back through the endpoint at all',
+        Boolean(seeded) && seeded.name === SEED.name,
+        JSON.stringify(seeded && seeded.name));
+  check('WITH EVERY CONTACT FIELD THE CARDS PRINT, carrying its value and ' +
+        'not just its name',
+        Boolean(seeded) &&
+        seeded.email === SEED.email &&
+        seeded.phone === SEED.mobile &&
+        seeded.blood === SEED.blood &&
+        seeded.ext === SEED.ext &&
+        seeded.note === SEED.note &&
+        seeded.title === SEED.title &&
+        seeded.office === SEED.office,
+        JSON.stringify(seeded));
+  /*
+    AND THE PHOTOGRAPH AS A URL AN <img> CAN LOAD, built from the file id
+    in the column - lh3.googleusercontent.com, which is Google's CDN
+    resizing the actual file, with drive.google.com/thumbnail kept as the
+    fallback. api/team-directory.js's photoUrl() says why there are two and
+    why the thumbnail endpoint is the second one.
+  */
+  check('and the photograph as two addresses, built from the file id',
+        Boolean(seeded) &&
+        seeded.photo === 'https://lh3.googleusercontent.com/d/' +
+                         SEED.photo + '=w600' &&
+        seeded.photoAlt === 'https://drive.google.com/thumbnail?id=' +
+                            SEED.photo + '&sz=w600',
+        JSON.stringify({ photo: seeded && seeded.photo,
+                         alt: seeded && seeded.photoAlt }));
+
+
+  // ---- what the page draws, from the fixture ----
+  const drawn = await p.evaluate(function (team) {
+    window.__portalScreen.renderTeam(team);
+    const body = document.getElementById('teamBody');
+    const names = function (sel) {
+      return Array.prototype.slice.call(body.querySelectorAll(sel))
+        .map(function (e) { return e.textContent.trim(); });
+    };
+    return {
+      sub: document.getElementById('teamSub').textContent.trim(),
+      leadName: body.querySelector('.team-lead strong')
+        ? body.querySelector('.team-lead strong').textContent.trim() : '',
+      leadFlag: body.querySelector('.team-lead-flag')
+        ? body.querySelector('.team-lead-flag').textContent.trim() : '',
+      leadRole: body.querySelector('.team-lead .team-role')
+        ? body.querySelector('.team-lead .team-role').textContent.trim() : '',
+      leadBlood: body.querySelectorAll('.team-lead .team-blood').length,
+      stem: body.querySelectorAll('.team-stem').length,
+      sections: names('.team-sec-name'),
+      roles: names('.team-sec-role'),
+      counts: names('.team-sec-count'),
+      heads: Array.prototype.slice.call(
+        body.querySelectorAll('.team-sec-card')).map(function (c) {
+          const s = c.querySelector('.team-sec-who strong');
+          return s ? s.textContent.trim() : '';
+        }),
+      panels: Array.prototype.slice.call(
+        body.querySelectorAll('.team-sec-body')).map(function (b) {
+          return b.querySelectorAll('.team-card').length;
+        }),
+      hiddenPanels: Array.prototype.slice.call(
+        body.querySelectorAll('.team-sec-body')).filter(function (b) {
+          return b.hidden;
+        }).length,
+      drift: body.querySelectorAll('.team-drift').length,
+      driftText: body.querySelector('.team-drift')
+        ? body.querySelector('.team-drift').textContent.replace(/\s+/g, ' ')
+        : '',
+      initials: names('.team-face.is-initials'),
+      photos: body.querySelectorAll('img.team-face').length,
+      mailto: Array.prototype.slice.call(
+        body.querySelectorAll('a.team-line[href^="mailto:"]')).length,
+      tel: Array.prototype.slice.call(
+        body.querySelectorAll('a.team-line[href^="tel:"]')).map(function (a) {
+          return a.getAttribute('href');
+        }),
+      extText: names('.team-sec-card .team-line[title="Extension"] span')
+    };
+  }, FIXTURE);
+
+  check('the sub-line counts the people and the sections it was given',
+        drawn.sub === '9 people in 4 sections.', drawn.sub);
+  check('the department head is above everything, flagged as such',
+        drawn.leadName.indexOf('Test Lead Zero') === 0 &&
+        drawn.leadFlag === 'Department Head', JSON.stringify(drawn));
+  /*
+    NOT roleLine() ON THAT CARD. App.html: the badge above it already says
+    Department Head and the line below names the department in full, "so
+    the module - which for him IS the department, abbreviated - would be
+    the same word twice."
+  */
+  check('his line names the department in full and not his module twice',
+        /Senior Manager/.test(drawn.leadRole) &&
+        /Enterprise Application Services/.test(drawn.leadRole) &&
+        !/\bMM\b/.test(drawn.leadRole), drawn.leadRole);
+  check('NO BLOOD GROUP ON THAT ONE CARD - it sits alone at the top, where ' +
+        'a red pill would be the second thing on the page',
+        drawn.leadBlood === 0);
+  check('and the line down to the sections is drawn, not implied',
+        drawn.stem === 1);
+
+  check('the four sections are drawn in the order they arrived',
+        JSON.stringify(drawn.sections) === JSON.stringify(
+          ['Supply Chain Applications', 'Sales and Customer Applications',
+           'Manufacturing Applications', 'Financial Applications']),
+        JSON.stringify(drawn.sections));
+  /*
+    SECTION HEAD, FULL STOP, on all three that have one. App.html removed
+    the word Interim deliberately: "it read as a caveat on the one card
+    that carries the most authority."
+  */
+  check('a head is a Section Head whether or not they sit in the section',
+        JSON.stringify(drawn.roles) === JSON.stringify(
+          ['Section Head', 'Section Head', 'No head marked', 'Section Head']),
+        JSON.stringify(drawn.roles));
+  check('AND A SECTION WITH NOBODY MARKED SAYS SO, rather than showing an ' +
+        'em dash where a person should be',
+        drawn.heads[2] === '', JSON.stringify(drawn.heads));
+  /*
+    "N more" WHERE THERE IS A HEAD, "N members" WHERE THERE IS NOT. The
+    head is on the card above, so the panel holds everybody else - and "3
+    more" over a panel of two is exactly the small wrongness the count
+    exists to avoid.
+  */
+  check('the footer promises what the panel actually holds',
+        JSON.stringify(drawn.counts) ===
+          JSON.stringify(['2 more', '1 more', '2 members', '1 more']) &&
+        JSON.stringify(drawn.panels) === JSON.stringify([2, 1, 2, 1]),
+        JSON.stringify({ counts: drawn.counts, panels: drawn.panels }));
+  check('and every panel starts closed - thirty-seven cards at once is a ' +
+        'page you scroll rather than read',
+        drawn.hiddenPanels === 4);
+
+  check('the interim head\'s own card is in the section he covers',
+        drawn.heads[0].indexOf('Test Lead Zero') === 0,
+        JSON.stringify(drawn.heads));
+
+  check('a photograph is an <img> with the second address on it, for when ' +
+        'the first will not load',
+        drawn.photos === 1 &&
+        (await p.evaluate(function () {
+          const img = document.querySelector('#teamBody img.team-face');
+          return Boolean(img && img.getAttribute('data-alt') &&
+                         /drive\.google\.com\/thumbnail/
+                           .test(img.getAttribute('data-alt')));
+        })));
+  /*
+    EVERYBODY ELSE GETS INITIALS, AND NONE OF THEM IS BLANK. The count is
+    not asserted: it came out ten rather than the eight the fixture has
+    people, because the department head is drawn twice - once on his own
+    card and once as the head of the section he covers - and the section
+    with nobody marked gets a placeholder rather than a gap. All three of
+    those are correct, so the number is not the thing worth pinning. An
+    empty circle where a face should be is.
+  */
+  check('and everybody else gets initials, none of them blank',
+        drawn.initials.length > 0 &&
+        drawn.initials.every(function (t) {
+          return t.length >= 1 && t.length <= 2;
+        }), JSON.stringify(drawn.initials));
+  /*
+    THE HONORIFIC IS NOT A FIRST NAME, and this is tested on the function
+    rather than on the rendered cards - which is the whole reason it is
+    worth a note.
+
+    The first version read the cards and looked for 'TF' among the initials
+    on them, for 'Md. Test Person Four'. It passed whatever initials() did,
+    because 'Test Person Five' is also T and F: two different people
+    produced the value being looked for, so finding it proved nothing about
+    either. The same shape of mistake as the four counts that collided on
+    the Summary screen.
+
+    So the function is asked directly, about each spelling of the honorific
+    in turn. 'Md. Abul Masum Siddique' is a real pattern on the real
+    directory - a third of the cards begin with one of these - and without
+    the filter they all read MA, MS, MR and tell you nothing about whose
+    card you are looking at.
+  */
+  const inits = await p.evaluate(function () {
+    const f = window.__portalScreen.initials;
+    return {
+      md: f('Md. Test Person Four'),
+      mdNoDot: f('Md Test Person Four'),
+      mohammad: f('Mohammad Test Person Four'),
+      muhammad: f('Muhammad Test Person Four'),
+      mohd: f('Mohd Test Person Four'),
+      syed: f('Syed Test Person Four'),
+      plain: f('Test Person Four'),
+      oneWord: f('Testperson'),
+      empty: f(''),
+      symbols: f('!!!')
+    };
+  });
+  check('every spelling of the honorific is skipped, so the initials are ' +
+        'the person\'s own',
+        ['md', 'mdNoDot', 'mohammad', 'muhammad', 'mohd', 'syed', 'plain']
+          .every(function (k) { return inits[k] === 'TF'; }),
+        JSON.stringify(inits));
+  check('a single-word name gives its first two letters',
+        inits.oneWord === 'TE', inits.oneWord);
+  check('and a name that is nothing at all still gives something to draw',
+        inits.empty === '?' && inits.symbols.length > 0,
+        JSON.stringify({ empty: inits.empty, symbols: inits.symbols }));
+
+  check('an email is a mailto and a mobile is a tel, so a phone can dial it',
+        drawn.mailto > 0 && drawn.tel.length > 0 &&
+        drawn.tel.every(function (h) { return /^tel:\+?[0-9]+$/.test(h); }),
+        JSON.stringify(drawn.tel));
+  check('AN EXTENSION IS TEXT - it is not dialable from outside the building',
+        (await p.evaluate(function () {
+          const ext = document.querySelectorAll(
+            '#teamBody .team-line[title="Extension"]');
+          return Array.prototype.slice.call(ext).every(function (e) {
+            return e.tagName.toLowerCase() === 'span';
+          }) && ext.length > 0;
+        })));
+  check('and an empty cell draws no line at all, rather than an empty one',
+        await p.evaluate(function () {
+          /* Test Person Two has no extension and no mobile. */
+          const cards = document.querySelectorAll('#teamBody .team-card');
+          let him = null;
+          cards.forEach(function (c) {
+            if (/Test Person Two/.test(c.textContent)) him = c;
+          });
+          return Boolean(him) && him.querySelectorAll('.team-line').length === 1;
+        }));
+  check('somebody with no module gets their designation alone, not a ' +
+        'dangling separator',
+        await p.evaluate(function () {
+          const cards = document.querySelectorAll('#teamBody .team-card');
+          let line = '';
+          cards.forEach(function (c) {
+            if (/Test Person Two/.test(c.textContent)) {
+              line = c.querySelector('.team-role').textContent.trim();
+            }
+          });
+          return line === 'Officer';
+        }));
+  check('a blood group is a pill, and nobody without one gets an empty pill',
+        await p.evaluate(function () {
+          const pills = document.querySelectorAll('#teamBody .team-blood');
+          return pills.length > 0 &&
+                 Array.prototype.slice.call(pills).every(function (x) {
+                   return x.textContent.replace(/Blood group/, '').trim() !== '';
+                 });
+        }));
+
+  // ---- opening a section ----
+  const opened = await p.evaluate(async function () {
+    const buttons = document.querySelectorAll('#teamBody .team-sec-open');
+    buttons[0].click();
+    const first = {
+      open: buttons[0].getAttribute('aria-expanded'),
+      shown: !document.getElementById('teamSecBody0').hidden
+    };
+    buttons[2].click();
+    const second = {
+      firstNowOpen: buttons[0].getAttribute('aria-expanded'),
+      firstShown: !document.getElementById('teamSecBody0').hidden,
+      thirdShown: !document.getElementById('teamSecBody2').hidden
+    };
+    buttons[2].click();
+    const third = { thirdShown: !document.getElementById('teamSecBody2').hidden };
+    return { first: first, second: second, third: third };
+  });
+  check('pressing a section opens it',
+        opened.first.open === 'true' && opened.first.shown === true,
+        JSON.stringify(opened.first));
+  /*
+    ONE SECTION OPEN AT A TIME, AND IT IS NOT A PREFERENCE. Every open
+    panel is placed in the same cell of the grid - full width, second row -
+    so two of them land on top of each other and the one drawn last wins.
+    The people in the other are not hidden; they are underneath.
+  */
+  check('AND OPENING ANOTHER SHUTS IT, because the grid has exactly one ' +
+        'place to put a list',
+        opened.second.firstNowOpen === 'false' &&
+        opened.second.firstShown === false &&
+        opened.second.thirdShown === true, JSON.stringify(opened.second));
+  check('and pressing the open one shuts it, as the chevron promises',
+        opened.third.thirdShown === false);
+
+  // ---- the drift notice ----
+  check('the drift notice names both directions when the lists disagree',
+        drawn.drift === 1 &&
+        /missing from the directory: Test Roster Nine/.test(drawn.driftText) &&
+        /missing from the roster: Test Person Two/.test(drawn.driftText),
+        drawn.driftText);
+  check('and no notice at all when they agree',
+        await p.evaluate(function (team) {
+          const quiet = JSON.parse(JSON.stringify(team));
+          quiet.drift = { missing: [], unknown: [] };
+          window.__portalScreen.renderTeam(quiet);
+          return document.querySelectorAll('#teamBody .team-drift').length === 0;
+        }, FIXTURE));
+
+  // ---- the organogram ----
+  const chart = await p.evaluate(function (team) {
+    window.__portalScreen.renderTeam(team);
+    document.getElementById('teamViewChart').click();
+    const c = document.getElementById('teamChart');
+    const text = function (sel) {
+      return Array.prototype.slice.call(c.querySelectorAll(sel))
+        .map(function (e) { return e.textContent.trim(); });
+    };
+    return {
+      bodyHidden: document.getElementById('teamBody').hidden,
+      chartHidden: c.hidden,
+      crown: c.querySelector('.og-crown')
+        ? c.querySelector('.og-crown').textContent.trim() : '',
+      cols: c.querySelectorAll('.og-col').length,
+      colsVar: c.style.getPropertyValue('--og-cols'),
+      sectionNames: text('.og-section-name'),
+      sectionCounts: text('.og-section-count'),
+      modules: Array.prototype.slice.call(
+        c.querySelectorAll('.og-col')).map(function (col) {
+          return Array.prototype.slice.call(
+            col.querySelectorAll('.og-module-name')).map(function (m) {
+              return m.textContent.trim();
+            });
+        }),
+      moduleCounts: text('.og-module-count'),
+      headFlags: text('.og-person.is-head .og-flag'),
+      leadFlag: c.querySelector('.og-lead .og-flag')
+        ? c.querySelector('.og-lead .og-flag').textContent.trim() : '',
+      mails: Array.prototype.slice.call(
+        c.querySelectorAll('.og-section-mail')).map(function (a) {
+          return a.getAttribute('href');
+        }),
+      phones: c.querySelectorAll('[href^="tel:"]').length,
+      people: c.querySelectorAll('.og-person').length
+    };
+  }, FIXTURE);
+
+  check('the Organogram button swaps the views',
+        chart.bodyHidden === true && chart.chartHidden === false);
+  check('the chart is rooted in the department',
+        chart.crown === 'Enterprise Application Services' &&
+        chart.leadFlag === 'Department Head', JSON.stringify(chart.crown));
+  /*
+    HOW MANY COLUMNS THERE ACTUALLY ARE. Both the grid and the bar the
+    columns hang from had this written in as four, "which drew four tracks
+    for three sections and ran the bar out past the last one into empty
+    space."
+  */
+  check('it draws one column per section and says so to the stylesheet',
+        chart.cols === 4 && chart.colsVar === '4',
+        JSON.stringify({ cols: chart.cols, csvar: chart.colsVar }));
+  /*
+    AND AGAIN WITH A DIFFERENT NUMBER OF THEM, which is the only version of
+    this check worth having.
+
+    The figure was written into both the grid and the bar the columns hang
+    from as four - "which drew four tracks for three sections and ran the
+    bar out past the last one into empty space". The check above cannot see
+    that, because the fixture has four sections: a page that hard-codes 4
+    and a page that counts them agree exactly when there are four, and the
+    mutation that puts the 4 back passed the whole suite.
+
+    Three sections, then two. A hard-coded four fails both.
+  */
+  const counted = await p.evaluate(function (team) {
+    const S = window.__portalScreen;
+    const read = function (n) {
+      const cut = JSON.parse(JSON.stringify(team));
+      cut.sections = cut.sections.slice(0, n);
+      cut.count = cut.sections.reduce(function (t, x) {
+        return t + x.members.length;
+      }, 1);
+      S.renderTeam(cut);
+      const c = document.getElementById('teamChart');
+      return { want: n, cols: c.querySelectorAll('.og-col').length,
+               csvar: c.style.getPropertyValue('--og-cols') };
+    };
+    return [read(3), read(2), read(1)];
+  }, FIXTURE);
+  check('three sections draw three columns, two draw two, one draws one',
+        counted.every(function (r) {
+          return r.cols === r.want && r.csvar === String(r.want);
+        }), JSON.stringify(counted));
+  /*
+    THE HEAD IS DRAWN IN THE SECTION THEY LEAD, whether or not they sit in
+    it - so Supply Chain's column counts three where the directory's panel
+    holds two, and both are right.
+  */
+  check('a section\'s column counts its head among its people',
+        JSON.stringify(chart.sectionCounts) ===
+          JSON.stringify(['3', '2', '2', '2']),
+        JSON.stringify(chart.sectionCounts));
+  check('and the head is flagged on the chart as well',
+        chart.headFlags.length === 3 &&
+        chart.headFlags.every(function (f) { return f === 'Section Head'; }),
+        JSON.stringify(chart.headFlags));
+  check('people are grouped by the module their card prints',
+        JSON.stringify(chart.modules[3]) === JSON.stringify(['FI', 'CO']),
+        JSON.stringify(chart.modules));
+  check('and somebody with no module lands in a panel that says so rather ' +
+        'than in a blank one',
+        chart.modules[0].indexOf('No module') !== -1,
+        JSON.stringify(chart.modules[0]));
+  /*
+    THE SECTION'S GROUP MAILBOX, on the bar rather than on a card: the
+    alias belongs to the section and keeps working when the head changes.
+    Matched by substring, which is why 'Sales and Customer Applications'
+    here finds the address announced for 'Sales & Customer Applications'.
+  */
+  check('each section bar carries its own group mailbox',
+        chart.mails.length === 4 &&
+        chart.mails.every(function (h) {
+          return /^mailto:[a-z.]+@tekvision\.com\.bd$/.test(h);
+        }),
+        JSON.stringify(chart.mails));
+  check('AND THE CHART CARRIES NO TELEPHONE NUMBERS - it answers how the ' +
+        'team is arranged, not how to reach one person',
+        chart.phones === 0);
+
+  // ---- presence ----
+  const dots = await p.evaluate(async function (team) {
+    const S = window.__portalScreen;
+    document.getElementById('teamViewList').click();
+    S.renderTeam(team);
+    await S.refreshTeamPresence();
+
+    const stateOf = function (who) {
+      const el = document.querySelector(
+        '#teamBody [data-pres="' + who + '"]');
+      return el ? el.getAttribute('data-state') : null;
+    };
+    const titleOf = function (who) {
+      const el = document.querySelector(
+        '#teamBody [data-pres="' + who + '"]');
+      return el ? el.getAttribute('title') : null;
+    };
+
+    return {
+      map: S.presenceMap(),
+      beating: S.beating(),
+      painting: S.painting(),
+      topDotHidden: document.getElementById('portalPresDot').hidden,
+      awayHidden: document.getElementById('portalAway').hidden,
+      awayLabel: document.getElementById('portalAway').textContent.trim(),
+      /* Somebody the server did not mention. */
+      strangerState: stateOf('20990901'),
+      strangerTitle: titleOf('20990901'),
+      /*
+        THE REPAINT REACHES BOTH VIEWS, PROVED BY SCRIBBLING ON THEM.
+
+        The first version of this counted the chart's dots and checked the
+        number was above nought - which is not a test of anything. The
+        mutation that narrows the selector back to '#teamBody [data-pres]',
+        exactly as App.html has it, left that check passing: the dots were
+        still there, they were simply never painted again.
+
+        So both views are deliberately set to a state the page would never
+        produce, paintTeamPresence() is called, and the question is whether
+        the nonsense was corrected. A selector that misses a view leaves
+        its scribble sitting there.
+      */
+      scribbled: (function () {
+        document.getElementById('teamViewChart').click();
+        const all = document.querySelectorAll(
+          '#teamBody [data-pres], #teamChart [data-pres]');
+        all.forEach(function (d) { d.setAttribute('data-state', 'SCRIBBLE'); });
+
+        const before = {
+          body: document.querySelectorAll(
+            '#teamBody [data-state="SCRIBBLE"]').length,
+          chart: document.querySelectorAll(
+            '#teamChart [data-state="SCRIBBLE"]').length
+        };
+
+        S.paintTeamPresence();
+
+        return {
+          before: before,
+          after: {
+            body: document.querySelectorAll(
+              '#teamBody [data-state="SCRIBBLE"]').length,
+            chart: document.querySelectorAll(
+              '#teamChart [data-state="SCRIBBLE"]').length
+          }
+        };
+      }())
+    };
+  }, FIXTURE);
+
+  check('the dot and the Away toggle are no longer hidden, because ' +
+        'something updates them now',
+        dots.topDotHidden === false && dots.awayHidden === false);
+  check('the beat is running, and the team page is repainting while it is up',
+        dots.beating === true && dots.painting === true);
+  check('"Away" is what the button will DO, not what the state is',
+        dots.awayLabel === 'Away', dots.awayLabel);
+  /*
+    A PERSON THE SERVER DID NOT MENTION IS OFFLINE, not blank and not
+    green. The fixture's people are not in the team table, so /api/presence
+    says nothing about any of them - which is exactly the case that has to
+    come out grey rather than inheriting whatever the last paint left.
+  */
+  check('somebody the server did not mention shows as not signed in',
+        dots.strangerState === 'OFFLINE' &&
+        dots.strangerTitle === 'Not signed in',
+        JSON.stringify({ state: dots.strangerState,
+                         title: dots.strangerTitle,
+                         mentioned: Object.keys(dots.map).length }));
+  /*
+    AND THE CHART'S DOTS ARE PAINTED TOO. App.html's repaint reads
+    '#teamBody [data-pres]' only, so the organogram's dots were set once
+    when the chart was built and never again. This port paints both.
+  */
+  check('there were dots in both views to repaint, so the next check ' +
+        'cannot pass by finding nothing',
+        dots.scribbled.before.body > 0 && dots.scribbled.before.chart > 0,
+        JSON.stringify(dots.scribbled.before));
+  check('AND THE REPAINT CORRECTS BOTH, the organogram included',
+        dots.scribbled.after.body === 0 && dots.scribbled.after.chart === 0,
+        JSON.stringify(dots.scribbled));
+
+  /*
+    MY OWN DOT IS NOT READ BACK FROM THE SERVER, which is the decision two
+    visible bugs were traded for. This test signs in as an account with no
+    directory row, so the server genuinely does not mention it - and the
+    dot still has to be right, immediately, because the browser is the
+    authority on its own state.
+  */
+  const mine = await p.evaluate(async function (arg) {
+    const S = window.__portalScreen;
+    const team = arg.team;
+    const me = arg.me;
+    const self = JSON.parse(JSON.stringify(team));
+    self.sections[0].members[0].id = me;
+    self.sections[0].members[0].name = 'Test Person Me';
+    document.getElementById('teamViewList').click();
+    S.renderTeam(self);
+    await S.refreshTeamPresence();
+
+    const read = function () {
+      const el = document.querySelector('#teamBody [data-pres="' + me + '"]');
+      return { state: el ? el.getAttribute('data-state') : null,
+               title: el ? el.getAttribute('title') : null };
+    };
+    const before = read();
+    const mentioned = Object.prototype.hasOwnProperty.call(S.presenceMap(), me);
+
+    S.toggleAway();
+    const after = read();
+    const away = S.away();
+
+    S.toggleAway();
+    return { before: before, after: after, away: away,
+             back: read(), mentioned: mentioned };
+  }, { team: FIXTURE, me: ADMIN_ID });
+
+  check('THE SERVER REALLY DOES NOT MENTION ME, so this check cannot pass ' +
+        'by accident',
+        mine.mentioned === false);
+  check('and my own dot is green anyway, because I am the authority on it',
+        mine.before.state === 'ACTIVE' &&
+        /At your desk/.test(mine.before.title), JSON.stringify(mine.before));
+  check('pressing Away turns it amber at once, without waiting for a reply',
+        mine.after.state === 'AWAY' && mine.away === true &&
+        /Showing as away/.test(mine.after.title), JSON.stringify(mine.after));
+  check('and pressing Back turns it green again',
+        mine.back.state === 'ACTIVE', JSON.stringify(mine.back));
+
+  /*
+    A BEAT FROM AN ACCOUNT WITH NO DIRECTORY ROW IS NOT AN ERROR. It was,
+    and the symptom was a 500 every three minutes on every page for
+    anybody HR had given a login before their row was pasted in - invisible
+    on the page, because a failed beat is swallowed on purpose.
+  */
+  const beat = await p.evaluate(async function () {
+    const res = await fetch('/api/presence/tick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' +
+                   sessionStorage.getItem('easToken') },
+      body: JSON.stringify({ away: false })
+    });
+    return { status: res.status, body: await res.json() };
+  });
+  check('a beat from somebody who is not in the directory is taken, not ' +
+        'refused',
+        beat.status === 200 && beat.body.ok === true &&
+        beat.body.me === 'ACTIVE' && beat.body.stored === false,
+        JSON.stringify(beat));
+
+  /*
+    THE REPAINT MUST NOT CLOSE THE SECTION SOMEBODY IS READING. It is a
+    lookup and an attribute, by design - "every place a person is drawn
+    carries a span with data-pres set to the same string the server keys
+    the map by" - and a repaint that rebuilt the HTML would shut the panel
+    under the reader's cursor once a minute.
+  */
+  const stayed = await p.evaluate(async function (team) {
+    const S = window.__portalScreen;
+    document.getElementById('teamViewList').click();
+    S.renderTeam(team);
+    document.querySelectorAll('#teamBody .team-sec-open')[1].click();
+    const before = !document.getElementById('teamSecBody1').hidden;
+    await S.refreshTeamPresence();
+    S.paintTeamPresence();
+    return { before: before,
+             after: !document.getElementById('teamSecBody1').hidden };
+  }, FIXTURE);
+  check('a repaint leaves the open section open',
+        stayed.before === true && stayed.after === true,
+        JSON.stringify(stayed));
+
+  /*
+    AND THE REPAINT STOPS WHEN THE PAGE DOES. A minute-timer asking for
+    everybody's presence from the Links page is a round trip a minute for
+    a screen with no dots on it.
+  */
+  await p.evaluate(function () { window.__portalScreen.showView('links'); });
+  await p.waitForTimeout(250);
+  check('leaving the page stops the repaint, and the beat keeps running',
+        (await p.evaluate(function () {
+          return { painting: window.__portalScreen.painting(),
+                   beating: window.__portalScreen.beating() };
+        })).painting === false &&
+        (await p.evaluate(function () {
+          return window.__portalScreen.beating();
+        })) === true);
+
+  /*
+    THE EMPTY TABLE IS AN ANSWER AND NOT AN ERROR. Team.gs returns an empty
+    team rather than throwing "because a page that says nobody has filled
+    this in is useful, and a page that fails to load is not."
+  */
+  const empty = await p.evaluate(function () {
+    const S = window.__portalScreen;
+    S.showView('team');
+    S.renderTeam({ ok: true, filled: false, count: 0, lead: null,
+                   sections: [], canAdmin: true,
+                   drift: { missing: [], unknown: [] } });
+    return {
+      sub: document.getElementById('teamSub').textContent.trim(),
+      body: document.getElementById('teamBody').textContent
+              .replace(/\s+/g, ' ').trim(),
+      cards: document.querySelectorAll('#teamBody .team-card').length,
+      chart: document.getElementById('teamChart').textContent
+               .replace(/\s+/g, ' ').trim()
+    };
+  });
+  check('an empty table says so on the page rather than failing to load',
+        /has not been filled in/.test(empty.sub) &&
+        /team table is empty/.test(empty.body) && empty.cards === 0,
+        JSON.stringify(empty).slice(0, 220));
+  check('and it says how to fill it, naming the script that does it',
+        /05-import-team\.sql/.test(empty.body), empty.body.slice(0, 200));
+  check('the chart says it too, rather than drawing an empty frame',
+        /nothing to draw a chart from/.test(empty.chart), empty.chart);
+
+  /*
+    AND NOT ONE NAME, ADDRESS OR NUMBER IN THE FILE ITSELF. The whole
+    reason this screen is drawn from the database: "written into this file
+    they would be on the open internet, kept in the git history after any
+    deletion, for people who were never asked."
+  */
+  const source = fs.readFileSync(
+    path.join(__dirname, 'public', 'portal.html'), 'utf8');
+
+  /*
+    A GROUP ADDRESS IS NOT A PERSONAL ONE, and the first draft of this
+    check did not know the difference - so it failed on eas@tekvision.com.bd
+    in the top bar, which is the department's own alias, has been in the
+    markup since the shell was ported, and belongs there.
+
+    What may sit in a public file is an address that belongs to a ROLE: it
+    is already on the department's signature, it keeps working when people
+    change, and nobody can be reached personally through it. What may not
+    is an address or a number that belongs to a PERSON. So the group
+    aliases are taken out first and the rule is applied to whatever is
+    left.
+  */
+  const personal = source
+    .replace(/\beas@tekvision\.com\.bd/g, '')
+    .replace(/\b[a-z]+\.eas@tekvision\.com\.bd/g, '');
+
+  check('portal.html carries no personal address and no mobile number',
+        !/[A-Za-z0-9._%+-]+@tekvision\.com\.bd/.test(personal) &&
+        !/\b01[3-9]\d{8}\b/.test(source),
+        (personal.match(/[A-Za-z0-9._%+-]+@tekvision\.com\.bd/) ||
+         source.match(/\b01[3-9]\d{8}\b/) || [''])[0]);
+
+  /*
+    AND THE FOUR SECTION MAILBOXES ARE NOT IN IT EITHER. They come off the
+    boot, out of api/portal-content.js, which is also where the substring
+    rule that matches them to a section name lives - so adding a fifth
+    section's alias is one edit and this file is not one of the places that
+    would have to change.
+
+    Read from the module rather than typed here, so a changed address
+    cannot leave this check passing against the old one.
+  */
+  check('the section mailboxes come from the server, not from the markup',
+        portalContent.SECTION_MAIL.every(function (m) {
+          return source.indexOf(m.address) === -1;
+        }),
+        JSON.stringify(portalContent.SECTION_MAIL
+          .filter(function (m) { return source.indexOf(m.address) !== -1; })
+          .map(function (m) { return m.address; })));
+
+  await open(p, 'ADMIN');
+  await p.evaluate(function () { window.__portalScreen.showView('team'); });
+  await p.waitForTimeout(500);
 
   // =======================================================================
   console.log('');
@@ -1029,10 +2132,29 @@ async function main() {
   await context.close();
   await b.close();
 
+  /*
+    NOTHING THIS FILE INVENTED IS LEFT IN THE DATABASE, and it is checked
+    rather than assumed. Three things get written: three documents in
+    learn, one name in roster and one person in team - and on the live
+    machine those tables are the real library, the real KPI roster and the
+    real directory. A stranger left in any of them would be on the page
+    tomorrow with no explanation of where he came from.
+
+    Swept here and also at the start of each seeder, so a run that was
+    killed half way through cleans up after itself on the next one.
+  */
   await sweepDocs();
+  await sweepDrift();
+  await sweepPerson();
   check('no test documents are left behind',
         (await db.query("SELECT count(*)::int AS n FROM learn" +
                         " WHERE file_id LIKE 'TEST-PRT-%'"))[0].n === 0);
+  check('nor the invented roster name',
+        (await db.query('SELECT count(*)::int AS n FROM roster' +
+                        ' WHERE person_key = $1', [DRIFT_KEY]))[0].n === 0);
+  check('nor the invented person, who was in the directory for a moment',
+        (await db.query('SELECT count(*)::int AS n FROM team' +
+                        ' WHERE employee_id = $1', [SEED.id]))[0].n === 0);
 
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
