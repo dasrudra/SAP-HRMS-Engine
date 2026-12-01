@@ -43,10 +43,9 @@ const PAGE = BASE + '/portal.html';
 const ADMIN_ID = '20990770';
 const VIEWER_ID = '20990771';
 
-/* The pages this file has, and the one tab that is still to come. */
-const PORTED = ['home', 'about', 'team', 'partners', 'projects', 'learnings',
-                'links'];
-const SOON = ['objective'];
+/* Every tab the portal has, and they are all pages now. */
+const PORTED = ['home', 'about', 'team', 'objective', 'partners', 'projects',
+                'learnings', 'links'];
 
 /*
   THREE DOCUMENTS, AND NOT THE DATABASE'S OWN. The library on the live
@@ -387,17 +386,27 @@ async function main() {
         'bookmark lands',
         (tabs.filter(function (t) { return t.view === 'partners'; })[0] || {})
           .label === 'Customers');
-  check('the tabs that have no page yet are shown, disabled, and say why',
-        SOON.every(function (view) {
-          const tab = tabs.filter(function (t) { return t.view === view; })[0];
-          return tab && tab.off && /not ported yet/.test(tab.title);
-        }),
-        JSON.stringify(tabs.filter(function (t) { return t.off; })));
-  check('AND THE ONES THAT DO ARE NOT',
+  /*
+    NOTHING IS DISABLED ANY MORE, and the check that used to say so has
+    gone rather than been left to pass over an empty list.
+
+    It read "the tabs that have no page yet are shown, disabled, and say
+    why" and walked a SOON array. With the last of them ported that array
+    is empty, and `[].every(...)` is true - a check that cannot fail,
+    sitting in the suite looking like coverage. The useful half is below:
+    every tab the original has is here and NONE of them is disabled.
+  */
+  check('every tab is a real page now - none is disabled',
+        tabs.every(function (t) { return !t.off; }),
+        JSON.stringify(tabs.filter(function (t) { return t.off; })
+          .map(function (t) { return t.view; })));
+  check('AND EVERY ONE OF THEM ANSWERS TO ITS NAME',
         PORTED.every(function (view) {
           const tab = tabs.filter(function (t) { return t.view === view; })[0];
           return tab && !tab.off;
-        }));
+        }), JSON.stringify(PORTED.filter(function (view) {
+          return !tabs.filter(function (t) { return t.view === view; })[0];
+        })));
   check('KPI Engine is a tab like its neighbours, with the destination on ' +
         'the hover - a white pill here reads as "you are here"',
         (tabs.filter(function (t) { return t.view === 'kpi1'; })[0] || {})
@@ -640,8 +649,9 @@ async function main() {
   await p.goto(PAGE + '?view=objective');
   await p.waitForSelector('#portalRoot:not([hidden])', { timeout: 20000 });
   await p.waitForTimeout(300);
-  check('so does a page that is real but not ported yet',
-        (await where(p)).dataPage === 'home');
+  check('and the last tab to be ported opens from a saved address too',
+        (await where(p)).dataPage === 'objective',
+        (await where(p)).dataPage);
   /*
     AND SO DOES A NAME HANDED STRAIGHT TO THE ROUTER. Reading it off the
     address already clamps it, so the clamp inside showView is only
@@ -2166,6 +2176,313 @@ async function main() {
   await open(p, 'ADMIN');
   await p.evaluate(function () { window.__portalScreen.showView('team'); });
   await p.waitForTimeout(500);
+
+  // =======================================================================
+  console.log('');
+  console.log('  Objective');
+  // =======================================================================
+  /*
+    THE SAME RULE AS THE DIRECTORY: nothing here asserts what is in the
+    objective tables. The live machine has twenty-nine milestones and
+    ninety objectives for this six-month period; a fresh sandbox has
+    whatever was seeded into it, or none at all. So every figure below is
+    read from /api/objectives and compared with what the page drew from
+    the same payload - which is the thing worth checking anyway. A page
+    that disagrees with its own data is the bug; the data is not.
+
+    AND ONE OBJECTIVE OF THIS FILE'S OWN for the parts that need something
+    to press. It is a MONTHLY one, so it has exactly one square whatever
+    month the suite is run in - a daily one has twenty-two squares in
+    February and twenty-three in March, and "click the first square" is
+    not the same act in both. Reserved id, swept at both ends.
+  */
+  const OBJ_ID = 'TEST-PRT-OBJ';
+
+  async function seedObjective() {
+    await sweepObjective();
+    await db.query(
+      `INSERT INTO obj_task (objective_id, category, objective_name, grp,
+                             area, kpi, description, target, method,
+                             frequency, owner, remarks)
+       VALUES ($1, 'Test', 'TEST-PRT monthly check', 'BASIS',
+               'Infrastructure', false, 'Inserted by portal-ui-test.js',
+               1, 'Checklist', 'MONTHLY', '', '')`, [OBJ_ID]);
+  }
+
+  async function sweepObjective() {
+    await db.query('DELETE FROM obj_log  WHERE ref_id = $1', [OBJ_ID]);
+    await db.query('DELETE FROM obj_task WHERE objective_id = $1', [OBJ_ID]);
+  }
+
+  await seedObjective();
+  await open(p, 'ADMIN');
+  await p.evaluate(function () {
+    window.__portalScreen.showView('objective');
+  });
+  await p.waitForSelector('#objList .obj-card, #objList > *', { timeout: 20000 });
+  await p.waitForTimeout(900);
+
+  const objSrv = await p.evaluate(async function () {
+    const res = await fetch('/api/objectives', {
+      headers: { Authorization: 'Bearer ' + sessionStorage.getItem('easToken') }
+    });
+    return res.json();
+  });
+
+  check('the Objective tab opens a page now',
+        (await where(p)).dataPage === 'objective' &&
+        (await where(p)).shown.join(',') === 'objective');
+  check('and the payload carries both sheets, the month and who I am',
+        objSrv.ok === true &&
+        typeof objSrv.periodLabel === 'string' && objSrv.periodLabel !== '' &&
+        Array.isArray(objSrv.periods) && objSrv.periods.length > 0 &&
+        objSrv.plan && objSrv.tasks && objSrv.me &&
+        typeof objSrv.me.admin === 'boolean',
+        JSON.stringify({ label: objSrv.periodLabel,
+                         periods: (objSrv.periods || []).length,
+                         plan: objSrv.plan && objSrv.plan.count,
+                         tasks: objSrv.tasks && objSrv.tasks.count }));
+
+  const objSeen = await p.evaluate(function () {
+    return {
+      sub: (document.getElementById('objSub') || {}).textContent || '',
+      month: (document.getElementById('objMonth') || {}).textContent || '',
+      plan: (document.getElementById('objCountPlan') || {}).textContent || '',
+      task: (document.getElementById('objCountTask') || {}).textContent || '',
+      cards: document.querySelectorAll('#objList > *').length,
+      planOn: document.getElementById('objTabPlan')
+                .getAttribute('aria-selected'),
+      taskOn: document.getElementById('objTabTask')
+                .getAttribute('aria-selected')
+    };
+  });
+
+  /*
+    THE TWO NUMBERS ON THE SHEET TABS ARE THE SERVER'S, not a count of
+    what happens to be on screen - the list is filtered and the tabs are
+    not.
+  */
+  check('the sheet tabs count what the server sent',
+        objSeen.plan === String(objSrv.plan.count) &&
+        objSeen.task === String(objSrv.tasks.count),
+        JSON.stringify([objSeen.plan, objSeen.task,
+                        objSrv.plan.count, objSrv.tasks.count]));
+  check('the sub-line names the period and which month of it this is',
+        objSeen.sub.indexOf(objSrv.periodLabel) === 0 &&
+        /month \d+ of \d+/.test(objSeen.sub), objSeen.sub);
+  check('the stepper names the month being looked at, in words',
+        objSeen.month === await p.evaluate(function (pd) {
+          return window.__portalScreen.objMonthName(pd);
+        }, objSrv.period) && /^[A-Z][a-z]+ \d{4}$/.test(objSeen.month),
+        JSON.stringify([objSeen.month, objSrv.period]));
+  check('it opens on the SMART Objective sheet',
+        objSeen.planOn === 'true' && objSeen.taskOn === 'false');
+  /*
+    ONE CARD PER MILESTONE - OR, WITH NO MILESTONES, ONE PANEL SAYING SO.
+
+    The first version of this asserted the first half only and failed the
+    moment the suite ran against a database whose plan was empty: the
+    empty state is one element too, so `cards === count` read 1 against 0.
+    An empty plan is a state this page has wording for, not a failure, and
+    the check has to know the difference.
+  */
+  check(objSrv.plan.count
+          ? 'and draws one card per milestone'
+          : 'and with no milestones it says so rather than drawing nothing',
+        objSrv.plan.count
+          ? objSeen.cards === objSrv.plan.count
+          : objSeen.cards === 1 && /not been filled in|nothing|empty/i.test(
+              await p.textContent('#objList')),
+        JSON.stringify([objSeen.cards, objSrv.plan.count,
+                        (await p.textContent('#objList')).slice(0, 80)]));
+
+  /*
+    THE PERIOD LABEL IS DERIVED FROM THE TWO DATES and not typed. Config.gs
+    carried it as a written sentence beside PERIOD_START and PERIOD_END,
+    which is two statements of one fact; move the period and the heading
+    goes on naming the old one.
+  */
+  /*
+    THE PERIOD LABEL IS DERIVED FROM THE TWO DATES and not typed. Config.gs
+    carried it as a written sentence beside PERIOD_START and PERIOD_END,
+    which is two statements of one fact: move the period and the heading
+    goes on naming the old one until somebody notices.
+
+    So it is checked against the period itself - the first month of
+    `periods` and the last, spelled by the page's own objMonthName. If the
+    server ever goes back to a typed string, or the period moves and the
+    string does not, these two stop matching.
+  */
+  check('the period label is the first and last month of the period',
+        await p.evaluate(function (arg) {
+          const S = window.__portalScreen;
+          return S.objMonthName(arg.first) + ' to ' + S.objMonthName(arg.last)
+                 === arg.label;
+        }, { first: objSrv.periods[0],
+             last: objSrv.periods[objSrv.periods.length - 1],
+             label: objSrv.periodLabel }),
+        objSrv.periodLabel);
+
+  // ---- the other sheet ----
+  const objTask = await p.evaluate(async function () {
+    const S = window.__portalScreen;
+    S.objShowSheet('task');
+    await new Promise(function (r) { setTimeout(r, 400); });
+    return {
+      planOn: document.getElementById('objTabPlan')
+                .getAttribute('aria-selected'),
+      taskOn: document.getElementById('objTabTask')
+                .getAttribute('aria-selected'),
+      cards: document.querySelectorAll('#objList > *').length,
+      filters: Array.prototype.slice.call(
+        document.querySelectorAll('#objFilters button'))
+        .map(function (b) { return b.textContent.trim(); }),
+      cards2: document.querySelectorAll('#objList > *').length
+    };
+  });
+  check('the switch moves to the ninety',
+        objTask.planOn === 'false' && objTask.taskOn === 'true' &&
+        objTask.cards === objSrv.tasks.count,
+        JSON.stringify([objTask.cards, objSrv.tasks.count]));
+  /*
+    TWO ROWS OF FILTERS ON THIS SHEET, module and frequency - and the
+    second ONLY WHERE THERE IS MORE THAN ONE FREQUENCY. renderObjFilters
+    guards it with `found.length > 1`, which is right: a row of one button
+    reading "Any frequency / Monthly 1" is a control that cannot change
+    anything.
+
+    So the rule is worked out from the payload rather than assumed. The
+    first draft of this asserted the row was always there and failed
+    against a database holding a single monthly objective - which is not a
+    bug, it is the guard doing its job.
+
+    The counts beside each come from the list rather than being written
+    down: "a number beside a list goes wrong the first time somebody adds
+    to the list and does not look up."
+  */
+  const freqs = {};
+  (objSrv.tasks.list || []).forEach(function (t) {
+    const f = String(t.frequency || '').trim();
+    if (f) freqs[f] = true;
+  });
+  const manyFreqs = Object.keys(freqs).length > 1;
+
+  check('the module filters are there, counting what is in the list',
+        objTask.filters.some(function (f) { return /^All \d+$/.test(f); }),
+        JSON.stringify(objTask.filters));
+  check(manyFreqs
+          ? 'and the frequency row too, because there is more than one'
+          : 'and NO frequency row, because one frequency is not a choice',
+        manyFreqs
+          ? objTask.filters.some(function (f) { return /frequency/i.test(f); })
+          : !objTask.filters.some(function (f) { return /frequency/i.test(f); }),
+        JSON.stringify({ frequencies: Object.keys(freqs),
+                         filters: objTask.filters }));
+
+  // ---- the month stepper ----
+  const stepped = await p.evaluate(async function (periods) {
+    const S = window.__portalScreen;
+    const was = S.OBJ.period;
+    const at = periods.indexOf(was);
+    S.objStepMonth(-1);
+    await new Promise(function (r) { setTimeout(r, 1200); });
+    const back = S.OBJ.period;
+    S.objStepMonth(1);
+    await new Promise(function (r) { setTimeout(r, 1200); });
+    return { was: was, at: at, back: back, now: S.OBJ.period };
+  }, objSrv.periods);
+  check('stepping back a month asks the server for that month',
+        stepped.at <= 0
+          ? stepped.back === stepped.was      /* already at the first */
+          : stepped.back === objSrv.periods[stepped.at - 1],
+        JSON.stringify(stepped));
+  check('and stepping forward comes back to where it was',
+        stepped.now === stepped.was, JSON.stringify(stepped));
+
+  /*
+    ---- one square, pressed ----
+
+    THE MARK BUTTON OPENS THE CARD; THE SQUARES INSIDE IT TICK. Worth
+    saying because it is the one thing about this screen that reads
+    backwards: "Mark" is a promise about what you will be able to do, not
+    the doing of it. The squares are the control.
+  */
+  const ticked = await p.evaluate(async function (id) {
+    const S = window.__portalScreen;
+    S.objShowSheet('task');
+    await new Promise(function (r) { setTimeout(r, 400); });
+
+    const before = S.objTaskById(id);
+    const was = { marks: before.marks, states: before.states };
+
+    const open = document.querySelector('[data-obj-open="' + id + '"]');
+    if (!open) return { missing: true };
+    open.click();
+    await new Promise(function (r) { setTimeout(r, 500); });
+
+    const squares = document.querySelectorAll('[data-obj-tick="' + id + '"]');
+    const n = squares.length;
+    if (!n) return { noSquares: true, was: was };
+    squares[0].click();
+    await new Promise(function (r) { setTimeout(r, 1800); });
+
+    const after = S.objTaskById(id);
+    const sq = document.querySelector('[data-obj-tick="' + id +
+                                      '"][data-slot="0"]');
+    return {
+      was: was, squares: n,
+      marks: after.marks, states: after.states, by: after.by,
+      cls: sq ? sq.className : ''
+    };
+  }, OBJ_ID);
+
+  check('a monthly objective has exactly one square, whatever month it is',
+        ticked.squares === 1, JSON.stringify(ticked));
+  check('pressing it marks it, and the server says who',
+        ticked.marks === 'Y' && ticked.by !== '',
+        JSON.stringify({ was: ticked.was, marks: ticked.marks,
+                         by: ticked.by }));
+  /*
+    AND THE REPLY IS THE SAME SHAPE AS THE LOAD, which it was not.
+
+    tick-task returned states as an ARRAY of words where the load sends
+    one character per slot, and the page reads it as a string:
+
+        OBJ_STATE_OF[String(t.states).charAt(i)] || 'pending'
+
+    String(['done']).charAt(0) is 'd', which is not a state - so the
+    square went green for the instant the optimistic redraw owned it and
+    fell back to pending the moment the reply landed. Pressed it, nothing
+    happened, and the tick really had been saved.
+  */
+  check('THE REPLY IS A STRING OF STATES, not an array of words',
+        typeof ticked.states === 'string' && ticked.states === 'y',
+        JSON.stringify(ticked.states));
+  check('so the square is drawn as done rather than falling back to pending',
+        /\bis-y\b/.test(ticked.cls), ticked.cls);
+
+  const objAfter = await p.evaluate(async function () {
+    const res = await fetch('/api/objectives', {
+      headers: { Authorization: 'Bearer ' + sessionStorage.getItem('easToken') }
+    });
+    return res.json();
+  });
+  check('and it is still marked when the month is asked for again',
+        (objAfter.tasks.list.filter(function (t) { return t.id === OBJ_ID; })[0]
+          || {}).marks === 'Y',
+        JSON.stringify((objAfter.tasks.list.filter(function (t) {
+          return t.id === OBJ_ID; })[0] || {}).marks));
+
+  /*
+    ADDING AN OBJECTIVE IS NOT WIRED UP YET - createObjMilestone has no
+    endpoint - so the button is hidden rather than left to open a form
+    that cannot save. Checked, because a half-wired button is the kind of
+    thing that ships.
+  */
+  check('the New objective button is hidden, since it has nowhere to post',
+        await p.isHidden('#objNew'));
+
+  await sweepObjective();
 
   // =======================================================================
   console.log('');

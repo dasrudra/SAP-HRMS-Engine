@@ -775,7 +775,131 @@ function objAutoAll(tasks, log, periods, now) {
 }
 
 
+
+/*
+  THE FIVE SMALL ONES THE SCREEN NEEDS.                   [Objective.gs]
+
+  Everything above is the arithmetic of the two sheets, and it was ported
+  first because that is the part a figure can be wrong in. These are the
+  last mile: they turn what the arithmetic worked out into the shapes the
+  page draws, and they were left until the page existed to need them.
+*/
+
+/** done / late / missed / pending, one character each.  [Objective.gs:1025] */
+const OBJ_STATE_CHAR = { done: 'y', late: 'l', missed: 'n', pending: '.' };
+
+/**
+ * A row of cells as a string.
+ *
+ * ONE CHARACTER PER SLOT rather than an array of objects, because a daily
+ * objective has thirty of them and there are ninety objectives: the array
+ * is thirty objects serialised ninety times over to say four different
+ * things. The string is thirty bytes.
+ */
+function objStateChars(cells) {
+  let out = '';
+  (cells || []).forEach(function (c) {
+    out += OBJ_STATE_CHAR[c.state] || OBJ_PENDING;
+  });
+  return out;
+}
+
+
+/**
+ * When each marked cell was marked, keyed by slot.
+ *
+ * Only the ones that were: an object with thirty keys of which four have
+ * values is twenty-six keys of null sent to a page that checks for them
+ * anyway.
+ */
+function objCellTimes(cells) {
+  const out = {};
+  (cells || []).forEach(function (c) {
+    if (c.at) out[String(c.slot)] = c.at;
+  });
+  return out;
+}
+
+
+/**
+ * The next month this objective is actually due in, or ''.
+ *
+ * A quarterly objective has no slot at all in two months out of three, and
+ * a card that simply shows nothing in those months reads as a card that
+ * failed to load. This is what lets it say "next due in March" instead.
+ */
+function objDueIn(task, period) {
+  if (objSlotCount(period, task.frequency)) return '';
+
+  const periods = objPeriods();
+  const from = periods.indexOf(String(period));
+  if (from === -1) return '';
+
+  for (let i = from + 1; i < periods.length; i++) {
+    if (objSlotCount(periods[i], task.frequency)) return periods[i];
+  }
+  return '';
+}
+
+
+/**
+ * What a counted milestone counted, in words, for the tooltip.
+ *
+ * The colour of a pip says how it went; it cannot say "0 of 85". This can.
+ */
+function objCountedSays(milestone, auto, scored) {
+  if (milestone.auto === 'UNIQUE_ROLES') {
+    const u = auto.UNIQUE_ROLES;
+    if (!u) return '';
+    return u.on + ' of ' + u.due + ' on schedule';
+  }
+  if (!scored) return '';
+  return scored.value + ' of ' + scored.target;
+}
+
+
+/**
+ * The department's score for one month, out of the plan's total weight.
+ *
+ * A ROW SCORES THE AVERAGE OF ITS MILESTONES AND THEN TAKES ITS WEIGHT, in
+ * that order, which is not the same as weighting each milestone. A row
+ * worth 20 with four milestones is worth 20 whether three of them are done
+ * or all four are listed separately - otherwise splitting one milestone
+ * into two would quietly double what the row is worth.
+ */
+function objScore(plan, log, period, context) {
+  const rows = [];
+  let total = 0;
+
+  plan.rows.forEach(function (row) {
+    let sum = 0;
+    const scored = row.milestones.map(function (m) {
+      const s = objMilestoneScore(m, log, period, context);
+      sum += s.fraction;
+      return { id: m.id, fraction: s.fraction, value: s.value,
+               target: s.target, auto: s.auto };
+    });
+
+    const fraction = row.milestones.length ? sum / row.milestones.length : 0;
+    total += fraction * row.weight;
+    rows.push({
+      rowId: row.rowId, category: row.category, weight: row.weight,
+      fraction: fraction, points: fraction * row.weight, milestones: scored
+    });
+  });
+
+  return {
+    period: period,
+    score: Math.round(total * 10) / 10,
+    outOf: plan.weight,
+    rows: rows
+  };
+}
+
+
 module.exports = {
+  OBJ_STATE_CHAR, objStateChars, objCellTimes, objDueIn,
+  objCountedSays, objScore,
   objCountState, objTallyTotal, objTallyShare, objNewTally,
   objSlotCount, objDaysInMonth, objWorkingDays, objIsQuarterEnd,
   WORK_DAYS,

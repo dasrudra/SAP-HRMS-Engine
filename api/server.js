@@ -65,6 +65,41 @@ const PORT = Number(process.env.PORT || 3000);
   values Config.gs carries today, so forgetting to set them says something
   true rather than nothing.
 */
+/*
+  HOW MANY CORRECTIONS THE TIMELINE SHOWS.             [Objective.gs:148]
+
+  A milestone's row keeps twenty, so a correction is never lost. Eight are
+  sent, because the other twelve were going out for all twenty-nine
+  milestones on every page load and being shown on none of them.
+*/
+const OBJ_HISTORY_SHOWN = 8;
+
+/*
+  'October 2026 to March 2027', DERIVED AND NOT TYPED.
+
+  Config.gs carries it as a written string beside PERIOD_START and
+  PERIOD_END, which is two statements of one fact: move the period and the
+  heading goes on naming the old one until somebody notices. Here the two
+  dates are the setting - api/objectives.js reads them from OBJ_PERIOD_START
+  and OBJ_PERIOD_END - and the sentence is worked out from them, so there
+  is nothing to keep in step.
+*/
+const OBJ_MONTH_NAMES = ['January', 'February', 'March', 'April', 'May',
+  'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function periodLabelOf(from, to) {
+  const say = function (p) {
+    const bits = String(p || '').split('-');
+    const m = Number(bits[1]);
+    return (m ? OBJ_MONTH_NAMES[m - 1] + ' ' : '') + (bits[0] || '');
+  };
+  const a = say(from);
+  const b = say(to);
+  return a && b ? a + ' to ' + b : (a || b);
+}
+
+const PERIOD_LABEL = periodLabelOf(obj.PERIOD_START, obj.PERIOD_END);
+
 const APP_NAME = process.env.APP_NAME || 'TVL-EAS Database';
 const APP_VERSION = process.env.APP_VERSION || 'v0.1';
 
@@ -696,6 +731,143 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
     const progress = obj.objProgressAll(plan, tasks.tasks, log, periods,
                                         want, now, autoAll);
 
+    const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
+
+    /*
+      THREE FIGURES THE READER DOES NOT RETURN, worked out here.
+
+      readObjPlan in Objective.gs hands back { plan, rows, weight, filled };
+      api/objectives-read.js hands back { rows } alone, and says why in its
+      header - it is deliberately the narrowest thing the ported arithmetic
+      needs, so that "the ported functions did not have to change, and are
+      still the functions that were proved equivalent".
+
+      So they are derived from rows rather than by widening that reader.
+      All three are sums over a list of twenty-nine.
+    */
+    const planWeight = plan.rows.reduce(function (sum, r) {
+      return sum + (Number(r.weight) || 0);
+    }, 0);
+    const planCount = plan.rows.reduce(function (sum, r) {
+      return sum + (r.milestones || []).length;
+    }, 0);
+
+    /*
+      ---- the plan side, with this month's standing on each milestone ----
+
+      EVERY MONTH, NOT JUST THE ONE ON SCREEN. The six pips under each
+      milestone need the other five, and each is scored against ITS OWN
+      month's auto sources rather than against the month being looked at -
+      "a counted milestone has a different figure every month and the pips
+      are the only place that shows the shape of it."
+    */
+    const planRows = plan.rows.map(function (row) {
+      return {
+        rowId: row.rowId, category: row.category, weight: row.weight,
+        milestones: row.milestones.map(function (m) {
+          const s = obj.objMilestoneScore(m, log, want,
+                                          { auto: autoAll[want] || {} });
+          const entry = s.entry;
+
+          const months = periods.map(function (p) {
+            const e = log.byKey[obj.objLogKey(p, obj.OBJ_KIND_PLAN, m.id)];
+            /*
+              A counted milestone needs its figure for that month to be
+              coloured by it; a typed one is coloured by its mark and does
+              not need scoring six times over on every page load.
+            */
+            const ms = m.auto
+              ? obj.objMilestoneScore(m, log, p, { auto: autoAll[p] || {} })
+              : null;
+            const st = obj.objPlanMonthState(
+              m, e, p, now, Boolean((autoAll[p] || {})[m.auto]),
+              ms ? ms.fraction : 0);
+
+            /*
+              EVERY MONTH'S NOTE, not only the one on screen. A milestone's
+              six squares are its monitoring periods and double-clicking
+              any of them has to show what was written against it. Fetching
+              that month on its own would be a round trip per square.
+            */
+            return {
+              period: p,
+              state: st.state,
+              at: st.at,
+              // What the portal counted that month, for the tooltip. The
+              // colour alone cannot say "0 of 85"; this can.
+              says: ms ? obj.objCountedSays(m, autoAll[p] || {}, ms) : '',
+              note: (e && e.notes && e.notes['0']) || null
+            };
+          });
+
+          return {
+            id: m.id, rowId: m.rowId, category: m.category, weight: m.weight,
+            objective: m.objective, milestone: m.milestone,
+            countType: m.countType, target: s.target, per: m.per,
+            auto: m.auto,
+            value: s.value, fraction: s.fraction,
+            // Whether a figure has been typed for the month on screen,
+            // which is a different question from whether it was marked.
+            recorded: Boolean(entry && entry.value !== null &&
+                              entry.value !== undefined),
+            status: entry ? entry.status : '',
+            note: entry ? entry.note : '',
+            by: entry ? entry.by : '',
+            at: entry ? entry.at : 0,
+            /*
+              AS MANY AS THE TIMELINE DRAWS, which is eight. The row keeps
+              twenty so a correction is never lost, but the other twelve
+              were being sent for all twenty-nine milestones on every load
+              and shown on none of them.
+            */
+            history: entry
+              ? entry.history.slice(0, OBJ_HISTORY_SHOWN).map(function (h) {
+                  // What the timeline prints, and not the marks string it
+                  // also keeps - twenty-six characters a line for nobody.
+                  return { at: h.at, by: h.by, value: h.value,
+                           status: h.status, note: h.note };
+                })
+              : [],
+            months: months
+          };
+        })
+      };
+    });
+
+    /* ---- the ninety, with this month's marks on each ---- */
+    const taskList = tasks.tasks.map(function (t) {
+      const entry = log.byKey[obj.objLogKey(want, obj.OBJ_KIND_TASK, t.id)];
+      const state = obj.objTaskState(t, entry ? entry.marks : '', want, now,
+                                     entry ? entry.markedAt : null);
+      return {
+        /*
+          WHAT THE PAGE DRAWS, and nothing else. Measurement, Remarks and
+          Responsible Person are real columns that no part of this screen
+          puts on screen - three hundred bytes an objective, ninety times
+          over, serialised twice on the way out for nobody.
+        */
+        id: t.id, category: t.category, name: t.name, group: t.group,
+        area: t.area, kpi: t.kpi, description: t.description,
+        target: t.target, frequency: t.frequency,
+        marks: state.marks, slots: state.slots, elapsed: state.elapsed,
+        done: state.done, missed: state.missed, silent: state.silent,
+        marked: state.marked, late: state.late,
+        // See objStateChars: the colours, one character each.
+        states: obj.objStateChars(state.cells),
+        times: obj.objCellTimes(state.cells),
+        open: state.open, onSchedule: state.onSchedule, due: state.due,
+        dueIn: obj.objDueIn(t, want),
+        mine: objWrite.objMayTick(me, t),
+        // One per period that counts, keyed by slot.
+        notes: entry ? entry.notes : {},
+        // The month note, from before notes were kept per period. Shown
+        // under the grid where a row has one; never written any more.
+        note: entry ? entry.note : '',
+        by: entry ? entry.by : '',
+        at: entry ? entry.at : 0
+      };
+    });
+
     res.json({
       ok: true,
       period: want,
@@ -722,7 +894,64 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         eas: progress.tasks.base,
         kpis: tasks.count - progress.tasks.base,
         logRows: log.count
-      }
+      },
+
+      /*
+        ---- AND EVERYTHING THE OBJECTIVE SCREEN DRAWS ----
+
+        The eight fields above are the summary: two progress cards, a
+        handful of counts, and what the ninety are doing. They were
+        written first and they are what the Summary screen reads.
+
+        THEY ARE NOT ENOUGH TO DRAW THE PAGE, which is the whole of the
+        rest of this reply. The portal's Objective tab needs the twenty-
+        nine milestones with their six monthly pips each, the ninety with
+        this month's marks on every square, who the caller is and what
+        they may tick, and the calendar of the month being looked at.
+
+        ONE REQUEST AND NOT SEVERAL. Objective.gs says why in the note on
+        tickObjTask: the plan, the ninety and the log are read once and
+        scored once. Splitting this into /plan and /tasks would double the
+        log read, and the log is the table a tick writes to.
+      */
+      periodLabel: PERIOD_LABEL,
+      monthIndex: periods.indexOf(want),
+
+      /*
+        The month it actually is, which is NOT the same question as which
+        month is being looked at. The page needs both: `period` to draw,
+        and this to know that there is nothing yet to record against a
+        month that has not started. Worked out here because the browser's
+        clock is the user's and can be anything at all.
+      */
+      current: obj.objPeriodOf(now),
+      closed: want < obj.objPeriodOf(now),
+
+      /*
+        THE MONTH AS A CALENDAR, so a daily objective can be shown by date.
+        Objective.gs: it used to draw one cell per WORKING day, "which is a
+        true sentence about a grid nobody could check, because the numbers
+        in it were working-day ordinals, not dates: the eighth cell was the
+        11th." All thirty days are drawn and the ones that do not count are
+        greyed. The stored form never changed.
+      */
+      days: { count: obj.objDaysInMonth(want),
+              work: obj.objWorkingDays(want) },
+
+      plan: { rows: planRows, weight: planWeight,
+              filled: plan.rows.length > 0, count: planCount },
+      tasks: { list: taskList, count: tasks.count, groups: tasks.groups,
+               filled: tasks.filled },
+      /*
+        objScore reads plan.weight for its `outOf`, and the narrow reader
+        does not set one - so it is handed the rows with the weight worked
+        out above rather than being changed to compute its own. Same
+        argument as the three figures at the top of this handler.
+      */
+      score: obj.objScore({ rows: plan.rows, weight: planWeight },
+                          log, want, { auto: autoAll[want] || {} }),
+      me: { id: me.id, name: me.name, admin: me.admin, planner: me.planner,
+            groups: me.groups, all: me.all, reason: me.reason }
     });
   } catch (err) {
     fail(res, err, 'could not read the objectives');
@@ -848,7 +1077,32 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
       marks: state.marks, slots: state.slots, elapsed: state.elapsed,
       done: state.done, missed: state.missed, silent: state.silent,
       marked: state.marked, late: state.late,
-      states: state.cells.map(function (c) { return c.state; }),
+
+      /*
+        THE SAME SHAPE GET /api/objectives SENDS, which it was not.
+
+        This returned state.cells.map(c => c.state) - an array of words,
+        ['done', 'pending', ...] - while the load sends objStateChars, one
+        character per slot. The page reads it as a string:
+
+            const chars = String(t.states || '');
+            ... OBJ_STATE_OF[chars.charAt(i)] || 'pending'
+
+        and String(['done']) is 'done', whose first character is 'd',
+        which is not a state. So a square went green for the instant the
+        optimistic redraw owned it and then fell back to pending the
+        moment this reply arrived - the exact "pressed it and nothing
+        happened" the original built the single-row reply to avoid, and
+        invisible until somebody reloaded and saw the tick really had been
+        saved.
+
+        times goes with it for the same reason: the page copies that key
+        when it is present, so leaving it out left the mark's timestamp
+        reading whatever it read before the press.
+      */
+      states: obj.objStateChars(state.cells),
+      times: obj.objCellTimes(state.cells),
+
       open: state.open, onSchedule: state.onSchedule, due: state.due,
       by: me.name, at: Date.now()
     });
