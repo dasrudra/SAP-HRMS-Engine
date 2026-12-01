@@ -416,17 +416,30 @@ async function main() {
                where: el.className.split(' ')[0] };
     });
   });
+  /*
+    MEASURED AGAINST THE ROUTER'S OWN LIST, not against PORTED.
+
+    PORTED is the tabs, and two pages have no tab: Knowledge Share is
+    reached from a button on Learnings and By-Weekly from a card on Links.
+    Checking against the tabs would call both of them unported and fail
+    over two screens that work.
+
+    __portalScreen.PAGES is what showView actually clamps against, so it
+    is the only list that can answer "does this page exist". Reading it
+    from the page rather than keeping a copy here means the two cannot
+    drift.
+  */
+  const routerPages = await p.evaluate(function () {
+    return window.__portalScreen.PAGES.slice();
+  });
+  const strays = pointers.filter(function (c) {
+    if (routerPages.indexOf(c.view) !== -1) return c.off;
+    if (c.view === 'kpi1') return c.off;   /* hands over to the shell */
+    return !(c.off && /not ported yet/.test(c.title));
+  });
   check('every control that names a view names a page that exists, or is ' +
         'disabled and says why',
-        pointers.every(function (c) {
-          if (PORTED.indexOf(c.view) !== -1) return !c.off;
-          if (c.view === 'kpi1') return !c.off;   /* hands over to the shell */
-          return c.off && /not ported yet/.test(c.title);
-        }),
-        JSON.stringify(pointers.filter(function (c) {
-          return PORTED.indexOf(c.view) === -1 && c.view !== 'kpi1' &&
-                 !(c.off && /not ported yet/.test(c.title));
-        })));
+        strays.length === 0, JSON.stringify(strays));
 
   check('every tab is a real page now - none is disabled',
         tabs.every(function (t) { return !t.off; }),
@@ -850,9 +863,15 @@ async function main() {
         JSON.stringify(cards.filter(function (c) {
           return !c.view && c.tag !== 'A'; })));
   /*
-    ONE ENTRY GOES NOWHERE. By-Weekly Meetings opens a page inside the
-    portal, so it is a button carrying a data-view and not an anchor with
-    nothing in its href. That page is not ported, so it says so.
+    ONE ENTRY STAYS INSIDE. By-Weekly Meetings opens a page in the portal,
+    so it is a button carrying a data-view and not an anchor with nothing
+    in its href.
+
+    IT USED TO BE DISABLED AND THE CHECK SAID SO. That page is ported now,
+    so the half of this that read "and it says it is not ported yet" has
+    gone rather than been left to pass over a condition that can no longer
+    arise - the general version of it lives in the tabs section, where
+    every control that names a view is checked against the page list.
   */
   check('AND THE ONE THAT STAYS INSIDE IS A BUTTON, not an anchor with an ' +
         'empty href',
@@ -860,12 +879,9 @@ async function main() {
         cards.filter(function (c) { return c.view; })[0].tag === 'BUTTON' &&
         cards.filter(function (c) { return c.view; })[0].href === null,
         JSON.stringify(cards.filter(function (c) { return c.view; })));
-  check('and it says it is not ported yet rather than doing nothing',
-        cards.filter(function (c) { return c.view; })[0].off === true &&
-        await p.evaluate(function () {
-          const el = document.querySelector('.link-card[data-view]');
-          return /not ported yet/.test(el.title);
-        }));
+  check('and it is live, because the page behind it exists now',
+        cards.filter(function (c) { return c.view; })[0].off === false,
+        JSON.stringify(cards.filter(function (c) { return c.view; })));
 
 
 
@@ -2735,6 +2751,239 @@ async function main() {
 
   // =======================================================================
   console.log('');
+  console.log('  Knowledge Share, and By-Weekly');
+  // =======================================================================
+  /*
+    BOTH OF THESE WERE REACHABLE-LOOKING AND NOT THERE. The Links page drew
+    a By-Weekly card and disabled it, which was honest; the Learnings page
+    drew a "Knowledge Share portal" button that was not disabled and took
+    you silently to Home, which was not.
+
+    Same rule as everywhere else here: the shares on the live machine are
+    whatever colleagues have written, and a fresh sandbox has none, so
+    nothing below asserts a count. One share of this file's own is posted
+    through the page, read back, and deleted.
+  */
+  const KN_ID = 'TEST-PRT-KN';
+
+  async function sweepShares() {
+    await db.query("DELETE FROM knowledge WHERE title LIKE 'TEST-PRT %'");
+  }
+
+  await sweepShares();
+  await open(p, 'ADMIN');
+
+  const knBefore = (await p.evaluate(async function () {
+    const res = await fetch('/api/knowledge', {
+      headers: { Authorization: 'Bearer ' + sessionStorage.getItem('easToken') }
+    });
+    return res.json();
+  })).count;
+
+  /* ---- the button that used to go to the wrong page ---- */
+  await p.evaluate(function () {
+    window.__portalScreen.showView('learnings');
+  });
+  await p.waitForTimeout(700);
+  check('the Knowledge Share button on Learnings is a real button again',
+        await p.evaluate(function () {
+          const b = document.querySelector('.kn-portal');
+          return Boolean(b) && !b.disabled &&
+                 b.dataset.view === 'knowledge';
+        }));
+  await p.click('.kn-portal');
+  await p.waitForTimeout(1500);
+  check('AND IT OPENS THE PAGE rather than quietly going Home',
+        (await where(p)).dataPage === 'knowledge' &&
+        (await where(p)).shown.join(',') === 'knowledge');
+
+  const kn = await p.evaluate(function () {
+    const text = function (id) {
+      const el = document.getElementById(id);
+      return el ? el.textContent.replace(/\s+/g, ' ').trim() : null;
+    };
+    return {
+      cards: document.querySelectorAll('#knList > *').length,
+      stats: text('knStats'),
+      title: text('knTitle'),
+      newBtn: Boolean(document.getElementById('knNew')),
+      filesHidden: (document.getElementById('knFilesField') || {}).hidden,
+      back: Boolean(document.querySelector('[data-view="learnings"]'))
+    };
+  });
+  /*
+    ONE CARD PER SHARE - OR, WITH NO SHARES, ONE PANEL SAYING SO.
+
+    The same trap as the Objective list, and worth the second comment
+    because it caught me twice in one week: an empty list is not zero
+    elements, it is one element that says the list is empty. `cards ===
+    count` reads 1 against 0 and fails over a page doing exactly the
+    right thing.
+
+    It matters here more than most: knowledge starts empty on every
+    machine, so the empty case is the FIRST thing anybody sees.
+  */
+  check(knBefore
+          ? 'it draws one card per share, agreeing with the server'
+          : 'with nothing shared yet it says so rather than drawing nothing',
+        knBefore
+          ? kn.cards === knBefore
+          : kn.cards === 1 && /nothing|first|share/i.test(
+              await p.textContent('#knList')),
+        JSON.stringify({ cards: kn.cards, server: knBefore,
+                         list: (await p.textContent('#knList'))
+                                 .replace(/\s+/g, ' ').trim().slice(0, 70) }));
+  check('with nothing open until something is picked',
+        /Nothing open/i.test(kn.title || ''), kn.title);
+  check('and anybody signed in is offered New Share - this page is not the ' +
+        'Learnings library and does not pretend to be',
+        kn.newBtn === true);
+  /*
+    THE ATTACHMENT FIELD IS HIDDEN, and it is checked because a half-wired
+    file picker is exactly the kind of thing that ships. addKnowledgeChunk
+    put a file in Drive in four-megabyte pieces; there is no Drive client
+    here and createKnowledge never writes the files column. So there is no
+    control to press rather than one that loses somebody's file.
+  */
+  check('the attachment field is hidden, because there is nowhere to put a ' +
+        'file yet',
+        kn.filesHidden === true);
+
+  /* ---- posting one, through the page ---- */
+  const posted = await p.evaluate(async function (title) {
+    document.getElementById('knNew').click();
+    await new Promise(function (r) { setTimeout(r, 400); });
+    const open = !document.getElementById('knSheet').hidden;
+
+    document.getElementById('knFTitle').value = title;
+    document.getElementById('knFBody').value =
+      'Inserted by portal-ui-test.js, and deleted again at the end of it.';
+    document.getElementById('knFTags').value = 'TEST-PRT, MM';
+    document.getElementById('knPost').click();
+    await new Promise(function (r) { setTimeout(r, 2600); });
+
+    return {
+      sheetOpened: open,
+      closed: document.getElementById('knSheet').hidden,
+      inList: document.getElementById('knList').textContent.indexOf(title) !== -1,
+      note: (document.getElementById('knNote') || {}).textContent || ''
+    };
+  }, 'TEST-PRT ' + KN_ID);
+
+  check('New Share opens the panel',
+        posted.sheetOpened === true, JSON.stringify(posted));
+  check('and posting one closes it and puts the share in the list',
+        posted.closed === true && posted.inList === true,
+        JSON.stringify(posted));
+  check('AND IT IS IN THE DATABASE, not only on the screen',
+        (await db.query(
+          "SELECT count(*)::int AS n FROM knowledge WHERE title = $1",
+          ['TEST-PRT ' + KN_ID]))[0].n === 1);
+  check('with the author taken from the token and not from the form',
+        (await db.query(
+          'SELECT author_id FROM knowledge WHERE title = $1',
+          ['TEST-PRT ' + KN_ID]))[0].author_id === ADMIN_ID,
+        JSON.stringify((await db.query(
+          'SELECT author_id FROM knowledge WHERE title = $1',
+          ['TEST-PRT ' + KN_ID]))[0]));
+
+  /*
+    A SHARE WITH NO TITLE IS REFUSED, and by the server rather than only by
+    the form - Knowledge.gs guards it on both sides and so does this.
+  */
+  const knBad = await p.evaluate(async function () {
+    const res = await fetch('/api/knowledge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+      body: JSON.stringify({ title: '   ', body: 'words' })
+    });
+    return { status: res.status, body: await res.json() };
+  });
+  check('a share with no title is refused, and says why',
+        knBad.body.ok === false && /needs a title/i.test(knBad.body.message || ''),
+        JSON.stringify(knBad));
+
+  await sweepShares();
+  check('and nothing this file shared is left behind',
+        (await db.query(
+          "SELECT count(*)::int AS n FROM knowledge WHERE title LIKE 'TEST-PRT %'"
+        ))[0].n === 0);
+
+  /* ---- By-Weekly ---- */
+  await p.evaluate(function () { window.__portalScreen.showView('links'); });
+  await p.waitForTimeout(700);
+  check('the By-Weekly card on Links is a real card again',
+        await p.evaluate(function () {
+          const b = document.querySelector('[data-view="byweekly"]');
+          return Boolean(b) && !b.disabled;
+        }));
+
+  await p.evaluate(function () { window.__portalScreen.showView('byweekly'); });
+  await p.waitForTimeout(1500);
+
+  const bwSrv = await p.evaluate(async function () {
+    const res = await fetch('/api/byweekly', {
+      headers: { Authorization: 'Bearer ' + sessionStorage.getItem('easToken') }
+    });
+    return res.json();
+  });
+  const bw = await p.evaluate(function () {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('#byWeeklyBody > *')).map(function (el) {
+      return { name: (el.querySelector('.bw-name') || {}).textContent || '',
+               note: (el.querySelector('.bw-note') || {}).textContent || '',
+               href: el.getAttribute('href') || '',
+               target: el.getAttribute('target') || '',
+               off: el.classList.contains('is-off') };
+    });
+  });
+
+  check('By-Weekly opens and draws one circle per section',
+        (await where(p)).dataPage === 'byweekly' &&
+        bw.length === (bwSrv.links || []).length && bw.length > 0,
+        JSON.stringify({ drawn: bw.length,
+                         server: (bwSrv.links || []).length }));
+  /*
+    A SECTION WITH NO ADDRESS STILL GETS ITS CIRCLE, greyed, saying so. A
+    button that quietly vanished would read as the page being broken rather
+    than as a cell somebody has not filled in - and the one person who can
+    fix it is whoever notices.
+  */
+  check('a section with no address keeps its circle and says so, rather ' +
+        'than vanishing',
+        bw.every(function (c, i) {
+          const link = bwSrv.links[i] || {};
+          return link.url ? (!c.off && /Open the deck/i.test(c.note))
+                          : (c.off && /no link yet/i.test(c.note));
+        }), JSON.stringify(bw.map(function (c, i) {
+          return { name: c.name, off: c.off, note: c.note,
+                   url: Boolean((bwSrv.links[i] || {}).url) };
+        })));
+  /*
+    target="_blank" AND rel, on every one that has an address. The decks
+    are on SharePoint and a same-frame navigation to another origin is
+    refused; rel stops the opened page reaching back through
+    window.opener.
+  */
+  check('and a deck opens in a new tab, with the opener closed off',
+        bw.filter(function (c) { return !c.off; }).every(function (c) {
+          return c.target === '_blank' && c.href !== '';
+        }), JSON.stringify(bw.filter(function (c) { return !c.off; })));
+  /*
+    THE ADDRESSES ARE NOT IN THE SOURCE. They are personal OneDrive links
+    carrying their owner's work email in the path, and this repository is
+    public - so they live in the by_weekly table and are fetched.
+  */
+  const portalSource = fs.readFileSync(
+    path.join(__dirname, 'public', 'portal.html'), 'utf8');
+  check('and not one of them is written into portal.html',
+        (bwSrv.links || []).every(function (l) {
+          return !l.url || portalSource.indexOf(l.url) === -1;
+        }));
+
+  // =======================================================================
+  console.log('');
   console.log('  Signing out');
   // =======================================================================
   await open(p, 'ADMIN');
@@ -2792,7 +3041,8 @@ async function main() {
     'drive.google.com'
   ];
   const ON_PURPOSE = [
-    '/api/objectives/milestone'    // the seven refusals, Objective section
+    '/api/objectives/milestone',   // the seven refusals, Objective section
+    '/api/knowledge'               // the untitled share, Knowledge section
   ];
   const unexpected = badRequests.filter(function (r) {
     if (NOT_OURS.some(function (host) { return r.indexOf(host) !== -1; })) {

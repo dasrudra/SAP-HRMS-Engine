@@ -616,6 +616,184 @@
       <div id="teamChart" hidden></div>
     </section>
 
+    <!--
+      ---- KNOWLEDGE SHARE ----
+
+      The same three panes as the Learnings reader - the list on the left,
+      the thing itself in the middle, its attachments on the right - and
+      deliberately so: somebody who has used one page knows this one.
+
+      Everything else about it is different. The list is a feed in date
+      order rather than a folder tree, anybody signed in can add to it, and
+      the whole screen wears its own colour so that a colleague's note is
+      never mistaken for an approved document.
+
+      Drawn by the renderKn* functions in App.html.
+    -->
+    <section class="view portal-page kn" id="view-knowledge" hidden>
+
+      <button class="kn-back" type="button" data-view="learnings">
+        <svg viewBox="0 0 16 16" width="13" height="13" fill="none"
+             stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+             stroke-linejoin="round" aria-hidden="true">
+          <path d="M9.5 3.5L5 8l4.5 4.5"/>
+        </svg>
+        Learnings
+      </button>
+
+      <div class="kn-head">
+        <div class="kn-head-words">
+          <span class="kn-eyebrow">Knowledge Share</span>
+          <h1 class="kn-title">What we worked out</h1>
+          <p class="kn-sub">
+            Notes, screenshots and walkthroughs from the team. Not approved
+            documents - those are in Learnings. Anybody signed in can add
+            to this.
+          </p>
+        </div>
+        <div class="kn-stats" id="knStats"></div>
+      </div>
+
+      <div class="lrn-desk">
+        <!--
+          The Library. A feed, and the New Share button above it, because
+          the thing somebody most often wants on this page is to add to it.
+        -->
+        <aside class="lrn-tree kn-tree" aria-label="Shared knowledge">
+          <button class="kn-new" id="knNew" type="button">
+            <span aria-hidden="true">+</span> New Share
+          </button>
+          <div class="kn-list" id="knList"></div>
+        </aside>
+
+        <div class="lrn-pane">
+          <div class="lrn-pane-head">
+            <span class="kn-avatar" id="knAvatar" aria-hidden="true"></span>
+            <span class="lrn-pane-who">
+              <strong id="knTitle">Nothing open yet</strong>
+              <span class="lrn-pane-meta" id="knMeta">
+                Pick something on the left, or share what you know.
+              </span>
+            </span>
+            <!--
+              DOWNLOAD FOR EVERYBODY, REMOVE FOR THE AUTHOR. Download comes
+              first because almost everybody reading a share is somebody
+              who did not write it, and the button they want should not be
+              the second one. Remove is hidden outright rather than
+              disabled for the rest: a greyed button still says "there is
+              something here you are not allowed to do", which is not the
+              message - it is simply not their share.
+            -->
+            <span class="lrn-pane-acts">
+              <button class="lrn-btn kn-get is-off" id="knDownload" type="button"
+                      hidden>Download</button>
+              <button class="lrn-btn kn-del" id="knDelete" type="button"
+                      hidden>Remove</button>
+            </span>
+          </div>
+
+          <div class="lrn-pane-body">
+            <div class="kn-view" id="knView"></div>
+            <div class="lrn-files kn-files" id="knAttachments"></div>
+          </div>
+        </div>
+      </div>
+
+      <!--
+        ---- THE COMPOSER ----
+
+        An overlay rather than a page of its own: what somebody is writing
+        is usually prompted by what they were just reading, and sending
+        them to a different screen to type it loses that.
+
+        inert is not used - it is young enough that one of the browsers in
+        this building may not have it - so the overlay is simply hidden,
+        which takes its controls out of the tab order the same way.
+      -->
+      <div class="kn-sheet" id="knSheet" hidden>
+        <div class="kn-sheet-box" role="dialog" aria-modal="true"
+             aria-labelledby="knSheetTitle">
+          <div class="kn-sheet-head">
+            <strong id="knSheetTitle">Share what you know</strong>
+            <button class="kn-sheet-x" id="knCancel" type="button"
+                    aria-label="Close">&#xD7;</button>
+          </div>
+
+          <div class="kn-sheet-body">
+            <label class="kn-field">
+              <span>Title</span>
+              <input type="text" id="knFTitle" maxlength="200" autocomplete="off"
+                     placeholder="What is this about?">
+            </label>
+
+            <label class="kn-field">
+              <span>What you want to say</span>
+              <textarea id="knFBody" rows="8" maxlength="20000"
+                        placeholder="Type it out - the steps, the gotcha, what you tried first."></textarea>
+            </label>
+
+            <label class="kn-field">
+              <span>Tags <i>optional, comma separated</i></span>
+              <input type="text" id="knFTags" maxlength="160" autocomplete="off"
+                     placeholder="MM, GRN, S4HANA">
+            </label>
+
+            <!--
+              ATTACHMENTS ARE HIDDEN, NOT REMOVED.
+
+              On Apps Script a file went to Drive in four-megabyte pieces
+              through addKnowledgeChunk. There is no Drive client here -
+              the header of api/team-directory.js says why the team
+              photographs stayed in Drive and nothing else did - and the
+              knowledge table's `files` column is jsonb that
+              createKnowledge never writes to.
+
+              The field stays in the markup with `hidden` on it, so
+              KN.picked is always empty and the upload loop in knPost runs
+              zero times. Nothing is half-wired: there is no control to
+              press, rather than a control that loses somebody's file.
+
+              Words still work, and words are most of what this page is
+              for. The day there is somewhere to put a file, deleting the
+              `hidden` below is the whole change.
+            -->
+            <div class="kn-field" id="knFilesField" hidden>
+              <span>Attachments <i id="knFLimit"></i></span>
+              <input type="file" id="knFFiles" multiple>
+              <div class="kn-picked" id="knPicked"></div>
+            </div>
+
+            <div class="kn-sheet-note" id="knNote" hidden></div>
+          </div>
+
+          <div class="kn-sheet-foot">
+            <div class="kn-bar" id="knBar" hidden><span></span></div>
+            <button class="lrn-btn" id="knCancel2" type="button">Cancel</button>
+            <button class="lrn-btn is-primary" id="knPost" type="button">Share it</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view portal-page" id="view-byweekly" hidden>
+      <div class="portal-page-head">
+        <button class="bw-back" type="button" data-view="links">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none"
+               stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <path d="M9.5 3.5L5 8l4.5 4.5"/>
+          </svg>
+          Links
+        </button>
+        <h1 class="portal-page-title">By-Weekly Meetings</h1>
+        <p class="portal-page-sub">
+          Each section&#x2019;s meeting deck, where it lives. Opens in a new
+          tab and signs in with your Microsoft account.
+        </p>
+      </div>
+      <div class="bw-ring" id="byWeeklyBody"></div>
+    </section>
+
     <!-- ---- PARTNERS ---- Drawn by renderPartners() from CONFIG.PARTNERS. -->
     <section class="view portal-page" id="view-partners" hidden>
       <div id="partnersBody"></div>
@@ -870,28 +1048,7 @@
           Two pages that look the same would invite somebody to quote a
           colleague's screenshot as policy.
         -->
-        <!--
-          DISABLED, AND THAT IS NOT A STYLE CHOICE.
-
-          It carried data-view="knowledge" and there is no #view-knowledge
-          in this file, so wireNavigation bound it like any other control
-          and showView fell back to Home:
-
-              if (PAGES.indexOf(name) === -1) name = 'home';
-
-          Pressing "Knowledge Share portal" quietly took you to the front
-          page. No error, no empty screen - just somewhere else, which is
-          the worst of the three because the only thing it teaches is that
-          the button is broken and so, probably, is the rest.
-
-          The screen is not ported yet. /api/knowledge and
-          /api/knowledge/delete are, and the knowledge table is there and
-          empty, so what is left is the page itself. Until then this says
-          so on hover and does nothing, which is honest.
-        -->
-        <button class="kn-portal is-soon" type="button" disabled
-                data-soon="1"
-                title="The Knowledge Share portal is not ported yet">
+        <button class="kn-portal" type="button" data-view="knowledge">
           <span class="kn-portal-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
                  stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
@@ -991,7 +1148,7 @@
 
   /* Which pages this file actually has, in nav order. */
   const PAGES = ['home', 'about', 'team', 'partners', 'projects',
-               'objective', 'learnings', 'links'];
+               'objective', 'learnings', 'knowledge', 'byweekly', 'links'];
 
   /*
     THE ONE TAB THAT IS NOT A PAGE. Portal.html: "KPI Engine carries
@@ -1273,6 +1430,14 @@
     }
 
     /*
+      THE SAME BARGAIN AS LEARNINGS AND THE DIRECTORY: fetched when the
+      page is opened rather than at boot. Most visits to the portal never
+      go near either of these.
+    */
+    if (name === 'knowledge') { wireKnowledge(); loadKnowledge(); return; }
+    if (name === 'byweekly') { loadByWeekly(); return; }
+
+    /*
       LEARNINGS FETCHES WHEN IT IS OPENED, not at boot. It is two reads of
       a 250-row table and most visits to the portal never go near it; a
       front door that pays for every page before showing one is a slow
@@ -1285,7 +1450,32 @@
 
 
   function wireNavigation() {
-    document.querySelectorAll('.portal-tab, .portal-brand, .portal-cta')
+    /*
+      EVERY STATIC CONTROL THAT NAMES A VIEW, not a list of three classes.
+
+      It read '.portal-tab, .portal-brand, .portal-cta' and the Learnings
+      page's "Knowledge Share portal" button is a .kn-portal, so it was
+      never bound: pressing it did nothing whatever. Not an error, not a
+      wrong page - nothing, which is the hardest kind to notice and the
+      easiest to blame on the whole site.
+
+      A note earlier in this file said it quietly went Home. That was
+      wrong, and worth correcting here rather than quietly: showView does
+      clamp an unknown name to Home, but showView was never reached. The
+      lesson is the same and sharper - a list of class names has to be
+      kept in step with the markup by somebody remembering, and nobody
+      does.
+
+      [data-view] cannot fall out of step: a control that names a view is
+      bound because it names one. The two guards below are unchanged - a
+      control with no view is skipped, and a disabled one stays disabled.
+
+      THE CARDS renderLinks DRAWS ARE STILL WIRED WHERE THEY ARE DRAWN,
+      and have to be. This runs once at boot and those cards do not exist
+      then. App.html: "The first version of this looked completely correct
+      and did nothing at all when pressed."
+    */
+    document.querySelectorAll('[data-view]')
       .forEach(function (button) {
         const view = button.dataset.view;
         if (!view) return;
@@ -5483,6 +5673,823 @@
    */
   // =========================================================================
 
+  // KNOWLEDGE SHARE
+  // =========================================================================
+  //
+  // The other half of Learnings. Same three panes, nothing else alike: the
+  // left is a feed rather than a folder tree, anybody signed in can post,
+  // and the whole screen wears its own colour so that a colleague's note is
+  // never mistaken for an approved document.
+
+  const KN = { data: null, openId: '', fileAt: 0, picked: [], busy: false };
+
+
+  function loadKnowledge() {
+    const list = document.getElementById('knList');
+    // RE-FETCHED EVERY VISIT, unlike the Learnings library. That one mirrors
+    // a Drive folder that changes a few times a month. This changes the
+    // moment a colleague posts, and a feed that is stale for as long as a
+    // tab stays open is a feed people stop believing.
+    if (list && !KN.data) list.innerHTML = '<div class="kn-wait">Loading...</div>';
+
+    get('/api/knowledge')
+      .then(function (data) { KN.data = data; renderKn(data); })
+      .catch(function (err) {
+        if (list) {
+          list.innerHTML = '<div class="kn-empty"><strong>Could not load</strong>' +
+            '<span>' + escapeHtml(String(err && err.message || err)) + '</span></div>';
+        }
+      });
+  }
+
+
+  function renderKn(data) {
+    renderKnStats(data);
+    renderKnList();
+
+    const limit = document.getElementById('knFLimit');
+    if (limit) {
+      limit.textContent = 'up to ' + data.maxFiles + ' files, ' +
+        Math.round(data.maxFile / (1024 * 1024)) + ' MB each';
+    }
+
+    // Whatever was open stays open across a refresh, if it still exists.
+    const open = knShareById(KN.openId);
+    if (open) { renderKnShare(open); } else { renderKnShare(null); }
+  }
+
+
+  function renderKnStats(data) {
+    const box = document.getElementById('knStats');
+    if (!box) return;
+
+    const people = {};
+    let files = 0;
+    (data.shares || []).forEach(function (s) {
+      if (s.author) people[s.author] = true;
+      files += (s.files || []).length;
+    });
+
+    const tiles = [
+      { n: data.count, label: 'Shares' },
+      { n: Object.keys(people).length, label: 'Contributors' },
+      { n: files, label: 'Attachments' }
+    ];
+    box.innerHTML = tiles.map(function (t) {
+      return '<span class="lrn-stat"><strong>' + t.n + '</strong>' +
+        '<span>' + escapeHtml(t.label) + '</span></span>';
+    }).join('');
+  }
+
+
+  /** Two letters from a name, for the little round author mark. */
+  function knInitials(name) {
+    const parts = String(name || '?').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    const first = parts[0].charAt(0);
+    const last = parts.length > 1 ? parts[parts.length - 1].charAt(0) : '';
+    return (first + last).toUpperCase();
+  }
+
+
+  function knShareById(id) {
+    const all = (KN.data && KN.data.shares) || [];
+    for (let i = 0; i < all.length; i++) if (all[i].id === id) return all[i];
+    return null;
+  }
+
+
+  function renderKnList() {
+    const box = document.getElementById('knList');
+    if (!box || !KN.data) return;
+
+    const shares = KN.data.shares || [];
+    if (!shares.length) {
+      box.innerHTML = '<div class="kn-empty"><strong>Nothing shared yet</strong>' +
+        '<span>Be the first. Press New Share and write down the thing you ' +
+        'had to work out.</span></div>';
+      return;
+    }
+
+    box.innerHTML = shares.map(function (s) {
+      const on = KN.openId === s.id;
+      return '<button class="kn-item' + (on ? ' is-on' : '') + '" type="button" ' +
+          'data-id="' + escapeHtml(s.id) + '" ' +
+          'aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        '<span class="kn-item-top">' +
+          '<span class="kn-dot" aria-hidden="true">' +
+            escapeHtml(knInitials(s.author)) + '</span>' +
+          '<strong>' + escapeHtml(s.title) + '</strong>' +
+        '</span>' +
+        '<span class="kn-item-foot">' +
+          escapeHtml(s.author) +
+          (s.created ? ' \u00B7 ' + escapeHtml(s.created) : '') +
+          ((s.files || []).length
+            ? ' \u00B7 ' + s.files.length +
+              (s.files.length === 1 ? ' file' : ' files')
+            : '') +
+        '</span>' +
+      '</button>';
+    }).join('');
+  }
+
+
+  /**
+   * One share, in the middle pane.
+   *
+   * THE BODY IS ESCAPED AND THEN GIVEN ITS LINE BREAKS BACK. Everything in
+   * it was typed by a colleague into a textarea, so it is text and not
+   * markup - but text typed into a textarea has paragraphs in it, and
+   * rendering it with those collapsed turns a numbered list of steps into
+   * one unreadable run. escapeHtml first, \n to <br> second: that order is
+   * the whole of the safety, because doing it the other way round would let
+   * somebody write their own tags.
+   */
+  function renderKnShare(share) {
+    const view = document.getElementById('knView');
+    const title = document.getElementById('knTitle');
+    const meta = document.getElementById('knMeta');
+    const avatar = document.getElementById('knAvatar');
+    const del = document.getElementById('knDelete');
+
+    KN.openId = share ? share.id : '';
+
+    // REMOVE IS THE AUTHOR'S ALONE, an admin included. Everyone else gets
+    // Download and no Remove at all - hidden rather than disabled, because
+    // a greyed button says "there is something here you may not do" and
+    // the truth is simply that it is not their share. The server enforces
+    // the same rule; this only decides what is worth drawing.
+    const mine = Boolean(share && KN.data && share.authorId &&
+                         share.authorId === KN.data.me);
+    if (del) del.hidden = !mine;
+
+    const get = document.getElementById('knDownload');
+    if (get) {
+      const files = (share && share.files) || [];
+      get.hidden = !share;
+      get.classList.toggle('is-off', !files.length);
+      get.textContent = files.length > 1
+        ? 'Download ' + files.length + ' files' : 'Download';
+    }
+
+    if (!share) {
+      if (avatar) { avatar.textContent = ''; avatar.hidden = true; }
+      if (title) title.textContent = 'Nothing open yet';
+      if (meta) meta.textContent = 'Pick something on the left, or share what you know.';
+      if (view) {
+        view.innerHTML = '<div class="kn-blank">' +
+          '<span class="kn-blank-mark" aria-hidden="true"></span>' +
+          '<strong>Nothing open</strong>' +
+          '<span>Choose a share on the left to read it here.</span></div>';
+      }
+      renderKnAttachments(null);
+      return;
+    }
+
+    if (avatar) {
+      avatar.hidden = false;
+      avatar.textContent = knInitials(share.author);
+    }
+    if (title) title.textContent = share.title;
+    if (meta) {
+      meta.textContent = [
+        share.author, share.created,
+        share.edited ? 'edited' : '',
+        (share.files || []).length
+          ? share.files.length + (share.files.length === 1 ? ' attachment' : ' attachments')
+          : ''
+      ].filter(Boolean).join(' \u00B7 ');
+    }
+
+    if (view) {
+      const words = share.body
+        ? '<div class="kn-body">' +
+            escapeHtml(share.body).replace(/\n/g, '<br>') +
+          '</div>'
+        : '<div class="kn-body is-empty">No words with this one - see the ' +
+          'attachments beside it.</div>';
+
+      const tags = (share.tags || []).length
+        ? '<div class="kn-tags">' + share.tags.map(function (t) {
+            return '<span class="lrn-tag">' + escapeHtml(t) + '</span>';
+          }).join('') + '</div>'
+        : '';
+
+      view.innerHTML = tags + words + knFrameHtml(share);
+    }
+
+    renderKnAttachments(share);
+    renderKnList();
+  }
+
+
+  /**
+   * The attachment on show, with a way to the next one.
+   *
+   * EVERY ATTACHMENT, NOT THE FIRST PREVIEWABLE ONE. The first version
+   * picked out the leading image or PDF and drew that; a share with two
+   * screenshots showed one of them and the other was a row in the list
+   * that opened Drive in a new tab. Somebody comparing two screenshots
+   * then has the portal in one tab and Drive in another, which is exactly
+   * the leaving-the-page this screen exists to avoid.
+   *
+   * Drive's /preview renders images, PDFs, video and the Office formats,
+   * so there is no useful line to draw between what can be shown here and
+   * what cannot - everything gets a turn, and anything Drive cannot render
+   * says so inside the frame, which is Drive's message to give.
+   *
+   * The arrows wrap. Two attachments and a Next that stops at the second
+   * means going back is a different button from going on, for a list of
+   * two.
+   */
+  function knFrameHtml(share) {
+    const files = (share && share.files) || [];
+    if (!files.length) return '';
+
+    const at = Math.max(0, Math.min(KN.fileAt, files.length - 1));
+    const file = files[at];
+    const many = files.length > 1;
+
+    const arrow = (dir, path, label) =>
+      '<button class="kn-arrow" type="button" data-step="' + dir + '" ' +
+        'aria-label="' + label + '">' +
+        '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" ' +
+          'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+          'stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"/>' +
+        '</svg></button>';
+
+    return '<div class="kn-frame-wrap">' +
+      '<div class="kn-frame-bar">' +
+        (many ? arrow(-1, 'M10 3.5L5.5 8l4.5 4.5', 'Previous attachment') : '') +
+        '<span class="kn-frame-name">' + escapeHtml(file.name) + '</span>' +
+        (many
+          ? '<span class="kn-frame-of">' + (at + 1) + ' / ' + files.length + '</span>'
+          : '') +
+        (many ? arrow(1, 'M6 3.5L10.5 8 6 12.5', 'Next attachment') : '') +
+        // The way out to Drive, kept but demoted. It used to be what
+        // pressing an attachment did, which is why the second screenshot
+        // was unreachable without leaving.
+        '<a class="kn-frame-out" href="' + escapeHtml(file.open) + '" ' +
+          'target="_blank" rel="noopener noreferrer" title="Open in Drive">' +
+          '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" ' +
+            'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" ' +
+            'stroke-linejoin="round" aria-hidden="true">' +
+            '<path d="M9.5 2.5H13.5V6.5M13.5 2.5L7.5 8.5"/>' +
+            '<path d="M12 10v3.5H2.5V4H6"/></svg>' +
+        '</a>' +
+      '</div>' +
+      '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
+        'src="' + escapeHtml(file.preview) + '" ' +
+        'referrerpolicy="no-referrer" allow="autoplay"></iframe>' +
+    '</div>';
+  }
+
+
+  /** Moves the preview on by one, wrapping at either end. */
+  function knStep(by) {
+    const share = knShareById(KN.openId);
+    const files = (share && share.files) || [];
+    if (files.length < 2) return;
+
+    KN.fileAt = (KN.fileAt + by + files.length) % files.length;
+    knRepaintFrame(share);
+  }
+
+
+  /**
+   * Redraws the frame and the list, without rebuilding the words above it.
+   *
+   * The body can be twenty lines long and the pane is scrolled to wherever
+   * the reader had got to. Re-rendering the whole share to change which
+   * image is showing throws that away and jumps them back to the top.
+   */
+  function knRepaintFrame(share) {
+    const wrap = document.querySelector('#knView .kn-frame-wrap');
+    if (!wrap) { renderKnShare(share); return; }
+
+    const next = document.createElement('div');
+    next.innerHTML = knFrameHtml(share);
+    const made = next.firstElementChild;
+    if (made) wrap.replaceWith(made); else wrap.remove();
+
+    renderKnAttachments(share);
+  }
+
+
+  function renderKnAttachments(share) {
+    const box = document.getElementById('knAttachments');
+    if (!box) return;
+
+    const files = (share && share.files) || [];
+
+    // A BUTTON THAT CHANGES THE PREVIEW, not a link that leaves the page.
+    // These used to be anchors to Drive, which is how a share's second
+    // attachment became unreachable without opening another tab.
+    const at = Math.max(0, Math.min(KN.fileAt, files.length - 1));
+    const list = files.length
+      ? files.map(function (f, i) {
+          const on = i === at;
+          return '<button class="lrn-file kn-file' + (on ? ' is-on' : '') + '" ' +
+              'type="button" data-at="' + i + '" ' +
+              'aria-pressed="' + (on ? 'true' : 'false') + '">' +
+            learnIcon(f.kind) +
+            '<span class="lrn-file-who">' +
+              '<strong>' + escapeHtml(f.name) + '</strong>' +
+              '<span>' + escapeHtml(f.sizeText || '') + '</span>' +
+            '</span>' +
+          '</button>';
+        }).join('')
+      : '<span class="lrn-files-none">' +
+        (share ? 'No attachments on this one.' : 'Nothing open.') + '</span>';
+
+    box.innerHTML =
+      '<div class="lrn-files-head">' +
+        '<span>Attachments</span>' +
+        '<span class="lrn-n">' + files.length + '</span>' +
+      '</div>' +
+      '<div class="lrn-files-list">' + list + '</div>';
+  }
+
+
+  // ---- the composer -----------------------------------------------------
+
+  function knSheet(open) {
+    const sheet = document.getElementById('knSheet');
+    if (!sheet) return;
+    sheet.hidden = !open;
+    if (open) {
+      const t = document.getElementById('knFTitle');
+      if (t) { t.value = ''; t.focus(); }
+      setValue('knFBody', '');
+      setValue('knFTags', '');
+      const files = document.getElementById('knFFiles');
+      if (files) files.value = '';
+      KN.picked = [];
+      renderKnPicked();
+      knNote('');
+      knProgress(-1);
+    }
+  }
+
+
+  function knNote(text, bad) {
+    const note = document.getElementById('knNote');
+    if (!note) return;
+    note.textContent = text || '';
+    note.hidden = !text;
+    note.classList.toggle('is-bad', Boolean(bad));
+  }
+
+
+  /** -1 hides the bar; 0..1 fills it. */
+  function knProgress(fraction) {
+    const bar = document.getElementById('knBar');
+    if (!bar) return;
+    if (fraction < 0) { bar.hidden = true; return; }
+    bar.hidden = false;
+    bar.firstElementChild.style.width =
+      Math.round(Math.max(0, Math.min(1, fraction)) * 100) + '%';
+  }
+
+
+  function renderKnPicked() {
+    const box = document.getElementById('knPicked');
+    if (!box) return;
+    if (!KN.picked.length) { box.innerHTML = ''; return; }
+
+    box.innerHTML = KN.picked.map(function (f, i) {
+      return '<span class="kn-chip">' +
+        '<span>' + escapeHtml(f.name) + '</span>' +
+        '<span class="kn-chip-n">' + escapeHtml(learnSizeText(f.size)) + '</span>' +
+        '<button type="button" class="kn-chip-x" data-at="' + i +
+          '" aria-label="Remove ' + escapeHtml(f.name) + '">&#xD7;</button>' +
+      '</span>';
+    }).join('');
+  }
+
+
+  /** learnSize(), in the browser. The server has its own copy for the logs. */
+  function learnSizeText(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '';
+    if (n < 1024) return n + ' B';
+    const units = ['KB', 'MB', 'GB'];
+    let v = n / 1024, u = 0;
+    while (v >= 1024 && u < units.length - 1) { v /= 1024; u++; }
+    return (v >= 100 ? Math.round(v) : Math.round(v * 10) / 10) + ' ' + units[u];
+  }
+
+
+  /**
+   * Bytes to base64, in blocks.
+   *
+   * String.fromCharCode.apply with a four-megabyte array throws "Maximum
+   * call stack size exceeded" - every byte becomes an ARGUMENT, and no
+   * engine takes four million of those. 0x8000 at a time is well inside
+   * every browser's limit and costs nothing measurable.
+   */
+  function knBase64(bytes) {
+    let binary = '';
+    const block = 0x8000;
+    for (let i = 0; i < bytes.length; i += block) {
+      binary += String.fromCharCode.apply(
+        null, bytes.subarray(i, Math.min(i + block, bytes.length)));
+    }
+    return btoa(binary);
+  }
+
+
+  function knReadFile(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onload = function () { resolve(new Uint8Array(reader.result)); };
+      reader.onerror = function () { reject(new Error('Could not read ' + file.name)); };
+      reader.readAsArrayBuffer(file);
+    });
+  }
+
+
+  /**
+   * One attachment, in pieces, in order.
+   *
+   * Strictly sequential - await inside the loop - and not Promise.all.
+   * Apps Script serialises calls from one session anyway, so firing five
+   * chunks at once buys nothing, and it would mean five four-megabyte
+   * payloads alive in memory at the same moment on a machine that may be
+   * a eight-year-old office desktop.
+   */
+  async function knUpload(shareId, file, onStep) {
+    const size = KN.data.chunk || (4 * 1024 * 1024);
+    const bytes = await knReadFile(file);
+    const total = Math.max(1, Math.ceil(bytes.length / size));
+    const uploadId = 'U' + Date.now().toString(36) +
+      Math.random().toString(36).slice(2, 7);
+
+    let made = null;
+    for (let i = 0; i < total; i++) {
+      const slice = bytes.subarray(i * size, Math.min((i + 1) * size, bytes.length));
+      /*
+        NO ENDPOINT FOR THIS YET, and nothing can reach it.
+
+        addKnowledgeChunk uploaded a file to Drive in four-megabyte
+        pieces. There is no Drive client here - see the header of
+        api/team-directory.js for why the photographs stayed in Drive and
+        nothing else did - and the knowledge table's `files` column is
+        jsonb that createKnowledge never writes to.
+
+        So the attachment field is hidden on the form, KN.picked is always
+        empty, and the loop this sits in runs zero times. It is left whole
+        rather than deleted because the day the endpoint exists, unhiding
+        that field is the entire change.
+      */
+      made = await post('/api/knowledge/chunk', {
+        share_id: shareId,
+        uploadId: uploadId,
+        name: file.name,
+        mime: file.type || 'application/octet-stream',
+        size: bytes.length,
+        index: i,
+        total: total,
+        data: knBase64(slice)
+      });
+      if (onStep) onStep((i + 1) / total);
+    }
+    return made;
+  }
+
+
+  async function knPost() {
+    if (KN.busy) return;
+
+    const title = (document.getElementById('knFTitle') || {}).value || '';
+    const body = (document.getElementById('knFBody') || {}).value || '';
+    const tags = (document.getElementById('knFTags') || {}).value || '';
+
+    if (!title.trim()) {
+      knNote('Give it a title - that is what people see in the list.', true);
+      const t = document.getElementById('knFTitle');
+      if (t) t.focus();
+      return;
+    }
+    if (!body.trim() && !KN.picked.length) {
+      knNote('Write something, or attach something. An empty share helps nobody.', true);
+      return;
+    }
+
+    KN.busy = true;
+    const post = document.getElementById('knPost');
+    if (post) { post.disabled = true; post.textContent = 'Sharing...'; }
+    knNote('');
+
+    try {
+      /*
+        api('POST', ...) AND NOT post(...), because three lines above this
+        there is
+
+            const post = document.getElementById('knPost');
+
+        which is the button, and it shadows the helper for the rest of the
+        function. The original called callServer here and never collided;
+        the port did, and the page answered "post is not a function" over
+        a share somebody had just typed out.
+
+        Renaming the button's variable would have done it too. This is the
+        smaller change and it says what it means: post() is only ever
+        api('POST', ...) anyway.
+      */
+      const out = await api('POST', '/api/knowledge',
+        { title: title, body: body, tags: tags });
+      const share = out.share || out;
+
+      // THE WORDS ARE SAVED BEFORE THE FILES GO UP, and that order matters.
+      // An upload that fails halfway then loses an attachment rather than
+      // losing what somebody spent ten minutes typing.
+      const done = [];
+      for (let i = 0; i < KN.picked.length; i++) {
+        const file = KN.picked[i];
+        if (post) {
+          post.textContent = 'Attaching ' + (i + 1) + ' of ' + KN.picked.length +
+            '...';
+        }
+        try {
+          const made = await knUpload(share.id, file, function (f) {
+            knProgress((i + f) / KN.picked.length);
+          });
+          if (made) done.push(made);
+        } catch (e) {
+          knNote('"' + file.name + '" did not attach: ' +
+                 String(e && e.message || e) + ' The rest was shared.', true);
+        }
+      }
+      share.files = done;
+
+      knSheet(false);
+      KN.openId = share.id;
+      // Re-read rather than splicing the new share into the list by hand:
+      // the server decided the id, the timestamp and the author, and a
+      // local copy that differs from the stored one in any of those is a
+      // page that disagrees with itself after the next refresh.
+      loadKnowledge();
+    } catch (err) {
+      knNote(String(err && err.message || err), true);
+      knProgress(-1);
+    } finally {
+      KN.busy = false;
+      if (post) { post.disabled = false; post.textContent = 'Share it'; }
+    }
+  }
+
+
+  /**
+   * Downloads everything attached to the share that is open.
+   *
+   * THROUGH HIDDEN IFRAMES, one per file, staggered.
+   *
+   * An <a download> would be the obvious way and does not work: the
+   * attribute is ignored across origins, so the browser navigates to
+   * Drive instead of saving, and the portal is replaced by a Drive page.
+   * Opening tabs instead means a share with four attachments opens four
+   * tabs, three of which the pop-up blocker eats.
+   *
+   * A frame pointed at Drive's export address downloads without
+   * navigating anything. They are staggered because a browser asked for
+   * four files in the same tick treats three of them as the page doing
+   * something it was not asked to, and removed afterwards so the page is
+   * not left carrying a frame per attachment per press.
+   */
+  function knDownload() {
+    const share = knShareById(KN.openId);
+    const files = (share && share.files) || [];
+    if (!files.length) return;
+
+    files.forEach(function (file, i) {
+      setTimeout(function () {
+        const frame = document.createElement('iframe');
+        frame.style.display = 'none';
+        frame.src = file.download;
+        document.body.appendChild(frame);
+        setTimeout(function () { frame.remove(); }, 60000);
+      }, i * 700);
+    });
+
+    const button = document.getElementById('knDownload');
+    if (!button) return;
+    const was = button.textContent;
+    button.textContent = files.length > 1
+      ? 'Downloading ' + files.length + '...' : 'Downloading...';
+    setTimeout(function () { button.textContent = was; },
+               600 + files.length * 700);
+  }
+
+
+  function wireKnowledge() {
+    bind('knNew', 'click', function () { knSheet(true); });
+    bind('knCancel', 'click', function () { knSheet(false); });
+    bind('knCancel2', 'click', function () { knSheet(false); });
+    bind('knPost', 'click', knPost);
+
+    // Pressing the backdrop closes it; pressing the card inside does not.
+    const sheet = document.getElementById('knSheet');
+    if (sheet) {
+      sheet.addEventListener('click', function (event) {
+        if (event.target === sheet && !KN.busy) knSheet(false);
+      });
+    }
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape') return;
+      const open = document.getElementById('knSheet');
+      if (open && !open.hidden && !KN.busy) knSheet(false);
+    });
+
+    const picker = document.getElementById('knFFiles');
+    if (picker) {
+      picker.addEventListener('change', function () {
+        const max = (KN.data && KN.data.maxFile) || (20 * 1024 * 1024);
+        const cap = (KN.data && KN.data.maxFiles) || 10;
+        const tooBig = [];
+
+        Array.prototype.forEach.call(picker.files || [], function (f) {
+          if (f.size > max) { tooBig.push(f.name); return; }
+          if (KN.picked.length >= cap) return;
+          KN.picked.push(f);
+        });
+        // Cleared so that picking the same file twice in a row still
+        // fires change - the input keeps its value otherwise and the
+        // second attempt looks like nothing happened.
+        picker.value = '';
+
+        knNote(tooBig.length
+          ? tooBig.join(', ') + ' ' + (tooBig.length === 1 ? 'is' : 'are') +
+            ' over the ' + learnSizeText(max) + ' limit and ' +
+            (tooBig.length === 1 ? 'was' : 'were') + ' left out.'
+          : '', true);
+        renderKnPicked();
+      });
+    }
+
+    const picked = document.getElementById('knPicked');
+    if (picked) {
+      picked.addEventListener('click', function (event) {
+        const x = event.target.closest('.kn-chip-x');
+        if (!x) return;
+        KN.picked.splice(Number(x.getAttribute('data-at')), 1);
+        renderKnPicked();
+      });
+    }
+
+    const list = document.getElementById('knList');
+    if (list) {
+      list.addEventListener('click', function (event) {
+        const item = event.target.closest('.kn-item');
+        if (!item) return;
+        const share = knShareById(item.getAttribute('data-id'));
+        // Back to the first attachment. Opening a different share and
+        // landing on its third image, because that is where you were in
+        // the last one, is not something anybody would ask for.
+        if (share) { KN.fileAt = 0; renderKnShare(share); }
+      });
+    }
+
+    // The arrows either side of the preview.
+    const view = document.getElementById('knView');
+    if (view) {
+      view.addEventListener('click', function (event) {
+        const arrow = event.target.closest('.kn-arrow');
+        if (!arrow) return;
+        knStep(Number(arrow.getAttribute('data-step')) || 1);
+      });
+    }
+
+    // Pressing an attachment shows it, rather than opening Drive.
+    const files = document.getElementById('knAttachments');
+    if (files) {
+      files.addEventListener('click', function (event) {
+        const row = event.target.closest('.kn-file');
+        if (!row) return;
+        const share = knShareById(KN.openId);
+        if (!share) return;
+        KN.fileAt = Number(row.getAttribute('data-at')) || 0;
+        knRepaintFrame(share);
+      });
+    }
+
+    // The arrow keys, once the preview is what somebody is looking at.
+    // Guarded on the composer being shut and on not being in a text box,
+    // or Left and Right stop moving the caret while somebody is typing.
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      const page = document.getElementById('view-knowledge');
+      const sheet = document.getElementById('knSheet');
+      if (!page || page.hidden || (sheet && !sheet.hidden)) return;
+      const on = document.activeElement;
+      if (on && /^(INPUT|TEXTAREA|SELECT)$/.test(on.tagName)) return;
+      if (!document.querySelector('#knView .kn-frame-wrap')) return;
+      event.preventDefault();
+      knStep(event.key === 'ArrowRight' ? 1 : -1);
+    });
+
+    bind('knDownload', 'click', knDownload);
+
+    bind('knDelete', 'click', function () {
+      const share = knShareById(KN.openId);
+      if (!share) return;
+      if (!window.confirm('Remove "' + share.title + '"? Its attachments go to ' +
+                          'the Drive bin.')) return;
+
+      post('/api/knowledge/delete', { share_id: share.id })
+        .then(function () { KN.openId = ''; loadKnowledge(); })
+        .catch(function (err) {
+          /*
+            SAID ON THE PAGE RATHER THAN IN A DIALOG. onError raised the
+            dashboard shell's error box on top of whatever was open; the
+            portal has no shell, and the note under the sheet is where
+            everything else on this screen reports itself.
+          */
+          knNote(String(err && err.message || err), true);
+        });
+    });
+  }
+
+  // BY-WEEKLY MEETINGS - four buttons, four decks
+  // =========================================================================
+  //
+  // Each section keeps its bi-weekly meeting as a PowerPoint on somebody's
+  // OneDrive. This is the one place that knows where all four are.
+  //
+  // THE ADDRESSES ARE NOT IN THE SOURCE. They are personal OneDrive links
+  // carrying their owner's work email in the path, and this repository is
+  // public - so they live on the BY_WEEKLY tab and are fetched once per
+  // sitting. See ByWeekly.gs.
+
+  const BW = { links: null, busy: false };
+
+  function loadByWeekly() {
+    const body = document.getElementById('byWeeklyBody');
+    if (!body) return;
+
+    // Four short strings that change about once a year. Fetched once per
+    // sitting; coming back to the page costs nothing.
+    if (BW.links) { renderByWeekly(BW.links); return; }
+    if (BW.busy) return;
+
+    BW.busy = true;
+    body.innerHTML = '<p class="bw-wait">Loading&#x2026;</p>';
+
+    get('/api/byweekly')
+      .then(function (data) {
+        BW.busy = false;
+        BW.links = (data && data.links) || [];
+        renderByWeekly(BW.links);
+      })
+      .catch(function (err) {
+        BW.busy = false;
+        body.innerHTML = '<p class="bw-wait">Could not load the addresses: ' +
+          escapeHtml(String(err && err.message || err)) + '</p>';
+      });
+  }
+
+
+  function renderByWeekly(links) {
+    const body = document.getElementById('byWeeklyBody');
+    if (!body) return;
+
+    body.innerHTML = links.map(function (link) {
+      /*
+        A SECTION WITH NO ADDRESS STILL GETS ITS CIRCLE, greyed, saying so.
+        A button that quietly vanished would read as the page being broken
+        rather than as a cell somebody has not filled in yet - and the one
+        person who can fix it is whoever notices.
+      */
+      const inside =
+        '<span class="bw-disc" style="--bw: ' + escapeHtml(link.accent) + '">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+               'stroke-width="1.6" stroke-linecap="round" ' +
+               'stroke-linejoin="round" aria-hidden="true">' +
+            '<rect x="3" y="4" width="18" height="12.5" rx="1.6"/>' +
+            '<path d="M8.5 20h7M12 16.5V20"/>' +
+            '<path d="M7 8.5h6M7 12h4"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span class="bw-name">' + escapeHtml(link.name) + '</span>';
+
+      if (!link.url) {
+        return '<span class="bw-pick is-off" title="No address on the ' +
+          'BY_WEEKLY tab yet">' + inside +
+          '<span class="bw-note">no link yet</span></span>';
+      }
+      /*
+        target="_blank" is required rather than preferred: this page runs
+        inside the Apps Script sandbox iframe and a same-frame navigation
+        to another origin is refused by the browser. rel stops the opened
+        page reaching back through window.opener and keeps the internal
+        googleusercontent address out of SharePoint's referrer log.
+      */
+      return '<a class="bw-pick" href="' + escapeHtml(link.url) + '" ' +
+        'target="_blank" rel="noopener noreferrer">' + inside +
+        '<span class="bw-note">Open the deck</span></a>';
+    }).join('');
+  }
+
   // =======================================================================
   // SMALL THINGS
   // =======================================================================
@@ -5501,6 +6508,17 @@
   function setText(id, text) {
     const el = byId(id);
     if (el) el.textContent = text;
+  }
+
+  /*
+    The same for a field's value. App.html:14006, and the Knowledge Share
+    sheet clears its boxes with it after a share is posted - which this
+    page could not do until it had one, and said so as "setValue is not
+    defined" the moment anybody shared anything.
+  */
+  function setValue(id, value) {
+    const el = byId(id);
+    if (el) el.value = value;
   }
 
   function setHtml(id, html) {
@@ -5560,6 +6578,14 @@
       them names a person - whose state a beat sets comes out of the signed
       token on the server and is not reachable from here at all.
     */
+    loadKnowledge: loadKnowledge,
+    renderKn: renderKn,
+    knShareById: knShareById,
+    KN: KN,
+    loadByWeekly: loadByWeekly,
+    renderByWeekly: renderByWeekly,
+    BW: BW,
+
     loadObjective: loadObjective,
     renderObj: renderObj,
     objOpenSheet: objOpenSheet,
