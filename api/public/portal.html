@@ -3297,18 +3297,10 @@
     if (cp) cp.textContent = data.plan.count;
     if (ct) ct.textContent = data.tasks.count;
 
-    /*
-      Adding an objective is the admin's, and on the dashboard the button
-      is drawn for them and for nobody else - "not drawn rather than drawn
-      and refused".
-
-      HIDDEN FROM EVERYBODY HERE, for now, because the endpoint it would
-      post to does not exist yet. See the note in wireObjective. The test
-      for it is `data.me && data.me.admin`, kept in the line below so that
-      turning it back on is deleting the && false and nothing else.
-    */
+    // Adding an objective is the admin's. The button is not drawn for
+    // anybody else rather than drawn and refused.
     const add = document.getElementById('objNew');
-    if (add) add.hidden = !(data.me && data.me.admin && false);
+    if (add) add.hidden = !(data.me && data.me.admin);
 
     document.getElementById('objTabPlan')
       .classList.toggle('is-on', OBJ.sheet === 'plan');
@@ -5123,6 +5115,110 @@
   }
 
 
+  // ------------------------------------------------------------------ adding
+  function objOpenSheet() {
+    const data = OBJ.data;
+    if (!data) return;
+
+    const pick = document.getElementById('objFRow');
+    if (pick) {
+      pick.innerHTML = (data.plan.rows || []).map(function (r) {
+        return '<option value="' + escapeHtml(r.rowId) + '">' +
+          escapeHtml(r.category) + ' &middot; weight ' + r.weight +
+          '</option>';
+      }).join('');
+    }
+    objSheetNote();
+    document.getElementById('objSheetSay').textContent = '';
+
+    /*
+      A PANEL AT THE TOP OF THE PAGE, NOT A CENTRED OVERLAY.
+
+      It was a position:fixed modal, and inside this app that is the wrong
+      tool. The page runs in an Apps Script iframe embedded in a Blogger
+      post, and that iframe is TALLER than the browser window - the window
+      scrolls the Blogger page, not the iframe. So "fixed to the viewport"
+      meant fixed to the middle of an iframe nobody can see all of: the form
+      opened with its top half above the visible area, its backdrop dimming
+      nothing, and it drifted as the page scrolled.
+
+      A panel in the normal flow, directly under the button that opens it,
+      has none of those problems and needs no z-index. It is also what the
+      Update panel already does, which is the half of this page that was
+      never complained about.
+    */
+    const sheet = document.getElementById('objSheet');
+    sheet.hidden = false;
+    try {
+      sheet.scrollIntoView({ block: 'nearest' });
+    } catch (e) { /* older browsers scroll on their own or not at all */ }
+    const first = document.getElementById('objFObjective');
+    if (first) first.focus();
+  }
+
+
+  /**
+   * The sentence about the weighting, kept current with the chosen category.
+   *
+   * Somebody adding a milestone expects the page to find room for it in the
+   * weighting. It does not - the nine weights are the agreed split of 100 -
+   * so this says what will actually happen, with that category's own numbers
+   * in it, before they type anything.
+   */
+  function objSheetNote() {
+    const box = document.getElementById('objFNote');
+    const pick = document.getElementById('objFRow');
+    if (!box || !pick || !OBJ.data) return;
+
+    const rows = OBJ.data.plan.rows || [];
+    let row = null;
+    rows.forEach(function (r) { if (r.rowId === pick.value) row = r; });
+    if (!row) { box.innerHTML = ''; return; }
+
+    const was = row.milestones.length;
+    box.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" ' +
+      'fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round" style="flex:none;margin-top:1px" ' +
+      'aria-hidden="true"><path d="M13 2L4.1 13.3a.9.9 0 00.7 1.5H11l-1 ' +
+      '7.2 8.9-11.3a.9.9 0 00-.7-1.5H12z"/></svg><div>Weighting stays at ' +
+      '<b>100</b>. ' + escapeHtml(row.category) + ' is worth ' + row.weight +
+      ', shared across ' + was + ' milestone' + (was === 1 ? '' : 's') +
+      ' today and <b>' + (was + 1) + '</b> after this. The total does not ' +
+      'move.</div>';
+  }
+
+
+  function objCreate() {
+    if (OBJ.busy) return;
+    const say = document.getElementById('objSheetSay');
+    const type = document.querySelector('#objFType .is-on');
+
+    OBJ.busy = true;
+    say.textContent = '';
+
+    post('/api/objectives/milestone', {
+      rowId: document.getElementById('objFRow').value,
+      objective: document.getElementById('objFObjective').value,
+      milestone: document.getElementById('objFMilestone').value,
+      outcome: document.getElementById('objFOutcome').value,
+      countType: type ? type.getAttribute('data-type') : 'NUMBER',
+      target: document.getElementById('objFTarget').value,
+      per: document.getElementById('objFPer').value
+    }).then(function () {
+      OBJ.busy = false;
+      document.getElementById('objSheet').hidden = true;
+      ['objFObjective', 'objFMilestone', 'objFOutcome'].forEach(function (k) {
+        document.getElementById(k).value = '';
+      });
+      loadObjective(OBJ.period);
+    }).catch(function (err) {
+      OBJ.busy = false;
+      say.textContent = String(err && err.message || err);
+    });
+  }
+
+
+
   // ------------------------------------------------------------------ wiring
   /**
    * One listener on the list, not one per card.
@@ -5277,19 +5373,37 @@
       objStepMonth(1);
     });
 
-    /*
-      ADDING AN OBJECTIVE IS NOT WIRED UP HERE YET, and the button is kept
-      hidden rather than left to do nothing.
+    document.getElementById('objNew')
+      .addEventListener('click', objOpenSheet);
+    document.getElementById('objSheetX')
+      .addEventListener('click', function () {
+        document.getElementById('objSheet').hidden = true;
+      });
+    document.getElementById('objFCancel')
+      .addEventListener('click', function () {
+        document.getElementById('objSheet').hidden = true;
+      });
+    document.getElementById('objFCreate')
+      .addEventListener('click', objCreate);
+    document.getElementById('objFRow')
+      .addEventListener('change', objSheetNote);
 
-      createObjMilestone exists in src/Objective.gs and has no Node
-      endpoint - /api/objectives has the five that read and tick and
-      annotate, and not the sixth. The sheet's markup is in this page
-      already, and objOpenSheet, objSheetNote and objCreate are the three
-      functions left behind in App.html for when that endpoint is written.
-
-      A button that opens a form which cannot save is worse than no button:
-      somebody types a milestone into it and loses the typing.
-    */
+    document.getElementById('objFType').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-type]');
+      if (!b) return;
+      Array.prototype.forEach.call(this.children, function (c) {
+        c.classList.remove('is-on');
+      });
+      b.classList.add('is-on');
+      // A percentage is out of 100 and done-or-not is out of one. Setting
+      // the target to match saves a correction that is easy to forget.
+      const t = document.getElementById('objFTarget');
+      const type = b.getAttribute('data-type');
+      if (type === 'PERCENT') t.value = 100;
+      if (type === 'DONE') t.value = 1;
+      if (type === 'NUMBER' && (t.value === '100' || t.value === '')) t.value = 1;
+      t.disabled = type === 'DONE';
+    });
   }
 
 
@@ -5423,6 +5537,9 @@
     */
     loadObjective: loadObjective,
     renderObj: renderObj,
+    objOpenSheet: objOpenSheet,
+    objSheetNote: objSheetNote,
+    objCreate: objCreate,
     objShowSheet: objShowSheet,
     objStepMonth: objStepMonth,
     objMonthName: objMonthName,

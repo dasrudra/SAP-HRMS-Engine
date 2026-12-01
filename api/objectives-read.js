@@ -19,7 +19,7 @@ const db = require('./db');
 /**
  * The SMART sheet: milestones grouped into rows.
  *
- *   { rows: [ { id, category, weight, milestones: [ {...} ] } ] }
+ *   { rows: [ { id, rowId, category, weight, milestones: [ {...} ] } ] }
  *
  * objPlanSquares walks plan.rows then row.milestones, and objProgressAll
  * counts `base` as the total of row.milestones.length - so the grouping is
@@ -38,13 +38,33 @@ async function readObjPlan() {
   rows.forEach(function (r) {
     const rowId = r.row_id || 'Unassigned';
     if (!byRow[rowId]) {
-      byRow[rowId] = { id: rowId, category: r.category || '',
+      /*
+        rowId AS WELL AS id, AND rowId IS THE NAME THAT MATTERS.
+
+        This returned `id` alone, and everything that looks a category up
+        calls it rowId - readObjPlan in Objective.gs, objScore, the
+        payload /api/objectives sends, and the category picker on the
+        Objective screen. All four were reading `row.rowId` off an object
+        that did not have one, so all four got undefined: the score's rows
+        were unlabelled, the picker's options had empty values, and adding
+        a milestone answered "There is no category with the id OBJ-R03"
+        about a category that was sitting right there.
+
+        Nothing read `id`, so it could simply have been renamed. It is
+        kept because this reader's own header documents it, and a field
+        nobody reads costs a word.
+      */
+      byRow[rowId] = { id: rowId, rowId: rowId, category: r.category || '',
                        weight: r.weight === null ? null : Number(r.weight),
                        milestones: [] };
       order.push(rowId);
     }
     byRow[rowId].milestones.push({
       id: r.milestone_id,
+      // Which category row this one belongs to. The payload sends it on
+      // every milestone, because a milestone opened on its own still has
+      // to say what it is part of.
+      rowId: rowId,
       category: r.category || '',
       weight: r.weight === null ? null : Number(r.weight),
       objective: r.objective || '',

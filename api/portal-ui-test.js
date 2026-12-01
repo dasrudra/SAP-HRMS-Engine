@@ -2198,8 +2198,25 @@ async function main() {
   */
   const OBJ_ID = 'TEST-PRT-OBJ';
 
+  const OBJ_ROW = 'TEST-PRT-ROW';
+  const OBJ_PLAN = 'TEST-PRT-PLAN';
+
   async function seedObjective() {
     await sweepObjective();
+    /*
+      A CATEGORY OF THIS FILE'S OWN to add a milestone to. The live
+      machine has nine of them and a fresh sandbox may have none, and
+      "add one to whichever category happens to be first" is not a test
+      that says the same thing on both. Weight 10, so the sentence about
+      sharing has a number in it.
+    */
+    await db.query(
+      `INSERT INTO obj_plan (milestone_id, row_id, category, weight,
+                             objective, milestone, expected_outcome,
+                             count_type, target, per, owner, auto_source)
+       VALUES ($1, $2, 'TEST-PRT Category', 10, 'TEST-PRT objective',
+               'TEST-PRT milestone', '', 'NUMBER', 2, 'MONTH',
+               'EAS Team', '')`, [OBJ_PLAN, OBJ_ROW]);
     await db.query(
       `INSERT INTO obj_task (objective_id, category, objective_name, grp,
                              area, kpi, description, target, method,
@@ -2212,6 +2229,15 @@ async function main() {
   async function sweepObjective() {
     await db.query('DELETE FROM obj_log  WHERE ref_id = $1', [OBJ_ID]);
     await db.query('DELETE FROM obj_task WHERE objective_id = $1', [OBJ_ID]);
+    /*
+      Everything in this file's category, whatever ids the server handed
+      out - a created milestone is numbered OBJ-nnn from the highest there
+      is, so its id cannot be written down here in advance.
+    */
+    await db.query('DELETE FROM obj_log  WHERE ref_id IN ' +
+                   '(SELECT milestone_id FROM obj_plan WHERE row_id = $1)',
+                   [OBJ_ROW]);
+    await db.query('DELETE FROM obj_plan WHERE row_id = $1', [OBJ_ROW]);
   }
 
   await seedObjective();
@@ -2473,16 +2499,163 @@ async function main() {
         JSON.stringify((objAfter.tasks.list.filter(function (t) {
           return t.id === OBJ_ID; })[0] || {}).marks));
 
+  // ---- adding one ----
+  const sheet = await p.evaluate(async function (row) {
+    const S = window.__portalScreen;
+    S.objShowSheet('plan');
+    await new Promise(function (r) { setTimeout(r, 400); });
+
+    document.getElementById('objNew').click();
+    await new Promise(function (r) { setTimeout(r, 400); });
+
+    const pick = document.getElementById('objFRow');
+    pick.value = row;
+    pick.dispatchEvent(new Event('change'));
+    await new Promise(function (r) { setTimeout(r, 200); });
+
+    const reads = function () {
+      const t = document.getElementById('objFTarget');
+      return { value: t.value, disabled: t.disabled };
+    };
+    document.querySelector('#objFType [data-type="DONE"]').click();
+    const done = reads();
+    document.querySelector('#objFType [data-type="PERCENT"]').click();
+    const percent = reads();
+    document.querySelector('#objFType [data-type="NUMBER"]').click();
+
+    return {
+      open: !document.getElementById('objSheet').hidden,
+      options: Array.prototype.slice.call(pick.options)
+                 .map(function (o) { return o.value; }),
+      note: document.getElementById('objFNote').textContent
+              .replace(/\s+/g, ' ').trim(),
+      focused: document.activeElement && document.activeElement.id,
+      done: done, percent: percent
+    };
+  }, OBJ_ROW);
+
+  check('an admin is offered the New objective button',
+        await p.isVisible('#objNew'));
+  check('and it opens a panel in the flow of the page, with the first ' +
+        'field holding the focus',
+        sheet.open === true && sheet.focused === 'objFObjective',
+        JSON.stringify({ open: sheet.open, focused: sheet.focused }));
   /*
-    ADDING AN OBJECTIVE IS NOT WIRED UP YET - createObjMilestone has no
-    endpoint - so the button is hidden rather than left to open a form
-    that cannot save. Checked, because a half-wired button is the kind of
-    thing that ships.
+    THE CATEGORIES COME OFF THE PAYLOAD, keyed by rowId. They were keyed
+    by a field the reader did not set: api/objectives-read.js returned
+    each row as `id` where everything that looks a category up calls it
+    rowId, so every option in this list had an empty value and creating
+    anything answered "There is no category with the id undefined".
   */
-  check('the New objective button is hidden, since it has nowhere to post',
-        await p.isHidden('#objNew'));
+  check('the category picker is filled, and its options carry real ids',
+        sheet.options.length > 0 &&
+        sheet.options.every(function (v) { return v !== ''; }) &&
+        sheet.options.indexOf(OBJ_ROW) !== -1,
+        JSON.stringify(sheet.options));
+  /*
+    THE SENTENCE ABOUT THE WEIGHTING, with that category's own numbers in
+    it. Somebody adding a milestone expects the page to find room for it
+    in the weighting; it does not - the weights are the agreed split of
+    100 - so this says what will actually happen before they type.
+  */
+  check('and it says what adding one will do to that category\'s weight',
+        /Weighting stays at 100/.test(sheet.note) &&
+        /worth 10/.test(sheet.note) &&
+        /shared across 1 milestone today and 2 after this/.test(sheet.note),
+        sheet.note);
+  /*
+    A PERCENTAGE IS OUT OF 100 AND DONE-OR-NOT IS OUT OF ONE. Taking the
+    form's word for it would let somebody save a done-or-not milestone
+    with a target of 7, which then scores for ever at a seventh.
+  */
+  check('picking done-or-not sets the target to one and locks it',
+        sheet.done.value === '1' && sheet.done.disabled === true,
+        JSON.stringify(sheet.done));
+  check('and picking a percentage sets it to a hundred and unlocks it',
+        sheet.percent.value === '100' && sheet.percent.disabled === false,
+        JSON.stringify(sheet.percent));
+
+  const made = await p.evaluate(async function () {
+    document.getElementById('objFObjective').value =
+      'TEST-PRT objective from the sheet';
+    document.getElementById('objFMilestone').value =
+      'TEST-PRT milestone from the sheet';
+    document.getElementById('objFTarget').value = '3';
+    document.getElementById('objFCreate').click();
+    await new Promise(function (r) { setTimeout(r, 2600); });
+    return {
+      closed: document.getElementById('objSheet').hidden,
+      inList: document.getElementById('objList').textContent
+                .indexOf('TEST-PRT milestone from the sheet') !== -1,
+      say: document.getElementById('objSheetSay').textContent
+    };
+  });
+  check('creating one closes the panel and the milestone is on the page',
+        made.closed === true && made.inList === true, JSON.stringify(made));
+  check('AND IT IS IN THE DATABASE, not only on the screen',
+        (await db.query(
+          'SELECT count(*)::int AS n FROM obj_plan WHERE row_id = $1 ' +
+          "AND milestone = 'TEST-PRT milestone from the sheet'",
+          [OBJ_ROW]))[0].n === 1);
+  /*
+    THE ID IS TAKEN FROM THE HIGHEST THERE IS, not from the count: a
+    deleted row would otherwise hand a new milestone an id already in use.
+  */
+  check('with an id in sequence rather than one already in use',
+        (await db.query(
+          "SELECT milestone_id FROM obj_plan WHERE row_id = $1 " +
+          "AND milestone = 'TEST-PRT milestone from the sheet'",
+          [OBJ_ROW]))[0].milestone_id.match(/^OBJ-\d{3}$/) !== null);
+
+  /* ---- and what it refuses ---- */
+  const objRefused = await p.evaluate(async function (arg) {
+    const ask = async function (token, body) {
+      const res = await fetch('/api/objectives/milestone', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json',
+                   Authorization: 'Bearer ' + token },
+        body: JSON.stringify(body)
+      });
+      const d = await res.json();
+      return { status: res.status, error: d.error || '' };
+    };
+    return {
+      viewer: await ask(arg.viewer, { rowId: arg.row, milestone: 'x' }),
+      noRow: await ask(arg.admin, { milestone: 'x' }),
+      noMilestone: await ask(arg.admin, { rowId: arg.row }),
+      unknownRow: await ask(arg.admin,
+        { rowId: 'NO-SUCH-ROW', milestone: 'x' }),
+      badType: await ask(arg.admin,
+        { rowId: arg.row, milestone: 'x', countType: 'WHENEVER' }),
+      badPer: await ask(arg.admin,
+        { rowId: arg.row, milestone: 'x', per: 'FORTNIGHT' }),
+      zero: await ask(arg.admin,
+        { rowId: arg.row, milestone: 'x', countType: 'NUMBER', target: 0 })
+    };
+  }, { admin: signToken(ADMIN_ID, 'ADMIN'),
+       viewer: signToken(VIEWER_ID, 'USER'), row: OBJ_ROW });
+
+  check('A VIEWER CANNOT ADD ONE - the plan is agreed somewhere other than ' +
+        'a web form',
+        objRefused.viewer.status === 403 || /admin/i.test(objRefused.viewer.error),
+        JSON.stringify(objRefused.viewer));
+  check('and each refusal says which thing is wrong, in its own words',
+        /Pick which category/.test(objRefused.noRow.error) &&
+        /needs its measure/.test(objRefused.noMilestone.error) &&
+        /no category with the id NO-SUCH-ROW/.test(objRefused.unknownRow.error) &&
+        /number, a percentage/.test(objRefused.badType.error) &&
+        /per month, per quarter/.test(objRefused.badPer.error) &&
+        /not a number/.test(objRefused.zero.error),
+        JSON.stringify(refused));
+  check('and none of them left a row behind',
+        (await db.query(
+          "SELECT count(*)::int AS n FROM obj_plan WHERE row_id = $1 " +
+          "AND milestone = 'x'", [OBJ_ROW]))[0].n === 0);
 
   await sweepObjective();
+  check('and nothing this file added to the plan is left',
+        (await db.query('SELECT count(*)::int AS n FROM obj_plan ' +
+                        'WHERE row_id = $1', [OBJ_ROW]))[0].n === 0);
 
   // =======================================================================
   console.log('');
@@ -2504,8 +2677,30 @@ async function main() {
   console.log('  Nothing on fire in the console');
   // =======================================================================
   check('the page threw nothing', thrown.length === 0, thrown.join(' | '));
+  /*
+    WHAT THIS CHECK IS FOR, and what it must not count.
+
+    It catches a file the page asked for and did not get - a stylesheet
+    that moved, a script that 404s, an endpoint that is not there. Those
+    are silent on screen and ruinous.
+
+    IT MUST NOT COUNT THE REFUSALS THIS FILE ASKED FOR ON PURPOSE. The
+    Objective section fires seven deliberately bad posts at
+    /api/objectives/milestone to prove each one is refused in its own
+    words, and a 403 and six 400s are exactly the right answers. Counting
+    them turned "every file was served" red for a screen that was working
+    perfectly, which is a check lying about the thing it is there to
+    protect.
+
+    Named rather than filtered by status: a 400 from an endpoint this
+    suite did not deliberately provoke is still a finding.
+  */
+  const ON_PURPOSE = [
+    '/api/objectives/milestone'    // the seven refusals, Objective section
+  ];
   const unexpected = badRequests.filter(function (r) {
-    return !/cdnjs\.cloudflare\.com/.test(r);
+    if (/cdnjs\.cloudflare\.com/.test(r)) return false;
+    return !ON_PURPOSE.some(function (path) { return r.indexOf(path) !== -1; });
   });
   check('every file the portal asked for was served',
         unexpected.length === 0, unexpected.slice(0, 4).join(' | '));

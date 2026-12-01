@@ -960,6 +960,144 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
 
 
 // ---------------------------------------------------------------------------
+// POST /api/objectives/milestone - add one milestone to an existing category.
+// ---------------------------------------------------------------------------
+/*
+  Ported from createObjMilestone [Objective.gs:2368]. Body:
+
+      { rowId: 'OBJ-R03', objective: '...', milestone: '...',
+        outcome: '...', countType: 'NUMBER', target: 2, per: 'MONTH' }
+
+  A CATEGORY, NOT A NEW ONE. A milestone joins a row that already exists
+  and inherits that row's category and weight - which is why the reply
+  carries sharedAcross. Objective.gs scores "the average of a row's
+  milestones and then its weight, in that order", so adding a fifth
+  milestone to a row worth 20 does not make the row worth more; it makes
+  each milestone in it worth less. The page says so before you save,
+  because it is the one consequence nobody expects.
+
+  THE ID IS TAKEN FROM THE HIGHEST THERE IS, not from the count: a deleted
+  row would otherwise hand a new milestone an id that is already in use.
+  Worked out inside the INSERT so that two admins pressing Create in the
+  same second cannot be given the same one - on the spreadsheet that was a
+  real risk and the only defence was that nobody did it.
+
+  WHAT IT WILL NOT DO is create a category, change a weight, or edit a
+  milestone that exists. Those are edits to the agreed six-month plan, and
+  the plan is agreed somewhere other than a web form.
+*/
+app.post('/api/objectives/milestone', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const rowId = String(body.rowId || '').trim();
+      const milestone = String(body.milestone || '').trim();
+      const objective = String(body.objective || '').trim();
+
+      /* The original's order, because each produces its own sentence. */
+      if (!rowId) {
+        return res.status(400).json({ ok: false,
+          error: 'Pick which category it belongs to.' });
+      }
+      if (!milestone) {
+        return res.status(400).json({ ok: false,
+          error: 'A milestone needs its measure - what has to happen.' });
+      }
+      if (milestone.length > 2000) {
+        return res.status(400).json({ ok: false,
+          error: 'That milestone is too long.' });
+      }
+      if (objective.length > 2000) {
+        return res.status(400).json({ ok: false,
+          error: 'That objective is too long.' });
+      }
+
+      const plan = await objRead.readObjPlan();
+      const row = plan.rows.filter(function (r) {
+        return r.rowId === rowId;
+      })[0];
+      if (!row) {
+        return res.status(400).json({ ok: false,
+          error: 'There is no category with the id ' + rowId + '.' });
+      }
+
+      const countType = String(body.countType || 'NUMBER').trim().toUpperCase();
+      if (['NUMBER', 'PERCENT', 'DONE'].indexOf(countType) === -1) {
+        return res.status(400).json({ ok: false,
+          error: 'Say whether it is counted as a number, a percentage, ' +
+                 'or done and not done.' });
+      }
+
+      const per = String(body.per || 'MONTH').trim().toUpperCase();
+      if (['MONTH', 'PERIOD', 'QUARTER'].indexOf(per) === -1) {
+        return res.status(400).json({ ok: false,
+          error: 'Say whether the target is per month, per quarter, or ' +
+                 'for the whole period.' });
+      }
+
+      /*
+        DONE IS OUT OF ONE AND A PERCENTAGE IS OUT OF A HUNDRED. Taking
+        the form's word for it would let somebody save a done-or-not
+        milestone with a target of 7, which scores for ever at a seventh.
+      */
+      let target = Number(body.target);
+      if (countType === 'DONE') target = 1;
+      if (countType === 'PERCENT' && !target) target = 100;
+      if (!(target > 0)) {
+        return res.status(400).json({ ok: false,
+          error: 'That target is not a number.' });
+      }
+
+      /*
+        THE ID AND THE ROW IN ONE STATEMENT. regexp_replace strips
+        everything but the digits of each existing id, exactly as the
+        original does in JavaScript, so 'OBJ-007' and a hand-typed 'OBJ 7'
+        both read as 7. coalesce covers an empty table: the first
+        milestone is OBJ-001.
+      */
+      const made = await db.query(
+        `INSERT INTO obj_plan (milestone_id, row_id, category, weight,
+                               objective, milestone, expected_outcome,
+                               count_type, target, per, owner, auto_source)
+         SELECT 'OBJ-' || lpad((coalesce(max(
+                   nullif(regexp_replace(milestone_id, '[^0-9]', '', 'g'),
+                          '')::int), 0) + 1)::text, 3, '0'),
+                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ''
+           FROM obj_plan
+         RETURNING milestone_id`,
+        [rowId, row.category, row.weight, objective, milestone,
+         String(body.outcome || '').trim(), countType, target, per,
+         String(body.owner || 'EAS Team').trim()]);
+
+      /*
+        NOTHING TO FORGET. The original ends with objForget(), because the
+        plan was cached for ten minutes and "a page that adds a milestone
+        and then cannot see it for ten minutes looks exactly like a page
+        that did not add it". readObjPlan here is a SELECT every time, so
+        the next load has it.
+      */
+      res.json({
+        ok: true,
+        id: made[0].milestone_id,
+        rowId: rowId,
+        category: row.category,
+        weight: row.weight,
+        /*
+          HOW MANY MILESTONES THAT ROW'S WEIGHT IS NOW SPREAD OVER. The
+          page prints it, because a row worth 20 with four milestones
+          gives each of them five, and adding a fifth quietly takes a
+          point off every one of the others.
+        */
+        sharedAcross: row.milestones.length + 1
+      });
+
+    } catch (err) {
+      fail(res, err, 'could not add that milestone');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
 // POST /api/objectives/tick-task - tick or clear one square of one objective.
 // ---------------------------------------------------------------------------
 /*
