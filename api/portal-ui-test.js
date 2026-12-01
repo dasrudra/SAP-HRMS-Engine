@@ -1624,6 +1624,50 @@ async function main() {
     those are correct, so the number is not the thing worth pinning. An
     empty circle where a face should be is.
   */
+  /*
+    A FACE THAT WILL NOT LOAD FALLS BACK, AND THEN FALLS BACK AGAIN.
+
+    This is the chain the console check above stops watching for, so it is
+    watched here instead - and better, because it is driven rather than
+    waited for. The error event is dispatched on the <img> itself: no
+    network, no dependence on whether Google answers a headless browser,
+    and it is exactly the event wireTeamFaces listens for.
+
+    ONCE, AND THEN IT GIVES UP. Swapping back and forth between two
+    addresses that are both failing is a loop, and a loop that makes a
+    network request each time round - so the second failure lands on
+    initials, which were a perfectly good answer before any of these
+    photographs existed.
+  */
+  const fellBack = await p.evaluate(async function () {
+    const img = document.querySelector('#teamBody img.team-face');
+    if (!img) return { noPhoto: true };
+    const alt = img.getAttribute('data-alt');
+
+    img.dispatchEvent(new Event('error'));
+    await new Promise(function (r) { setTimeout(r, 120); });
+    const second = document.querySelector('#teamBody img.team-face');
+    const tried = second ? second.getAttribute('src') : '';
+
+    if (second) second.dispatchEvent(new Event('error'));
+    await new Promise(function (r) { setTimeout(r, 120); });
+
+    const span = document.querySelector('#teamBody .team-face.is-initials');
+    return {
+      alt: alt,
+      tried: tried,
+      stillAnImage: Boolean(document.querySelector('#teamBody img.team-face')),
+      initials: span ? span.textContent.trim() : ''
+    };
+  });
+  check('a face that will not load tries the second address',
+        fellBack.tried === fellBack.alt && fellBack.alt !== '',
+        JSON.stringify(fellBack));
+  check('AND IF THAT FAILS TOO IT BECOMES INITIALS, rather than a broken ' +
+        'image icon - which reads as a broken page',
+        fellBack.stillAnImage === false && /^[A-Z]{1,2}$/.test(fellBack.initials),
+        JSON.stringify(fellBack));
+
   check('and everybody else gets initials, none of them blank',
         drawn.initials.length > 0 &&
         drawn.initials.every(function (t) {
@@ -2678,28 +2722,50 @@ async function main() {
   // =======================================================================
   check('the page threw nothing', thrown.length === 0, thrown.join(' | '));
   /*
-    WHAT THIS CHECK IS FOR, and what it must not count.
+    WHAT THIS CHECK IS FOR, and the two things it must not count.
 
-    It catches a file the page asked for and did not get - a stylesheet
-    that moved, a script that 404s, an endpoint that is not there. Those
-    are silent on screen and ruinous.
+    It catches a file THIS SERVER was asked for and did not give: a
+    stylesheet that moved, a script that 404s, an endpoint that is not
+    there. Those are silent on screen and ruinous.
 
-    IT MUST NOT COUNT THE REFUSALS THIS FILE ASKED FOR ON PURPOSE. The
-    Objective section fires seven deliberately bad posts at
-    /api/objectives/milestone to prove each one is refused in its own
-    words, and a 403 and six 400s are exactly the right answers. Counting
-    them turned "every file was served" red for a screen that was working
-    perfectly, which is a check lying about the thing it is there to
-    protect.
+    ONE - THE REFUSALS THIS FILE ASKED FOR ON PURPOSE. The Objective
+    section fires seven deliberately bad posts at
+    /api/objectives/milestone to prove each is refused in its own words,
+    and a 403 and six 400s are exactly the right answers. Counting them
+    turned "every file was served" red over a screen that was working
+    perfectly - a check lying about the thing it exists to protect.
 
-    Named rather than filtered by status: a 400 from an endpoint this
-    suite did not deliberately provoke is still a finding.
+    Named by path rather than filtered by status: a 400 from an endpoint
+    this suite did not provoke is still a finding.
+
+    TWO - THE HOSTS THAT ARE NOT OURS. The team photographs are served by
+    Google's image CDN, and in a headless browser that is not signed in
+    to Google, Drive answers an image request with an HTML error page;
+    Chromium sees a document where a picture was asked for and blocks it
+    as ERR_BLOCKED_BY_ORB. Four faces, four blocked requests, and nothing
+    wrong with this project at all - in a real browser on the domain they
+    load, and the suite's own screenshots have the faces in them.
+
+    THAT THEY CAN FAIL IS THE POINT, not an oversight. photoUrl in
+    api/team-directory.js says so: the photographs stay in Drive, and
+    "the faces go blank for anybody outside the domain... visibly wrong
+    rather than quietly wrong, which is the trade being made." The page
+    answers a blocked face with the second address and then with
+    initials, and the EAS Team section proves that chain directly rather
+    than leaving it to whether a CDN felt like answering.
   */
+  const NOT_OURS = [
+    'cdnjs.cloudflare.com',        // the libraries the dashboard loads
+    'lh3.googleusercontent.com',   // team photographs, and their fallback
+    'drive.google.com'
+  ];
   const ON_PURPOSE = [
     '/api/objectives/milestone'    // the seven refusals, Objective section
   ];
   const unexpected = badRequests.filter(function (r) {
-    if (/cdnjs\.cloudflare\.com/.test(r)) return false;
+    if (NOT_OURS.some(function (host) { return r.indexOf(host) !== -1; })) {
+      return false;
+    }
     return !ON_PURPOSE.some(function (path) { return r.indexOf(path) !== -1; });
   });
   check('every file the portal asked for was served',
