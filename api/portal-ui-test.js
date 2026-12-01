@@ -871,6 +871,40 @@ async function main() {
       };
     });
   };
+  /*
+    ONE CARD, BY ITS TITLE, with its own button and its own byline.
+
+    shelfOf() above returns flat arrays over everything on screen, which is
+    right for "every card has an Archive button" and WRONG for anything
+    about a particular document - and five checks below used it for the
+    second. They read buttons[0] and by[0] and asserted the shelf held
+    exactly one card, which is true on a fresh sandbox and false on the
+    live machine the moment somebody archives something real. A colleague's
+    document, archived last week, made the test look for its byline and
+    find his.
+
+    So a card is looked up by the title this file gave it, and its own
+    button and byline are read from inside its own wrapper.
+  */
+  const cardsOf = async function () {
+    return p.evaluate(function () {
+      return Array.prototype.slice.call(
+        document.querySelectorAll('.lrn-cardwrap')).map(function (w) {
+        const t = w.querySelector('.lrn-card-title');
+        const b = w.querySelector('.lrn-archive');
+        const by = w.querySelector('.lrn-archived-by');
+        return {
+          title: t ? t.textContent.trim() : '',
+          button: b ? b.textContent.trim() : '',
+          by: by ? by.textContent.trim() : ''
+        };
+      });
+    });
+  };
+  const cardNamed = function (cards, title) {
+    return cards.filter(function (c) { return c.title === title; })[0] || null;
+  };
+
   const serverShelf = async function (which) {
     const r = await fetch(BASE + '/api/learn' +
                           (which === 'archived' ? '?shelf=archived' : ''),
@@ -919,7 +953,16 @@ async function main() {
   await p.waitForTimeout(250);
 
   /* ---- archiving ---- */
-  const card = '.lrn-cardwrap:has(.lrn-card-title:text-is("TEST-PRT ITSM Request Management"))';
+  /*
+    WHAT IS ALREADY ON THE SHELF. Every count below is measured against
+    this rather than against nought: on the live machine the Previous
+    Version shelf holds whatever the team has genuinely superseded, and a
+    check reading "the shelf now holds 1" is a check that fails the first
+    time the feature is used for real.
+  */
+  const shelfBase = (await serverShelf('archived')).count;
+  const MINE = 'TEST-PRT ITSM Request Management';
+  const card = '.lrn-cardwrap:has(.lrn-card-title:text-is("' + MINE + '"))';
   await p.click(card + ' .lrn-archive');
   await p.waitForSelector('#modalBackdrop:not([hidden])', { timeout: 20000 });
   const ask = await p.evaluate(function () {
@@ -941,7 +984,9 @@ async function main() {
   await p.click('#modalCancel');
   await p.waitForTimeout(400);
   check('AND CANCEL ARCHIVES NOTHING',
-        (await serverShelf('archived')).count === 0);
+        (await serverShelf('archived')).count === shelfBase,
+        JSON.stringify({ now: (await serverShelf('archived')).count,
+                         before: shelfBase }));
 
   await p.click(card + ' .lrn-archive');
   await p.waitForSelector('#modalBackdrop:not([hidden])', { timeout: 20000 });
@@ -958,8 +1003,9 @@ async function main() {
   check('AND BOTH COUNTS MOVE, not only the one being looked at - a count ' +
         'that updates when you press it is a count that was wrong until ' +
         'you did',
-        lrn.archived.n === String(old.count) && old.count === 1,
-        JSON.stringify([lrn.archived.n, old.count]));
+        lrn.archived.n === String(old.count) &&
+        old.count === shelfBase + 1,
+        JSON.stringify([lrn.archived.n, old.count, shelfBase]));
   check('THE DIALOG CLOSED, and did not leave a backdrop over the page',
         await p.evaluate(function () {
           const back = document.getElementById('modalBackdrop');
@@ -974,17 +1020,27 @@ async function main() {
   await p.click('.lrn-shelf[data-shelf="archived"]');
   await p.waitForTimeout(400);
   lrn = await shelfOf();
+  const shelf = await cardsOf();
+  const ours = cardNamed(shelf, MINE);
   check('the shelf opens, and holds what left the library',
         lrn.archived.on && lrn.archived.selected === 'true' &&
-        lrn.mine.length === 1 &&
-        lrn.mine[0] === 'TEST-PRT ITSM Request Management',
-        JSON.stringify(lrn.mine));
+        lrn.mine.length === 1 && lrn.mine[0] === MINE &&
+        shelf.length === shelfBase + 1,
+        JSON.stringify({ mine: lrn.mine, cards: shelf.length,
+                         base: shelfBase }));
   check('AND SAYS WHO PUT IT THERE',
-        lrn.by.length === 1 && lrn.by[0] === 'by ' + ADMIN_ID,
-        JSON.stringify(lrn.by));
-  check('the button reads Restore here, not Archive',
-        lrn.buttons.length === 1 && lrn.buttons[0] === 'Restore',
-        JSON.stringify(lrn.buttons));
+        Boolean(ours) && ours.by === 'by ' + ADMIN_ID,
+        JSON.stringify(ours));
+  /*
+    EVERY card here reads Restore, not just ours - the shelf is the one
+    place where that button means the opposite of what it means in the
+    library, and getting it right for one card and wrong for the rest
+    would be worse than getting it wrong everywhere.
+  */
+  check('the button reads Restore here, not Archive, on every card',
+        Boolean(ours) && ours.button === 'Restore' &&
+        shelf.every(function (c) { return c.button === 'Restore'; }),
+        JSON.stringify(shelf.map(function (c) { return c.button; })));
   check('the third tile counts what has been dated rather than what is ' +
         'recent - "this quarter" over superseded documents would count ' +
         'when each was last edited, which is not what that shelf is read for',
@@ -992,14 +1048,30 @@ async function main() {
         JSON.stringify(lrn.stats));
 
   /* ---- restoring ---- */
-  await p.click('.lrn-archive');
+  /*
+    OUR CARD'S OWN BUTTON. This read `p.click('.lrn-archive')`, which is
+    the FIRST Restore button on the page - and on a machine where somebody
+    has archived a real document that is a coin toss over whose decision
+    gets undone. The test would have put a colleague's superseded document
+    back into the library, silently, as a side effect of running.
+
+    It happened not to, because this file's document sorted first. That is
+    luck, and luck is not a thing to leave in a test that writes to the
+    live database.
+  */
+  await p.click(card + ' .lrn-archive');
   await p.waitForTimeout(1500);
   lrn = await shelfOf();
   check('RESTORING NEEDS NO SECOND CONFIRMATION - it is the undo, and an ' +
         'undo behind a dialog is one people do not reach for',
-        (await serverShelf('archived')).count === 0 &&
-        lrn.archived.n === '0',
-        JSON.stringify(lrn.archived));
+        (await serverShelf('archived')).count === shelfBase &&
+        lrn.archived.n === String(shelfBase),
+        JSON.stringify({ tab: lrn.archived, base: shelfBase }));
+  check('AND IT PUT BACK OURS AND NOT SOMEBODY ELSE\'S - the shelf is down ' +
+        'to exactly what was on it before this file started',
+        (await cardsOf()).every(function (c) { return c.title !== MINE; }) &&
+        (await serverShelf('archived')).count === shelfBase,
+        JSON.stringify((await cardsOf()).map(function (c) { return c.title; })));
   check('and the document is back in the library',
         (await serverShelf()).docs.some(function (d) {
           return d.id === 'TEST-PRT-1';

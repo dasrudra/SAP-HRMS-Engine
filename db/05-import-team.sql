@@ -9,6 +9,18 @@
 -- RUN IT IN FOUR PARTS, in order, each one separately (highlight, F5).
 -- PART 2 is not SQL you can run from this file - it is a pgAdmin dialog.
 --
+-- *** DO NOT PRESS F5 WITH NOTHING SELECTED. *** That runs the whole file,
+-- which recreates the staging table EMPTY, cannot perform PART 2 because a
+-- dialog is not SQL, and then arrives at PART 4 with nothing to import.
+--
+-- Until 2026-12-01 that emptied the directory and, through
+-- account's ON DELETE CASCADE, every login in the system with it. PART 4
+-- now refuses to run when the staging table is empty and says so, and it
+-- updates people in place rather than replacing them - so a re-import no
+-- longer logs anybody out. The warning stays because the right way to run
+-- this file is still one part at a time, and because the person reading it
+-- deserves to know what the guard is there for.
+--
 --   PART 1  make the staging table
 --   PART 2  load TEAM.csv into it          (pgAdmin Import dialog)
 --   PART 3  look at what arrived           (before changing anything)
@@ -136,11 +148,103 @@ SELECT trim(employee_name) AS person, trim(sub_department) AS section
 -- ===========================================================================
 -- PART 4 - clean it and move it into team. Run this whole block at once.
 -- ===========================================================================
--- Nothing here touches team_import. If the result is wrong you can empty
--- team and run PART 4 again without re-importing the CSV.
+-- Nothing here touches team_import. If the result is wrong you can run
+-- PART 4 again without re-importing the CSV.
+--
+-- ---------------------------------------------------------------------------
+-- THIS PART USED TO START WITH `DELETE FROM team;` AND THAT WAS A TRAP.
+-- ---------------------------------------------------------------------------
+--
+-- Two separate things were wrong with it, and the first one cost a working
+-- system an hour.
+--
+-- IT EMPTIED THE DIRECTORY BEFORE CHECKING THERE WAS ANYTHING TO PUT BACK.
+-- PART 2 is a pgAdmin dialog rather than SQL, so pressing F5 on this whole
+-- file runs PART 1 (which recreates team_import EMPTY), skips PART 2
+-- silently because there is nothing there to run, and arrives here. The
+-- DELETE then emptied the real directory and the INSERT put nothing back.
+-- No error, no warning: thirty-seven people gone and a green "Query
+-- returned successfully".
+--
+-- AND IT LOGGED EVERYBODY OUT, which is the half nobody would predict.
+-- db/01-schema.sql:
+--
+--     account.employee_id  text PRIMARY KEY
+--                          REFERENCES team(employee_id) ON DELETE CASCADE
+--
+-- The cascade is right - somebody who leaves the directory should not keep
+-- a login - but it means EVERY row of account went with the directory, and
+-- password hashes are the one thing in this database that no spreadsheet
+-- can give back. Even a correct re-import, run to fix one extension, would
+-- have done it.
+--
+-- So the rule has changed from REPLACE THE DIRECTORY to MATCH THE
+-- DIRECTORY TO THE SHEET, which is what the import was always for:
+--
+--   a. refuse to run at all if PART 2 has not been done
+--   b. remove people the sheet no longer names - they have left, and the
+--      cascade taking their login with them is correct
+--   c. remove rows with no employee ID, which cannot be matched by one and
+--      cannot own a login either, so they are rebuilt from the sheet
+--   d. insert or update everybody the sheet does name, BY employee_id
+--
+-- Somebody still in the sheet keeps their row, and therefore keeps their
+-- password. Re-importing is now a thing you can do on a Tuesday afternoon.
 
-DELETE FROM team;   -- clears the six fake test people
 
+-- 4a. REFUSE IF THE STAGING TABLE IS EMPTY.
+--
+-- Loud, because silence is what made this dangerous. When pgAdmin is given
+-- several statements at once it runs them as one transaction, so this
+-- error also rolls back anything above it in the same run.
+DO $$
+DECLARE loaded integer;
+BEGIN
+  SELECT count(*) INTO loaded
+    FROM team_import
+   WHERE coalesce(btrim(employee_name), '') <> '';
+
+  IF loaded = 0 THEN
+    RAISE EXCEPTION
+      'PART 2 has not been run: team_import holds no people. Import '
+      'data\TEAM.csv into team_import with the pgAdmin Import dialog '
+      '(right-click team_import -> Import/Export Data), then run PART 4 '
+      'again. Nothing has been changed.';
+  END IF;
+
+  RAISE NOTICE '% people in the staging table.', loaded;
+END $$;
+
+
+-- 4b. PEOPLE THE SHEET NO LONGER NAMES.
+--
+-- The EXISTS is belt and braces: 4a has already stopped an empty run, but
+-- this clause means that even somebody who highlights these lines alone
+-- and presses F5 cannot empty the directory with them.
+DELETE FROM team
+ WHERE employee_id IS NOT NULL
+   AND employee_id NOT IN (
+         SELECT nullif(regexp_replace(trim(employee_id), '\.0$', ''), '')
+           FROM team_import
+          WHERE coalesce(trim(employee_name), '') <> ''
+            AND nullif(regexp_replace(trim(employee_id), '\.0$', ''), '')
+                IS NOT NULL)
+   AND EXISTS (SELECT 1 FROM team_import
+                WHERE coalesce(btrim(employee_name), '') <> '');
+
+
+-- 4c. ROWS WITH NO EMPLOYEE ID.
+--
+-- They cannot be matched to a sheet row - there is nothing to match ON -
+-- so they are rebuilt below rather than updated. Safe to delete: account's
+-- key IS employee_id, so a row without one has never had a login.
+DELETE FROM team
+ WHERE employee_id IS NULL
+   AND EXISTS (SELECT 1 FROM team_import
+                WHERE coalesce(btrim(employee_name), '') <> '');
+
+
+-- 4d. EVERYBODY THE SHEET NAMES.
 INSERT INTO team (
   employee_id, full_name, designation, module, department, sub_department,
   blood_group, computer_name, office, extension, mobile, email,
@@ -209,7 +313,46 @@ FROM (
 -- at all (they are all dup_rank 1 within their own NULL partition, but the
 -- condition is spelled out so the intent is readable).
 WHERE dup_rank = 1
-   OR nullif(regexp_replace(trim(employee_id), '\.0$', ''), '') IS NULL;
+   OR nullif(regexp_replace(trim(employee_id), '\.0$', ''), '') IS NULL
+
+/*
+  AND SOMEBODY ALREADY IN THE DIRECTORY IS UPDATED, NOT REJECTED.
+
+  This is what keeps the logins. employee_id is UNIQUE, so before this
+  clause the only way to re-import was to empty the table first - which is
+  exactly what cascaded account away. Now the row stays, the columns are
+  brought up to date from the sheet, and account keeps pointing at a row
+  that never went anywhere.
+
+  updated_at IS SET BY HAND here because nothing else sets it. The column
+  has DEFAULT now(), which fires on INSERT and never again - there is no
+  trigger on this table and this file is not the place to add one. Left
+  out, a person's row would claim to have last changed on the day they
+  were first imported, which is worse than no answer.
+
+  WHAT IS DELIBERATELY NOT IN THE SET LIST: created_at, which is when this
+  system first heard of somebody and is not the sheet's to change, and id,
+  which is the row's own identity and is GENERATED ALWAYS - see the long
+  note in db/01-schema.sql about why those two are separate from
+  employee_id in the first place.
+*/
+ON CONFLICT (employee_id) DO UPDATE SET
+  full_name      = EXCLUDED.full_name,
+  designation    = EXCLUDED.designation,
+  module         = EXCLUDED.module,
+  department     = EXCLUDED.department,
+  sub_department = EXCLUDED.sub_department,
+  blood_group    = EXCLUDED.blood_group,
+  computer_name  = EXCLUDED.computer_name,
+  office         = EXCLUDED.office,
+  extension      = EXCLUDED.extension,
+  mobile         = EXCLUDED.mobile,
+  email          = EXCLUDED.email,
+  is_head        = EXCLUDED.is_head,
+  heads_section  = EXCLUDED.heads_section,
+  photo_file_id  = EXCLUDED.photo_file_id,
+  note           = EXCLUDED.note,
+  updated_at     = now();
 
 
 -- ===========================================================================

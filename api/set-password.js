@@ -139,11 +139,41 @@ function askHidden(question) {
 async function main() {
   const employeeId = String(process.argv[2] || '').trim();
   const makeAdmin  = process.argv.indexOf('--admin') !== -1;
+  const makeMaster = process.argv.indexOf('--master') !== -1;
+
+  /*
+    --master EXISTS BECAUSE OF A BAD AFTERNOON, and the comment is worth
+    more than the flag.
+
+    This script could make a USER or an ADMIN and there was no way to make
+    a MASTER, on the reasoning that there is one of those and he already
+    has one. Then db/05-import-team.sql was run straight through with an
+    empty staging table, DELETE FROM team cascaded account away - see that
+    file's PART 4 - and the only MASTER in the system had no login and no
+    way to get one back except by hand-writing UPDATE account SET role.
+
+    A recovery tool that cannot restore the account that matters is not a
+    recovery tool. The import can no longer do that, and this can now put
+    the role back if anything else ever does.
+  */
+  if (makeAdmin && makeMaster) {
+    console.error('');
+    console.error('  Pick one of --admin and --master, not both.');
+    console.error('');
+    process.exit(1);
+  }
 
   if (!employeeId) {
     console.error('');
-    console.error('  Usage:  node set-password.js <employee_id> [--admin]');
+    console.error('  Usage:  node set-password.js <employee_id> ' +
+                  '[--admin | --master]');
     console.error('  Example: node set-password.js 20990001 --admin');
+    console.error('');
+    console.error('  No flag  USER    reads the portal and the dashboard');
+    console.error('  --admin  ADMIN   also archives, answers the inbox and');
+    console.error('                   sees the maintenance notices');
+    console.error('  --master MASTER  also the Master screen: uploads,');
+    console.error('                   backups, accounts and KPI settings');
     console.error('');
     process.exit(1);
   }
@@ -169,7 +199,11 @@ async function main() {
   console.log('');
   console.log('  Setting a password for: ' + who[0].full_name +
               '  (' + employeeId + ')');
-  console.log('  Role:                   ' + (makeAdmin ? 'ADMIN' : 'USER'));
+  console.log('  Role:                   ' +
+              (makeMaster ? 'MASTER' : makeAdmin ? 'ADMIN' : 'USER') +
+              (existing.length && existing[0].role !==
+                 (makeMaster ? 'MASTER' : makeAdmin ? 'ADMIN' : 'USER')
+                ? '   (was ' + existing[0].role + ')' : ''));
   console.log('  Account:                ' +
               (existing.length ? 'exists - will be UPDATED' : 'will be created'));
   console.log('');
@@ -188,7 +222,7 @@ async function main() {
   }
 
   const hash = hashPassword(first);
-  const role = makeAdmin ? 'ADMIN' : 'USER';
+  const role = makeMaster ? 'MASTER' : makeAdmin ? 'ADMIN' : 'USER';
 
   /*
     ON CONFLICT DO UPDATE - one statement that inserts or updates, often
