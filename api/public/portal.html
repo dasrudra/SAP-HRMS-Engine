@@ -67,6 +67,10 @@
   */
   .portal-tab.is-soon { opacity: .45; cursor: not-allowed; }
   .portal-tab.is-soon:hover { background: none; }
+
+  /* The same treatment for anything else that is not here yet. */
+  .kn-portal.is-soon { opacity: .5; cursor: not-allowed; }
+  .kn-portal.is-soon:hover { transform: none; box-shadow: none; }
 </style>
 </head>
 <body>
@@ -866,7 +870,28 @@
           Two pages that look the same would invite somebody to quote a
           colleague's screenshot as policy.
         -->
-        <button class="kn-portal" type="button" data-view="knowledge">
+        <!--
+          DISABLED, AND THAT IS NOT A STYLE CHOICE.
+
+          It carried data-view="knowledge" and there is no #view-knowledge
+          in this file, so wireNavigation bound it like any other control
+          and showView fell back to Home:
+
+              if (PAGES.indexOf(name) === -1) name = 'home';
+
+          Pressing "Knowledge Share portal" quietly took you to the front
+          page. No error, no empty screen - just somewhere else, which is
+          the worst of the three because the only thing it teaches is that
+          the button is broken and so, probably, is the rest.
+
+          The screen is not ported yet. /api/knowledge and
+          /api/knowledge/delete are, and the knowledge table is there and
+          empty, so what is left is the page itself. Until then this says
+          so on hover and does nothing, which is honest.
+        -->
+        <button class="kn-portal is-soon" type="button" disabled
+                data-soon="1"
+                title="The Knowledge Share portal is not ported yet">
           <span class="kn-portal-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
                  stroke="currentColor" stroke-width="1.7" stroke-linecap="round"

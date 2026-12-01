@@ -396,6 +396,38 @@ async function main() {
     sitting in the suite looking like coverage. The useful half is below:
     every tab the original has is here and NONE of them is disabled.
   */
+  /*
+    AND NOTHING ELSE ON THE SITE POINTS AT A PAGE THAT IS NOT THERE.
+
+    The tabs are only one way in. The Learnings page carries a "Knowledge
+    Share portal" button with data-view="knowledge", wireNavigation binds
+    any control with a data-view, and showView clamps an unknown name to
+    Home - so pressing it quietly took you to the front page. No error, no
+    empty screen, just somewhere else.
+
+    So every control that names a view is checked, not just the nav: it
+    must name a real page, or be disabled and say why.
+  */
+  const pointers = await p.evaluate(function () {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('[data-view]')).map(function (el) {
+      return { view: el.dataset.view, off: Boolean(el.disabled),
+               title: el.title || '',
+               where: el.className.split(' ')[0] };
+    });
+  });
+  check('every control that names a view names a page that exists, or is ' +
+        'disabled and says why',
+        pointers.every(function (c) {
+          if (PORTED.indexOf(c.view) !== -1) return !c.off;
+          if (c.view === 'kpi1') return !c.off;   /* hands over to the shell */
+          return c.off && /not ported yet/.test(c.title);
+        }),
+        JSON.stringify(pointers.filter(function (c) {
+          return PORTED.indexOf(c.view) === -1 && c.view !== 'kpi1' &&
+                 !(c.off && /not ported yet/.test(c.title));
+        })));
+
   check('every tab is a real page now - none is disabled',
         tabs.every(function (t) { return !t.off; }),
         JSON.stringify(tabs.filter(function (t) { return t.off; })
