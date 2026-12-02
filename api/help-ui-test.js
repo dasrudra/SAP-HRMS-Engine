@@ -102,7 +102,7 @@ function recap() {
 }
 
 
-const PEOPLE = [PLAIN, BOTH, STRANGER, ANSWERED];
+const PEOPLE = [PLAIN, BOTH, STRANGER, ANSWERED, SHOTTER];
 
 async function sweep() {
   await db.query("DELETE FROM msg_line WHERE thread_id LIKE 'T-HELP-%'");
@@ -115,6 +115,27 @@ async function sweep() {
   */
   await db.query('DELETE FROM account WHERE employee_id = ANY($1)', [PEOPLE]);
   await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [PEOPLE]);
+
+  /*
+    AND ANYBODY THIS FILE ENROLLED WHOSE ID IS NOT ON THAT LIST.
+
+    SHOTTER was added to the fixture and not to PEOPLE, so the sweep
+    walked past it and left "Sent A Screenshot" sitting in a real
+    directory - showing up in the organogram as a fifth section called
+    Unassigned, and in the drift warning as somebody in the directory
+    who is not on the KPI roster.
+
+    The end-of-run check did not catch it either, because it was written
+    against PEOPLE as well: a list used both to clean up and to prove the
+    cleanup worked cannot report anything missing FROM that list. So this
+    deletes on what enrol() actually writes instead - designation
+    'Fixture', which nobody real has - and is the one that would have
+    caught it.
+  */
+  await db.query(
+    "DELETE FROM account WHERE employee_id IN " +
+    "(SELECT employee_id FROM team WHERE designation = 'Fixture')");
+  await db.query("DELETE FROM team WHERE designation = 'Fixture'");
 }
 
 
@@ -1323,6 +1344,26 @@ let expected400 = 0;
         (await db.query(
           'SELECT count(*)::int AS n FROM account WHERE employee_id = ANY($1)',
           [PEOPLE]))[0].n === 0);
+  /*
+    AND NOBODY THIS FILE INVENTED IS STILL IN THE DIRECTORY.
+
+    NOT asked using PEOPLE. The check above is, and that is why it
+    passed on a run that left a person behind: the one id missing from
+    PEOPLE was missing from the question as well as from the answer.
+    This asks the directory what enrol() writes - designation 'Fixture' -
+    so a person added to the fixture and forgotten in the sweep is
+    caught whatever their id.
+
+    It matters more here than in most suites because this one runs
+    against the real directory. A leftover row is not a dirty test
+    database; it is a stranger in the organogram and a name in the
+    drift warning on a screen somebody's director looks at.
+  */
+  check('AND NOBODY THIS FILE INVENTED IS STILL IN THE DIRECTORY',
+        (await db.query(
+          "SELECT count(*)::int AS n FROM team WHERE designation = 'Fixture'"
+        ))[0].n === 0,
+        'a fixture person left in team shows up in the organogram');
 
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
