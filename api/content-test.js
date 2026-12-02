@@ -441,9 +441,52 @@ async function main() {
   console.log('  Learnings');
   // =======================================================================
   r = await call('GET', '/api/learn', tUser);
+
+  /*
+    WHAT IS ALREADY IN THE LIBRARY, read before anything is added.
+
+    This block used to assume the learn table started empty, and it only
+    ever ran where it did. On the machine that matters the library holds
+    250 documents, so "an empty library" failed, "the library fills up"
+    read 253 where it wanted 3, and the quarter count read 251 where it
+    wanted 1 - three failures that said nothing about the system and
+    everything about the test. The documents were fine the whole time.
+
+    Emptying the table to make the old assertions true is not an option:
+    those are real documents, and a test that deletes the thing it is
+    checking is a worse bug than the one it was written to catch. So the
+    three checks below count the DIFFERENCE this test makes.
+  */
+  const libBefore = r.body.count;
+  const quarterBefore = r.body.quarter;
+
+  /*
+    THE EMPTY LIBRARY, PROVED WITHOUT EMPTYING THE LIBRARY.
+
+    readLearn is asked directly here rather than through the endpoint,
+    with its one database read answering nothing. That is exactly the
+    branch worth testing - what the page is handed when the folder scan
+    has never run - and it can be reached without touching a single row.
+    The stub is put back in a finally, so a failure in between does not
+    leave the rest of this file talking to a database that answers
+    nothing.
+  */
+  const dbMod = require('./db');
+  const realQuery = dbMod.query;
+  let onEmpty;
+  try {
+    dbMod.query = async function () { return []; };
+    onEmpty = await content.readLearn();
+  } finally {
+    dbMod.query = realQuery;
+  }
   check('an empty library answers filled:false',
-        r.body.filled === false && r.body.count === 0,
+        onEmpty.filled === false && onEmpty.count === 0,
         'the page draws "nothing here yet" rather than a broken library');
+  check('and nought documents this quarter, not a number left over',
+        onEmpty.quarter === 0, String(onEmpty.quarter));
+  check('and the stub was put back', (await dbMod.query('SELECT 1 AS n'))[0].n === 1);
+
   check('but the chips are still there to draw',
         (r.body.types || []).length > 0 && (r.body.modules || []).length === 5);
 
@@ -465,16 +508,89 @@ async function main() {
 
   const old = new Date(Date.now() - 200 * 24 * 3600 * 1000).toISOString();
   const recent = new Date(Date.now() - 10 * 24 * 3600 * 1000).toISOString();
+
+  /*
+    A DOCUMENT THE TWO RULES DISAGREE ABOUT.
+
+    The check below is named for the difference between ninety days and a
+    calendar quarter, and until this document existed it could not see
+    that difference at all: a document ten days old and one two hundred
+    days old are counted the same way by both rules, so swapping one rule
+    for the other changed nothing and the check passed. A test that cannot
+    fail for the reason in its own name is worse than no test, because it
+    reads like cover.
+
+    So: how long has the calendar quarter been running? Ninety days is
+    almost always the wider window, and a document older than the quarter
+    but younger than ninety days is counted by one rule and not the other.
+    In the last day or two of a quarter the calendar window is the wider
+    one and the straddler has to go the other side; `wantsCounting` says
+    which case today is.
+  */
+  const nowAt = new Date();
+  const qStart = new Date(nowAt.getFullYear(),
+                          Math.floor(nowAt.getMonth() / 3) * 3, 1);
+  const sinceQ = (nowAt.getTime() - qStart.getTime()) / 86400000;
+  const wantsCounting = sinceQ < 89;
+  const stradDays = wantsCounting ? sinceQ + 0.5 : 90.5;
+  const strad = new Date(Date.now() - stradDays * 86400000).toISOString();
+
   await db.query(
     `INSERT INTO learn (file_id,title,type,module,business,kind,size,updated,path)
      VALUES ('TEST-L1','Goods receipt SOP','SOP','MM','RMG','pdf','1.2 MB',$1,'MM/RMG'),
             ('TEST-L2','Old policy','Policy','FI-CO','MG','doc','300 KB',$2,'FI-CO/MG'),
-            ('TEST-L3','No type given','','Common','','file','',NULL,'Common')`,
-    [recent, old]);
+            ('TEST-L3','No type given','','Common','','file','',NULL,'Common'),
+            ('TEST-L5','Older than the quarter, younger than ninety days',
+             'SOP','MM','RMG','pdf','90 KB',$3,'MM/RMG')`,
+    [recent, old, strad]);
+
+  /*
+    AND ONE ON THE OTHER SHELF. readLearn takes `archived` and filters on
+    it, and nothing here had ever put a row on the far side of that
+    filter - so dropping the filter altogether left every check passing.
+  */
+  await db.query(
+    `INSERT INTO learn (file_id,title,type,module,business,kind,size,updated,
+                        path,archived,archived_at,archived_by)
+     VALUES ('TEST-L4','Superseded guide','SOP','MM','RMG','pdf','2 MB',$1,
+             'MM/RMG',true,now(),'Content Test')`, [recent]);
 
   r = await call('GET', '/api/learn', tUser);
-  check('the library fills up', r.body.filled === true && r.body.count === 3,
-        String(r.body.count));
+  check('the library fills up',
+        r.body.filled === true && r.body.count === libBefore + 4,
+        'went from ' + libBefore + ' to ' + r.body.count + ', wanted ' +
+        (libBefore + 4));
+
+  /*
+    AND IT IS THE WHOLE LIBRARY, counted against the table itself.
+
+    A check written as a difference can be fooled by anything that shifts
+    the baseline too: a readLearn that dropped one row on the way out
+    dropped it from the number read before AND the number read after, so
+    the difference came out right and the check passed. The sweep caught
+    that, which is the only reason it is not still true.
+
+    This one asks the database what should be on the page and compares.
+    There is no baseline to absorb the error, so a document that goes
+    missing between the table and the page is visible however many were
+    there to begin with - and so is an archived one that should not have
+    come back.
+  */
+  const inTable = (await db.query(
+    "SELECT count(*)::int AS n FROM learn " +
+    "WHERE btrim(title) <> '' AND NOT archived")).rows[0].n;
+  check('and every document in the table reaches the page, and only those',
+        r.body.count === inTable,
+        'the page says ' + r.body.count + ', the table holds ' + inTable);
+
+  check('THE ARCHIVED SHELF IS NOT THE LIBRARY',
+        !(r.body.docs || []).some(function (d) { return d.id === 'TEST-L4'; }),
+        'a superseded document came back with the current ones');
+
+  const shelf = await call('GET', '/api/learn?shelf=archived', tUser);
+  check('and the archived document is on it',
+        (shelf.body.docs || []).some(function (d) { return d.id === 'TEST-L4'; }),
+        'archived, and then on neither shelf - which loses it');
   const byId = {};
   (r.body.docs || []).forEach(function (d) { byId[d.id] = d; });
   check('a document with no type gets the fallback, not a blank chip',
@@ -495,9 +611,17 @@ async function main() {
     every January and read as a library nobody has touched.
   */
   check('THE QUARTER COUNT IS 90 DAYS, NOT A CALENDAR QUARTER',
-        r.body.quarter === 1,
-        'got ' + r.body.quarter + ' - one of the three is 10 days old, ' +
-        'one is 200, one has no date');
+        r.body.quarter === quarterBefore + 1 + (wantsCounting ? 1 : 0),
+        'went from ' + quarterBefore + ' to ' + r.body.quarter +
+        ', wanted ' + (quarterBefore + 1 + (wantsCounting ? 1 : 0)) +
+        '. Of the four added: one 10 days old counts, one 200 days does ' +
+        'not, one has no date, and one is ' + stradDays.toFixed(1) +
+        ' days old - inside ninety days but ' +
+        (wantsCounting ? 'older than this quarter, so ninety days counts it ' +
+                         'and a calendar quarter would not'
+                       : 'this quarter began more than ninety days ago, so ' +
+                         'the calendar window is the wider one today and it ' +
+                         'is ninety days that leaves this one out'));
 
   r = await call('GET', '/api/learn', null);
   check('the library needs a sign-in', r.code === 401, 'got ' + r.code);
