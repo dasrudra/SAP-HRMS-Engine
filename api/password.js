@@ -107,6 +107,11 @@ function verifyPassword(plain, stored) {
   try {
     if (typeof plain !== 'string' || typeof stored !== 'string') return false;
 
+    // The Apps Script scheme, for accounts carried over from the sheet.
+    if (stored.slice(0, SHEET_TAG.length + 1) === SHEET_TAG + '$') {
+      return verifySheetPassword(plain, stored);
+    }
+
     const bits = stored.split('$');
     if (bits.length !== 6) return false;
     if (bits[0] !== 'scrypt') return false;
@@ -147,6 +152,118 @@ function verifyPassword(plain, stored) {
 }
 
 
+/*
+  ===========================================================================
+  THE OLD SCHEME, SO THAT NOBODY HAS TO BE TOLD A NEW PASSWORD
+  ===========================================================================
+
+  Twenty-nine people have an account on the Apps Script side, and their
+  passwords are the only thing in that spreadsheet that cannot simply be
+  copied across: Auth.gs stores a per-account salt and a hash made by a
+  different algorithm, and a hash cannot be converted into another hash.
+
+  THE CHOICE WAS BETWEEN TWO THINGS.
+
+  Reset all twenty-nine and tell each person their new password - by email,
+  or in person, twenty-nine times, and every one of those messages is a
+  password travelling in plain text through something.
+
+  Or teach this file to read the old hash. Then everybody signs in with the
+  password they already have, and needsRehash() below - which already
+  returns true for anything that is not current-strength scrypt - quietly
+  replaces it with a scrypt hash on that first successful sign-in. The
+  server already does that: see the note on the rehash in /api/login,
+  "the only moment the plain password exists on the server".
+
+  The second is better on every count that matters, and the cost of it is
+  this one function and a format tag.
+
+  WHAT THE OLD ONE DOES, from hashOf() in src/Auth.gs:
+
+      digest = salt + NUL + password
+      600 times:  digest = base64(SHA-256(digest))
+
+  Six hundred rounds of SHA-256 is far weaker than scrypt - it is fast and
+  it is not memory-hard, which is the whole argument for scrypt at the top
+  of this file. That is exactly why every account that arrives this way is
+  marked for rehashing and is upgraded the first time its owner signs in.
+  A sheet hash that is still in the table a month after cutover belongs to
+  somebody who has not signed in since, and the Accounts screen shows who.
+
+  THE STORED FORM is the two halves the sheet kept, with a tag in front so
+  that verifyPassword can tell at a glance which scheme a row uses:
+
+      sheet600$<salt>$<hash base64>
+
+  The salt is whatever the sheet held. It is not base64-decoded, because
+  Auth.gs concatenates it as a STRING before hashing - decoding it here
+  would change the bytes being hashed and every password would fail.
+
+  AND IT IS READ FROM THE LAST SEPARATOR BACKWARDS, not the first two
+  forwards. The hash is base64 and base64 has no dollar in it; the salt
+  came out of a spreadsheet cell and could have anything in it. So the
+  hash is what follows the LAST dollar and the salt is everything between
+  the first and the last.
+
+  The first version of this read forwards and truncated any salt with a
+  dollar in it - ten of the seventy combinations in
+  password-equivalence-test.js, every one of them failing as a wrong
+  password, for one person, for ever, with nothing to say why.
+*/
+const SHEET_TAG = 'sheet600';
+const SHEET_ROUNDS = 600;
+
+
+/** hashOf() from src/Auth.gs, exactly.                   [Auth.gs:1962] */
+function sheetHash(plain, salt, rounds) {
+  let digest = String(salt) + '\u0000' + String(plain);
+  const n = Number(rounds) || SHEET_ROUNDS;
+  for (let i = 0; i < n; i++) {
+    digest = crypto.createHash('sha256').update(digest, 'utf8')
+                   .digest('base64');
+  }
+  return digest;
+}
+
+
+/** How import-accounts.js writes a carried-over account's hash. */
+function sheetStored(salt, hash) {
+  return [SHEET_TAG, String(salt), String(hash)].join('$');
+}
+
+
+/**
+ * One of those, verified.
+ *
+ * THE HASH IS WHAT FOLLOWS THE LAST SEPARATOR. A base64 hash cannot
+ * contain a dollar; a salt out of a spreadsheet cell can contain anything.
+ * So the salt is everything between the first dollar and the last, and
+ * reading it the other way round truncates any salt that has one in it.
+ */
+function verifySheetPassword(plain, stored) {
+  try {
+    const first = stored.indexOf('$');
+    const last = stored.lastIndexOf('$');
+    if (first === -1 || last <= first) return false;
+
+    const salt = stored.slice(first + 1, last);
+    const want = stored.slice(last + 1);
+    if (!want) return false;
+
+    const got = sheetHash(plain, salt, SHEET_ROUNDS);
+
+    // Same reasoning as the scrypt branch: every wrong answer must cost
+    // the same. Buffer.from of two base64 strings of equal length.
+    const a = Buffer.from(got, 'utf8');
+    const b = Buffer.from(want, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  } catch (e) {
+    return false;
+  }
+}
+
+
 /**
  * Whether a stored hash was made with weaker settings than today's.
  *
@@ -166,4 +283,6 @@ function needsRehash(stored) {
 }
 
 
-module.exports = { hashPassword, verifyPassword, needsRehash, PARAMS: { N, R, P } };
+module.exports = { hashPassword, verifyPassword, needsRehash,
+                   sheetHash, sheetStored, SHEET_TAG, SHEET_ROUNDS,
+                   PARAMS: { N, R, P } };
