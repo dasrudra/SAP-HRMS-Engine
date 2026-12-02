@@ -714,12 +714,12 @@ has the same answer in both systems, and it was never a job for a backup.
 | `OPERATORS` | operator list | - | TODO |
 | `UPLOAD_LOG` | upload history | - | TODO |
 | `QUESTIONS` | questions | - | TODO |
-| `FAQ` | FAQ entries | `faq` | DONE - empty table means the built-in seed |
-| `THREADS` | messenger threads | `msg_thread` | PART - table done, data not imported |
-| `MESSAGES` | messenger messages | `msg_line` | PART - table done, data not imported |
+| `FAQ` | FAQ entries | `faq` | DONE - `node api/import-faq.js`; an empty table means the built-in seed |
+| `THREADS` | messenger threads | `msg_thread` | DONE - `node api/import-messages.js` |
+| `MESSAGES` | messenger messages | `msg_line` | DONE - `node api/import-messages.js` |
 | `LEARN` | learning entries | `learn` | PART - table and read side done, the folder scan that fills it is not |
-| `KNOWLEDGE` | knowledge posts | `knowledge` | DONE - attachments wait on a file store |
-| `BY_WEEKLY` | meeting links | `by_weekly` | DONE - the four rows exist, paste the addresses in |
+| `KNOWLEDGE` | knowledge posts | `knowledge` | DONE - `node api/import-knowledge.js`; attachments open from Drive by file id, as in the original |
+| `BY_WEEKLY` | meeting links | `by_weekly` | DONE - `node api/import-byweekly.js` |
 | `OBJ_PLAN` / `OBJ_TASK` | objectives | `obj_plan` / `obj_task` | DONE - `node api/import-objectives.js` |
 | `OBJ_LOG` | objective marks | `obj_log` | PART |
 | MIN_MEET | orphaned - to be deleted | - | n/a |
@@ -797,8 +797,12 @@ decided for a reason.
    a file store, and the `faq` key in `messengerBoot`, which needs the FAQ
    tab. Reading, sending, replying, attaching and deleting are all ported
    and tested.
-7. ~~Knowledge, Learn, FAQ, By-Weekly~~ DONE except the two that need a
-   file store: Knowledge attachments and the Learnings folder scan.
+7. ~~Knowledge, Learn, FAQ, By-Weekly~~ DONE, data included - the FAQ, the
+   shares and the four meeting addresses all have importers. Knowledge
+   attachments reach Drive by file id, the way `Knowledge.gs` built them
+   and the way the Learnings page has always reached its documents; what
+   still needs a file store of our own is **uploading a NEW attachment**
+   from the Knowledge screen, and the Learnings folder scan.
    ("Links" was `getByWeeklyLinks`, so it is four screens, not five.)
 8. **KPI 1, KPI 2, Compare, Uploads** - KPI 1 and Compare
    are ported and proved identical to the original arithmetic (16,239

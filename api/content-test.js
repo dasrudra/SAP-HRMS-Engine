@@ -563,6 +563,42 @@ async function main() {
           '[{"id":"a","name":"n.pdf","mime":"application/pdf","size":2048}]'
         )[0].sizeText === '2 KB');
 
+  /*
+    THE THREE DRIVE ADDRESSES, each checked on its own.
+
+    knFrameHtml points an iframe at file.preview, the corner link at
+    file.open, and knDownload a hidden frame at file.download. All three
+    were missing while nothing in this port had attachments to carry, and
+    import-knowledge.js gave it some - an imported share would have drawn
+    its attachment chips and then previewed the string "undefined".
+
+    Checked separately because they differ by a few characters at the end
+    and one assertion over all three would pass with two of them swapped.
+    The id is a Drive id, so encodeURIComponent leaves it alone; the pair
+    of checks below is what proves an id needing escaping is escaped.
+  */
+  const att = content.knowledgeFiles('[{"id":"FILE1","name":"n.pdf"}]')[0];
+  check('an attachment can be previewed in place',
+        att.preview === 'https://drive.google.com/file/d/FILE1/preview',
+        att.preview);
+  check('and opened in Drive, which is a different address',
+        att.open === 'https://drive.google.com/file/d/FILE1/view',
+        att.open);
+  check('and downloaded, which is a third',
+        att.download ===
+          'https://drive.google.com/uc?export=download&id=FILE1',
+        att.download);
+  /*
+    A FILE ID IS NOT PASTED IN RAW. Drive ids are letters, digits, hyphens
+    and underscores, so this never happens in practice - but the Files cell
+    is hand-editable, and an id carrying a quote would otherwise close the
+    src attribute and put markup of its own into the page.
+  */
+  const odd = content.knowledgeFiles('[{"id":"a\\"b&c","name":"n"}]')[0];
+  check('an id that could break out of the attribute is escaped',
+        odd.preview.indexOf('"') === -1 && odd.preview.indexOf('a%22b%26c') !== -1,
+        odd.preview);
+
   check('shortDate reads the dashboard clock, not UTC',
         content.shortDate(new Date('2026-11-20T20:30:00Z')) === '21 Nov 2026',
         content.shortDate(new Date('2026-11-20T20:30:00Z')) + ' - Dhaka is UTC+6');

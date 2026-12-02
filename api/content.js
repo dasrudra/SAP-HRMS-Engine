@@ -449,11 +449,25 @@ function newKnowledgeId() {
  * sheet can still carry a list of something other than attachments, so the
  * shape is still checked.
  *
- * THE preview / open / download ADDRESSES ARE NOT BUILT HERE and the
- * original builds three Drive URLs per file. This port has no file store
- * yet, so there is nowhere for them to point, and inventing a Drive link
- * for a file this system did not put in Drive would be a link that 404s.
- * `files` is empty on everything this port writes - see PORT-INVENTORY.md.
+ * THE THREE DRIVE ADDRESSES ARE BUILT HERE, as the original built them
+ * [Knowledge.gs:200]. They were left out while nothing in this port had a
+ * `files` list to carry: everything it writes posts with none, because it
+ * has no file store of its own, so there was nothing for them to point at.
+ *
+ * import-knowledge.js changed that. The shares it loads were posted through
+ * the old system, their attachments are in the same Drive folder, shared
+ * the same way, and Drive keeps a file's id when it is renamed or moved -
+ * which is why the Learnings page reaches its 251 documents by id too
+ * (driveUrl, portal.html). Reaching them by id is not a new dependency on
+ * Drive; it is the one this system has always had for files it did not
+ * store itself.
+ *
+ * Leaving them out once a share HAD attachments would have been worse than
+ * either: knFrameHtml draws a chip per file and points an iframe at
+ * file.preview, so an imported share would have shown its attachments and
+ * then previewed the string "undefined".
+ *
+ * A share posted in this port still has no attachments and is unaffected.
  */
 function knowledgeFiles(cell) {
   let list = cell;
@@ -463,13 +477,20 @@ function knowledgeFiles(cell) {
   if (!Array.isArray(list)) return [];
 
   return list.filter(function (f) { return f && f.id; }).map(function (f) {
+    const id = String(f.id);
     return {
-      id: String(f.id),
+      id: id,
       name: String(f.name || 'Attachment'),
       mime: String(f.mime || ''),
       size: Number(f.size) || 0,
       kind: learnKind(f.mime, f.name),
-      sizeText: learnSize(Number(f.size) || 0)
+      sizeText: learnSize(Number(f.size) || 0),
+      preview: 'https://drive.google.com/file/d/' +
+               encodeURIComponent(id) + '/preview',
+      open: 'https://drive.google.com/file/d/' +
+            encodeURIComponent(id) + '/view',
+      download: 'https://drive.google.com/uc?export=download&id=' +
+                encodeURIComponent(id)
     };
   });
 }
