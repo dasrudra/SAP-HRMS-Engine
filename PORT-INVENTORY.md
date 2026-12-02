@@ -793,10 +793,16 @@ decided for a reason.
 4. ~~Presence~~ DONE
 5. ~~Objectives~~ DONE except `createObjMilestone` (adding a milestone,
    admin only) - read, tick, record and note all ported and tested
-6. ~~Messenger~~ DONE except `getChatImage` / `saveChatImages`, which need
-   a file store, and the `faq` key in `messengerBoot`, which needs the FAQ
-   tab. Reading, sending, replying, attaching and deleting are all ported
-   and tested.
+6. ~~Messenger~~ DONE, screenshots included. Reading, sending, replying,
+   attaching and deleting were already ported; `saveChatImages` and
+   `getChatImage` now have a store of their own - `chat_image`, bytes in
+   the database rather than a private Drive folder (db/21-chat-image.sql
+   has the reasoning). The paperclip on the reply box is live, the chips
+   in a bubble fill with the picture, and the permission check is the
+   original's: an image has to be on the message it is asked for, and the
+   asker has to be an admin or the owner of a verified conversation.
+   38 server checks against 18 mutations, all caught; 4 more on the
+   screen itself against 8, all caught.
 7. ~~Knowledge, Learn, FAQ, By-Weekly~~ DONE, data included - the FAQ, the
    shares and the four meeting addresses all have importers. Knowledge
    attachments reach Drive by file id, the way `Knowledge.gs` built them

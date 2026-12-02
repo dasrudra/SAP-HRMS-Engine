@@ -471,6 +471,13 @@
     }).join('');
 
     wireThreadRows();
+    wireShots();
+    wireClips();
+    // The tray is markup the redraw just threw away; what was picked is
+    // in `picked`, which outlives it. Without this, choosing a screenshot
+    // and then letting the sixty-second poll land loses it off the screen
+    // while it is still sitting in the next reply.
+    Object.keys(picked).forEach(drawShots);
     wireReplyButtons();
     wireAttachButtons();
     wireDeleteButtons();
@@ -585,23 +592,39 @@
           : '<input type="hidden" data-reply-into="' + escapeHtml(g.key) +
             '" value="' + escapeHtml(g.newest.id) + '">') +
 
+        /*
+          WHAT IS PICKED BUT NOT YET SENT, above the box. app.css has had
+          the design for this since the port began - a thumbnail, the
+          name, and a cross to take it off - because "the moment to notice
+          you attached the wrong window is while you can still take it
+          off". Only the markup was missing.
+        */
+        '<div class="msgr-shots" data-shots="' + escapeHtml(g.key) + '"></div>' +
+        /*
+          The picker itself, hidden. A bare file input cannot be styled to
+          match anything, so the paperclip opens this one.
+        */
+        '<input type="file" accept="image/*" multiple hidden ' +
+          'data-shotpick="' + escapeHtml(g.key) + '">' +
         '<div class="q-reply">' +
           /*
-            THE CLIP IS HERE AND IT IS OFF, which is the honest version of
-            what the live system already does. saveChatImages writes
-            nothing and returns [] unless a store is configured, and
-            CHAT_FOLDER has never been set on the live script - so on the
-            spreadsheet version today, picking a screenshot gets you "1
-            image could not be attached" AFTER you press Reply. The server
-            here says the same thing for the same reason. Saying it on the
-            button instead means nobody types a reply around a picture that
-            was never going to arrive.
+            THE CLIP WORKS NOW. It was drawn disabled while there was
+            nowhere to put a picture - saveChatImages returned [] and the
+            sender was told "1 image could not be attached" after pressing
+            Reply, so the button said so in advance instead. chat_image
+            gives it somewhere (db/21-chat-image.sql).
+
+            KEYED BY CARD AND NOT BY id. It used to carry id="shotClip",
+            which was unique only because there was one of it that did
+            anything; the inbox draws one per card, so as soon as it did
+            something, every card after the first would have been wiring
+            the first card's button. data-clip carries the card's own key,
+            the same way the reply box and the thread picker beside it do.
           */
-          '<button type="button" class="msgr-clip" id="shotClip" disabled ' +
-            'title="Screenshots are not stored yet. api/messenger-write.js ' +
-            'saveChatImages has nowhere to put them, exactly as the live ' +
-            'script has no CHAT_FOLDER set." ' +
-            'aria-label="Attach a screenshot (not available)">' +
+          '<button type="button" class="msgr-clip" data-clip="' +
+            escapeHtml(g.key) + '" ' +
+            'title="Attach a screenshot" ' +
+            'aria-label="Attach a screenshot">' +
             '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" ' +
               'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
               'stroke-linejoin="round"><path d="M21.4 11.1l-8.5 8.5a5.5 5.5 0 ' +
@@ -690,14 +713,18 @@
       /*
         WHAT is attached, never the bytes - a conversation with six
         screenshots in it would be twenty megabytes of base64 on every
-        poll. The original fills these slots from getChatImage, which is
-        not ported because there is nothing to fetch: nothing can be
-        attached in the first place. The name is drawn so that a
-        conversation carried over from a system that COULD store them does
-        not silently lose the fact that something was sent.
+        poll. wireShots fills these slots one at a time, on demand, from
+        /api/chat/image.
+
+        THE MESSAGE ID GOES ON THE SLOT AS WELL AS THE FILE ID, and both
+        are sent when the picture is asked for. That is not bookkeeping:
+        the endpoint refuses a file id that is not on the message quoted
+        with it, which is the check that stops one person's id opening
+        another person's screenshot.
       */
       const shots = (m.files || []).map(function (f) {
-        return '<span class="bubble-shot" data-shot-id="' +
+        return '<span class="bubble-shot" data-shot-msg="' +
+          escapeHtml(m.id) + '" data-shot-id="' +
           escapeHtml(f.id) + '" title="' + escapeHtml(f.name) + '">' +
           escapeHtml(f.name) + '</span>';
       }).join('');
@@ -732,6 +759,201 @@
   // =======================================================================
   // OPENING A CARD
   // =======================================================================
+
+  /**
+   * Fetches the images on a message and puts them in the bubble.
+   *                                              [App.html:13294, wireShots]
+   *
+   * ONE CALL PER IMAGE, ON DEMAND. There is no address the browser can
+   * load directly - the endpoint checks who is asking before it hands
+   * over a single byte, and an <img src> cannot carry the bearer token
+   * that check is based on. Sending the pictures with the conversation
+   * instead would put every screenshot anybody ever posted into every
+   * poll.
+   *
+   * MARKED AS IT GOES, so a redraw mid-flight does not ask twice. The
+   * inbox re-renders on a timer, and without this a slow image would be
+   * requested again on every tick until it arrived.
+   */
+  function wireShots(root) {
+    (root || document).querySelectorAll('.bubble-shot[data-shot-id]')
+      .forEach(function (slot) {
+        if (slot.dataset.asked) return;
+        slot.dataset.asked = '1';
+
+        api('GET', '/api/chat/image?message=' +
+            encodeURIComponent(slot.getAttribute('data-shot-msg') || '') +
+            '&file=' +
+            encodeURIComponent(slot.getAttribute('data-shot-id') || ''))
+          .then(function (got) {
+            if (!got || !got.ok) {
+              slot.textContent = (got && got.message) || 'Image unavailable.';
+              slot.classList.add('is-gone');
+              return;
+            }
+            const img = document.createElement('img');
+            img.src = got.uri;
+            img.alt = got.name || 'Screenshot';
+            img.loading = 'lazy';
+            slot.textContent = '';
+            slot.appendChild(img);
+            slot.classList.add('is-ready');
+            /*
+              FULL SIZE IN A NEW TAB. A screenshot of a whole SAP window
+              shrunk into a chat bubble is a picture of a window, not a
+              thing anybody can read.
+
+              The tab is filled by building an <img> element rather than
+              by document.write of a string: the address is one this page
+              just received, and assembling markup around it is how a
+              name or a type ends up being read as markup. Nothing here
+              is attacker-controlled today - the uri is built by our own
+              endpoint - and that is exactly the kind of assumption that
+              stops being true later.
+            */
+            slot.addEventListener('click', function () {
+              const w = window.open();
+              if (!w) return;
+              w.document.title = got.name || 'Screenshot';
+              const full = w.document.createElement('img');
+              full.src = got.uri;
+              full.alt = got.name || 'Screenshot';
+              full.style.maxWidth = '100%';
+              w.document.body.style.margin = '0';
+              w.document.body.style.background = '#111';
+              w.document.body.appendChild(full);
+            });
+          })
+          .catch(function () {
+            slot.textContent = 'Image unavailable.';
+            slot.classList.add('is-gone');
+          });
+      });
+  }
+
+
+  // =======================================================================
+  // ATTACHING A SCREENSHOT TO A REPLY
+  // =======================================================================
+  /*
+    THE SAME LIMITS THE SERVER KEEPS [messenger-write.js], repeated here
+    so somebody is told at the moment they pick a file rather than after
+    they have written a reply around it. The server still enforces them -
+    a limit that exists only in the browser is not a limit.
+  */
+  const SHOT_MAX = 3 * 1024 * 1024;
+  const SHOT_MAX_N = 3;
+
+  /*
+    WHAT IS PICKED, PER CARD. The inbox redraws on a timer and on every
+    reply, so this cannot live in the markup: a tray rebuilt from the
+    server's answer would drop a picture somebody chose ten seconds ago
+    and had not sent yet. Keyed by card, cleared when that card's reply
+    goes.
+  */
+  const picked = {};
+
+  function readImage(file) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onerror = function () { reject(new Error('could not be read')); };
+      reader.onload = function () {
+        // A data URI, of which we want the part after the comma.
+        const text = String(reader.result || '');
+        const comma = text.indexOf(',');
+        resolve({
+          name: file.name || 'screenshot.png',
+          mime: file.type || 'image/png',
+          data: comma === -1 ? '' : text.slice(comma + 1)
+        });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function drawShots(key) {
+    const tray = document.querySelector('[data-shots="' + cssEscape(key) + '"]');
+    if (!tray) return;
+    const list = picked[key] || [];
+    tray.innerHTML = list.map(function (f, i) {
+      return '<span class="shot-chip">' +
+        '<img src="data:' + escapeHtml(f.mime) + ';base64,' +
+          escapeHtml(f.data) + '" alt="">' +
+        '<span>' + escapeHtml(f.name) + '</span>' +
+        '<button type="button" class="shot-x" data-shot-off="' +
+          escapeHtml(key) + '" data-shot-at="' + i + '" ' +
+          'aria-label="Take off ' + escapeHtml(f.name) + '">' +
+          '\u00d7</button>' +
+      '</span>';
+    }).join('');
+
+    tray.querySelectorAll('[data-shot-off]').forEach(function (x) {
+      x.addEventListener('click', function () {
+        const at = Number(x.getAttribute('data-shot-at'));
+        (picked[key] || []).splice(at, 1);
+        drawShots(key);
+      });
+    });
+  }
+
+  function wireClips() {
+    document.querySelectorAll('[data-clip]').forEach(function (clip) {
+      if (clip.dataset.wired) return;
+      clip.dataset.wired = '1';
+      const key = clip.getAttribute('data-clip');
+      const input = document.querySelector(
+        '[data-shotpick="' + cssEscape(key) + '"]');
+      if (!input) return;
+
+      clip.addEventListener('click', function () { input.click(); });
+
+      input.addEventListener('change', async function () {
+        const chosen = Array.prototype.slice.call(input.files || []);
+        // Emptied straight away, so picking the same file twice in a row
+        // still fires a change event the second time.
+        input.value = '';
+        if (!chosen.length) return;
+
+        picked[key] = picked[key] || [];
+        const refused = [];
+
+        for (const file of chosen) {
+          if (picked[key].length >= SHOT_MAX_N) {
+            refused.push(file.name + ' (only ' + SHOT_MAX_N + ' at a time)');
+            continue;
+          }
+          if (!/^image\//i.test(file.type || '')) {
+            refused.push(file.name + ' (not a picture)');
+            continue;
+          }
+          if (file.size > SHOT_MAX) {
+            refused.push(file.name + ' (over 3 MB)');
+            continue;
+          }
+          try {
+            picked[key].push(await readImage(file));
+          } catch (e) {
+            refused.push(file.name + ' (could not be read)');
+          }
+        }
+
+        drawShots(key);
+
+        /*
+          SAID ONCE, LISTING THEM. A dialog per refused file is how
+          somebody who dragged in a folder gets six dialogs.
+        */
+        if (refused.length) {
+          await easDialog.tell({
+            title: refused.length === 1 ? 'That one did not attach'
+                                        : 'Some did not attach',
+            body: '<p>' + escapeHtml(refused.join('; ')) + '</p>'
+          });
+        }
+      });
+    });
+  }
+
 
   function wireThreadRows() {
     document.querySelectorAll('#inboxList .thread-row').forEach(function (row) {
@@ -795,7 +1017,16 @@
     const text = box ? String(box.value || '').trim() : '';
     const threadId = into ? String(into.value || '') : '';
 
-    if (!text) {
+    const shots = picked[key] || [];
+
+    /*
+      A REPLY THAT IS NOTHING BUT A SCREENSHOT IS A REPLY. The server
+      already takes one - it puts "(screenshot)" in the body rather than
+      refusing it, because "here, look" with the picture attached is how
+      people actually answer. Returning early on an empty box would make
+      the admin type a full stop to get past this check.
+    */
+    if (!text && !shots.length) {
       if (box) box.focus();
       return;
     }
@@ -810,10 +1041,13 @@
     button.disabled = true;
     try {
       const out = await post('/api/messages/reply',
-                             { thread_id: threadId, text: text });
+                             { thread_id: threadId, text: text,
+                               images: shots });
       // Emptied only once the server has it. A failed send that cleared
-      // the box would lose the sentence.
+      // the box would lose the sentence - and, now, the pictures with it.
       if (box) box.value = '';
+      delete picked[key];
+      drawShots(key);
       /*
         THE REFRESH FIRST, the confirmation second. App.html: "ordering
         them the other way round once meant a thrown notice left a deleted
@@ -1027,6 +1261,7 @@
     paintFaq: paintFaq,
     inboxBusy: inboxBusy,
     loadInbox: loadInbox,
+    wireShots: wireShots,
     pollMs: INBOX_POLL_MS,
     /* Whether the sixty-second timer is armed, for the suite. */
     polling: function () { return inboxTimer !== null; },

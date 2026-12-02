@@ -471,24 +471,113 @@ async function twinThreadsOf(client, thread) {
 // Attachments
 // ---------------------------------------------------------------------------
 /*
-  THERE IS NO FILE STORE IN THIS PORT YET, so every attachment is dropped
-  and the sender is told how many.
+  THE STORE IS THE DATABASE. The original wrote each image into a private
+  Drive folder and handed it back as a data URI, never as a link, because
+  the folder is private and is staying that way. That decision is kept
+  whole; only the shelf has moved, to a bytea column next to the message.
+  db/21-chat-image.sql has the reasoning.
 
-  THIS IS NOT A GAP - IT IS WHAT THE LIVE SYSTEM DOES TODAY. saveChatImages
-  returns [] and writes nothing when no folder is configured, and
-  CHAT_FOLDER has never been set on the live script:
+  THE LIMITS ARE THE ORIGINAL'S, to the byte [Messenger.gs:472]: three
+  images on a line, three megabytes each, images only. Checked here and
+  not trusted from the browser - an `accept` attribute on a file input is
+  a hint to a file picker and nothing more.
 
-    "Returns [] and writes nothing when no folder is configured ... The
-     caller reports it; the message is never held hostage to it."
-
-  So the path below is the one the original takes right now, down to the
-  wording of the message, and the sender is told rather than left believing
-  a screenshot went. When a store is chosen, this is the only function that
-  changes - the limits are already written down: three images a line and
-  three megabytes each, images only, checked here rather than trusted from
-  the browser.
+  ONE BAD IMAGE DOES NOT STOP THE LINE. Anything oversized, empty or not
+  an image is dropped and the rest go; the caller counts what came back
+  and tells the sender how many did not make it. Losing an attachment is
+  a nuisance, losing what somebody typed is not.
 */
-function saveChatImages() { return []; }
+const CHAT_MAX_IMAGE = 3 * 1024 * 1024;
+const CHAT_MAX_IMAGES = 3;
+
+
+/**
+ * An id for a stored image.
+ *
+ * A RANDOM ID AND NOT A ROW NUMBER OR A HASH. The id travels to the
+ * browser in the message's file index and comes back as the thing being
+ * asked for, so it must not be guessable from the message, the sender or
+ * the picture: two people sending the same screenshot get different ids.
+ * Guessing is not the only thing stopping a stranger reading it - the
+ * endpoint checks whose conversation it is - but an unguessable name
+ * means that check is the second line of defence rather than the only
+ * one.
+ */
+function chatImageId() {
+  return 'CI' + Date.now().toString(36).toUpperCase() + '-' +
+    crypto.randomBytes(9).toString('hex').toUpperCase();
+}
+
+
+/**
+ * The images worth keeping, with their bytes, ready to be stored.
+ *
+ * NOTHING IS WRITTEN HERE. It decodes and checks, and the caller stores
+ * the result after the message row exists - chat_image carries a foreign
+ * key to msg_line, so bytes written first would have nothing to point at
+ * and the insert would be refused.
+ */
+function prepareChatImages(images) {
+  const list = (images || []).slice(0, CHAT_MAX_IMAGES);
+  if (!list.length) return [];
+
+  const out = [];
+  list.forEach(function (image) {
+    const mime = String(image && image.mime || '');
+    const data = String(image && image.data || '');
+    if (!/^image\//i.test(mime) || !data) return;
+
+    try {
+      /*
+        base64 THAT IS NOT base64 DECODES TO RUBBISH RATHER THAN THROWING
+        in Node, unlike Utilities.base64Decode, so the result is checked
+        by re-encoding it. Without this a browser sending a corrupt
+        payload would get a stored image that is not an image, and the
+        failure would surface later as a broken picture in somebody's
+        conversation rather than now as "could not be attached".
+      */
+      const bytes = Buffer.from(data, 'base64');
+      if (!bytes.length || bytes.length > CHAT_MAX_IMAGE) return;
+      if (bytes.toString('base64') !== String(data).replace(/\s/g, '')) return;
+
+      out.push({
+        id: chatImageId(),
+        name: String(image.name || 'screenshot').slice(0, 120),
+        mime: mime,
+        size: bytes.length,
+        bytes: bytes
+      });
+    } catch (e) { /* one image lost; the line still goes */ }
+  });
+
+  return out;
+}
+
+
+/**
+ * What goes in the message's file index - everything but the bytes.
+ *
+ * The index is read by the conversation view to decide how many pictures
+ * to draw and what to call them. Putting the bytes in it as well would
+ * send three megabytes down the wire with every message in the thread,
+ * to draw a thumbnail nobody has clicked.
+ */
+function chatImageIndex(kept) {
+  return (kept || []).map(function (f) {
+    return { id: f.id, name: f.name, mime: f.mime, size: f.size };
+  });
+}
+
+
+/** The bytes, once the message they hang off exists. Same transaction. */
+async function storeChatImages(client, messageId, kept) {
+  for (const f of (kept || [])) {
+    await client.query(
+      `INSERT INTO chat_image (file_id, message_id, name, mime, bytes, size)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [f.id, messageId, f.name, f.mime, f.bytes, f.size]);
+  }
+}
 
 
 // ---------------------------------------------------------------------------
@@ -579,13 +668,15 @@ async function sendMessage(me, threadId, topic, text, name, images) {
       if (twin) intoId = twin.thread_id;
     }
 
-    const kept = saveChatImages(images);
+    const kept = prepareChatImages(images);
 
     const result = await appendToThread(client, {
       person: me, verified: true, side: SIDE_USER, author: me,
       text: body.text, topic: wanted ? '' : topic, name: myName,
-      authorName: myName, intoThreadId: intoId, files: kept
+      authorName: myName, intoThreadId: intoId, files: chatImageIndex(kept)
     });
+    // After the line, not before: chat_image points at msg_line.
+    await storeChatImages(client, result.messageId, kept);
 
     // Read before the commit, while the client is still ours.
     const nameOnAccount = Boolean(await accountNameOf(me, client));
@@ -701,7 +792,7 @@ async function replyToThread(adminId, threadId, text, images) {
       return { ok: false, message: 'That conversation is no longer there.' };
     }
 
-    const kept = saveChatImages(images);
+    const kept = prepareChatImages(images);
     const signedBy = await nameOf(adminId, client);
 
     // INTO THIS THREAD - the whole point of the call. Left off,
@@ -709,11 +800,13 @@ async function replyToThread(adminId, threadId, text, images) {
     // conversation owned by the asker, so every reply the team sent
     // arrived as a new untitled query sitting beside the question instead
     // of under it.
-    await appendToThread(client, {
+    const replied = await appendToThread(client, {
       person: thread.person, verified: thread.verified, side: SIDE_TEAM,
       author: adminId, text: body.text, authorName: signedBy,
-      intoThreadId: thread.thread_id, files: kept
+      intoThreadId: thread.thread_id, files: chatImageIndex(kept)
     });
+    // After the line, not before: chat_image points at msg_line.
+    await storeChatImages(client, replied.messageId, kept);
 
     /*
       AND THE OTHER COPIES OF THE SAME QUESTION, if there are any.
@@ -885,7 +978,9 @@ module.exports = {
   cleanMessage, cleanName, who, stamp, shortId,
   bucketTake, bucketLeft, bucketReset,
   nameEverywhere, accountNameOf, nameOf, setMyName,
-  appendToThread, recentTwinThread, twinThreadsOf, saveChatImages,
+  appendToThread, recentTwinThread, twinThreadsOf,
+  CHAT_MAX_IMAGE, CHAT_MAX_IMAGES,
+  prepareChatImages, chatImageIndex, storeChatImages,
   sendMessage, sendUnverifiedMessage, replyToThread,
   attachSignInThread, deleteThread
 };

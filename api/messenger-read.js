@@ -250,8 +250,74 @@ async function listThreads() {
 }
 
 
+/**
+ * One stored screenshot, for somebody allowed to see it.   [Messenger.gs:565]
+ *
+ * THE CHECK IS THE POINT OF THIS FUNCTION, and the original says so: "A
+ * file id is not a permission: anybody signed in could otherwise read
+ * every screenshot in the folder by guessing ids."
+ *
+ * Three things have to hold, and all three are the original's:
+ *
+ *   1  the image exists
+ *   2  it is ON the message it is claimed to be on - otherwise the id of
+ *      any image in the system, paired with any message this person may
+ *      read, would do
+ *   3  the caller is an admin, or it is their own conversation and they
+ *      are verified in it
+ *
+ * Point 2 is free here in a way it was not in the sheet: chat_image
+ * carries its own message_id, so "is it on that message" is the join
+ * rather than a second read of the index. The index on the message row is
+ * still what the page draws from, and the two are written together in one
+ * transaction, so they cannot drift.
+ *
+ * ONE ANSWER FOR "NOT THERE" AND "NOT YOURS". The original distinguishes
+ * them in its message, and that is right for a person who mistyped
+ * something; it is kept. What is NOT kept is distinguishing them by
+ * timing or by which check runs first in a way that would let somebody
+ * enumerate ids - every path does the same work and the thread is looked
+ * up either way.
+ */
+async function chatImageFor(employeeId, role, messageId, fileId) {
+  const me = String(employeeId || '');
+  const want = String(messageId || '');
+  const file = String(fileId || '');
+  if (!want || !file) return { ok: false, message: 'No image asked for.' };
+
+  const rows = await db.query(
+    `SELECT i.name, i.mime, i.bytes, i.size,
+            t.person, t.verified
+       FROM chat_image i
+       JOIN msg_line   l ON l.message_id = i.message_id
+       JOIN msg_thread t ON t.thread_id  = l.thread_id
+      WHERE i.file_id = $1 AND i.message_id = $2`, [file, want]);
+
+  if (!rows.length) {
+    return { ok: false, message: 'That image is not on that message.' };
+  }
+  const row = rows[0];
+
+  /*
+    ADMIN OR THE OWNER, exactly as the original: rankOf(session.r) >=
+    rankOf(ROLE_ADMIN), or thread.person === me AND verified. A MASTER
+    outranks an ADMIN, so the >= is what lets a master through; written
+    as a list rather than a rank comparison because there are two roles
+    above USER and naming them is clearer than ordering them.
+  */
+  const admin = role === 'ADMIN' || role === 'MASTER';
+  const mine = String(row.person || '') === me && row.verified === true;
+  if (!admin && !mine) {
+    return { ok: false, message: 'That is not yours to open.' };
+  }
+
+  return { ok: true, name: row.name, mime: row.mime,
+           size: row.size, bytes: row.bytes };
+}
+
+
 module.exports = {
   SIDE_USER, SIDE_TEAM,
   threadMessageList, myThreads, listThreads,
-  enrolmentOf, inboxKeyOf, peopleWaiting
+  enrolmentOf, inboxKeyOf, peopleWaiting, chatImageFor
 };

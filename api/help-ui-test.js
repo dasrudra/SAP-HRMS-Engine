@@ -42,6 +42,15 @@ const browser = require('../tests/harness/browser');
 const BASE = process.env.TEST_BASE_URL || 'http://localhost:3000';
 const PAGE = BASE + '/help.html';
 
+/*
+  A REAL PNG - one pixel, seventy bytes. The browser has to decode it for
+  the chip to become a picture, so a placeholder would prove the fetch
+  happened and nothing about whether what came back was an image.
+*/
+const SHOT = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmM' +
+  'IQAAAABJRU5ErkJggg==', 'base64');
+
 /* Reserved test range. See the note on employee IDs in PORT-INVENTORY. */
 const ADMIN_ID = '20990770';
 const MASTER_ID = '20990769';
@@ -51,6 +60,16 @@ const PLAIN = '20990781';      // enrolled, signed in, waiting
 const BOTH = '20990782';       // enrolled, one signed-in and one sign-in-page
 const STRANGER = '20990783';   // NOT enrolled, from the sign-in page
 const ANSWERED = '20990784';   // enrolled, the team spoke last
+/*
+  A PERSON OF THEIR OWN FOR THE SCREENSHOT, and not one of the four above.
+
+  The inbox groups by person, so hanging a second query on PLAIN turned
+  their card into a two-query card - and quietly broke nine checks that
+  describe what a ONE-query card looks like: no rule between queries, the
+  thread id in a hidden field rather than a picker, one bubble on the
+  card. None of those had anything to do with attachments.
+*/
+const SHOTTER = '20990785';    // enrolled, sent a screenshot
 
 let pass = 0;
 let fail = 0;
@@ -164,6 +183,7 @@ async function seed() {
   await enrol(PLAIN, 'Plain Person');
   await enrol(BOTH, 'Both Ways');
   await enrol(ANSWERED, 'Already Answered');
+  await enrol(SHOTTER, 'Sent A Screenshot');
   // STRANGER deliberately gets no account. sweep() removed any.
 
   await thread({
@@ -194,6 +214,31 @@ async function seed() {
     lines: [{ ago: 180, side: 'USER', author: BOTH, name: 'Both Ways',
               text: 'I could not sign in before I had an account.' }]
   });
+
+  /*
+    A QUERY WITH A SCREENSHOT ON IT.
+
+    The bubble draws a chip per attachment and wireShots fetches each one
+    from /api/chat/image. Both halves were present once before and did
+    nothing: the chip was drawn, there was no store behind it, and the
+    comment above it said as much. A chip that is drawn and never filled
+    looks exactly like a chip that is drawn and filled slowly, so the
+    only way to tell is to put a real picture behind one and watch it
+    arrive.
+  */
+  await thread({
+    id: 'T-HELP-SHOT', person: SHOTTER, name: 'Sent A Screenshot', verified: true,
+    topic: 'The error on my screen',
+    startedAgo: 150, lastAgo: 150, lastBy: PLAIN, waiting: 1,
+    lines: [{ ago: 150, side: 'USER', author: SHOTTER, name: 'Sent A Screenshot',
+              text: 'It looks like this.',
+              files: [{ id: 'T-HELP-SHOT-F1', name: 'screen.png',
+                        mime: 'image/png', size: SHOT.length }] }]
+  });
+  await db.query(
+    `INSERT INTO chat_image (file_id, message_id, name, mime, bytes, size)
+     VALUES ('T-HELP-SHOT-F1', 'T-HELP-SHOT-m1', 'screen.png', 'image/png',
+             $1, $2)`, [SHOT, SHOT.length]);
 
   await thread({
     id: 'T-HELP-STRANGER', person: STRANGER, name: 'Says They Are', verified: false,
@@ -371,7 +416,7 @@ let expected400 = 0;
   let c = await cards(p);
 
   console.log('');
-  console.log('  Fixture: 4 people, 5 queries. The inbox holds ' +
+  console.log('  Fixture: 5 people, 6 queries. The inbox holds ' +
               says.inbox.count + ' queries from ' +
               keysOf(says.inbox.threads).length + ' people in all, with ' +
               says.inbox.waiting + ' waiting - which is what the screen must ' +
@@ -671,6 +716,73 @@ let expected400 = 0;
 
   // =======================================================================
   console.log('');
+  console.log('  A screenshot on a line');
+  // =======================================================================
+  /*
+    THE CHIP HAS TO TURN INTO A PICTURE.
+
+    Everything up to here would pass with wireShots deleted: the chip is
+    drawn by bubbles() from the file index on the message, and a chip
+    that never fills looks like a chip that is filling slowly. So this
+    waits for the class the loader adds and then reads what is inside it.
+  */
+  const shotChip = '.thread[data-thread="P:' + SHOTTER + '"] .bubble-shot';
+  check('a line with an attachment draws a chip for it',
+        (await p.locator(shotChip).count()) === 1,
+        String(await p.locator(shotChip).count()));
+
+  /*
+    THE CARD HAS TO BE OPEN FIRST.
+
+    The picture is drawn with loading="lazy", which is right - an inbox
+    of forty closed cards should not fetch forty screenshots - and it
+    means the browser does not decode one inside a card nobody has
+    opened. Reading naturalWidth on a closed card gets nought, and nought
+    is also what a broken image gives, so without this the check below
+    would report a decode failure that never happened.
+  */
+  await p.click('.thread[data-thread="P:' + SHOTTER + '"] .thread-row');
+  await p.waitForTimeout(250);
+
+  await p.waitForSelector(shotChip + '.is-ready', { timeout: 15000 })
+    .catch(function () { /* the check below reports it */ });
+  // And then for the browser to finish with it.
+  await p.waitForFunction(function (sel) {
+    const img = document.querySelector(sel + ' img');
+    return Boolean(img) && img.complete && img.naturalWidth > 0;
+  }, shotChip, { timeout: 15000 }).catch(function () { /* reported below */ });
+
+  const shotState = await p.evaluate(function (sel) {
+    const el = document.querySelector(sel);
+    if (!el) return { missing: true };
+    const img = el.querySelector('img');
+    return {
+      ready: el.classList.contains('is-ready'),
+      gone: el.classList.contains('is-gone'),
+      text: el.textContent.trim(),
+      hasImg: Boolean(img),
+      src: img ? String(img.getAttribute('src') || '').slice(0, 22) : '',
+      alt: img ? img.getAttribute('alt') : '',
+      // Decoded by the browser, so this is nought unless what came back
+      // really was an image it could read.
+      wide: img ? img.naturalWidth : 0
+    };
+  }, shotChip);
+
+  check('AND THE CHIP FILLS WITH THE PICTURE, rather than staying a name',
+        shotState.ready === true && shotState.hasImg === true,
+        JSON.stringify(shotState));
+  check('which arrived as bytes from our own API, not as a Drive link',
+        shotState.src === 'data:image/png;base64,', shotState.src);
+  check('and the browser could actually decode it',
+        shotState.wide === 1, 'naturalWidth ' + shotState.wide +
+        ' - nought means what came back was not a picture');
+  check('and it is labelled with the name it was sent under',
+        shotState.alt === 'screen.png', String(shotState.alt));
+
+
+  // =======================================================================
+  console.log('');
   console.log('  Two queries on one card');
   // =======================================================================
   await p.click('.thread[data-thread="P:' + BOTH + '"] .thread-row');
@@ -717,15 +829,48 @@ let expected400 = 0;
         !/they will not see it/.test(c['P:' + PLAIN].placeholder),
         JSON.stringify([two.placeholder, c['P:' + PLAIN].placeholder]));
 
-  check('the screenshot clip is drawn and switched off, since nothing can ' +
-        'store one yet',
-        two.clipDisabled === true,
+  /*
+    THESE TWO USED TO ASSERT THE OPPOSITE, and were right to: there was
+    nowhere to put a picture, so the clip was drawn switched off and its
+    hover said why. chat_image gave it somewhere, so it is on.
+  */
+  check('THE SCREENSHOT CLIP IS LIVE, now that there is somewhere to put one',
+        two.clipDisabled === false,
         JSON.stringify(two.clipDisabled));
-  check('and it says why on the hover rather than failing after the send',
+  check('and it no longer explains why it cannot be used',
         await p.evaluate(function () {
           const el = document.querySelector('.msgr-clip');
-          return el && /not stored yet/i.test(el.title) &&
-                 /CHAT_FOLDER/.test(el.title);
+          return Boolean(el) && /attach a screenshot/i.test(el.title) &&
+                 !/not stored yet/i.test(el.title);
+        }));
+  /*
+    ONE CLIP PER CARD, EACH ITS OWN. It carried id="shotClip" while it
+    did nothing, which was unique only in the sense that nothing was
+    listening: the inbox draws one per card, so the second card onwards
+    would have opened the first card's file picker. Caught by counting
+    rather than by using it, because a shared id fails silently.
+  */
+  check('every card has its own clip, keyed to that card and not by id',
+        await p.evaluate(function () {
+          const clips = Array.prototype.slice.call(
+            document.querySelectorAll('.msgr-clip'));
+          const keys = clips.map(function (c) {
+            return c.getAttribute('data-clip'); });
+          return clips.length > 1 &&
+                 keys.every(Boolean) &&
+                 new Set(keys).size === keys.length &&
+                 document.querySelectorAll('#shotClip').length === 0;
+        }),
+        'two cards sharing one id means one picker for both');
+  check('and a picker of its own beside it',
+        await p.evaluate(function () {
+          return document.querySelectorAll('[data-shotpick]').length ===
+                 document.querySelectorAll('.msgr-clip').length;
+        }));
+  check('with an empty tray waiting above the box',
+        await p.evaluate(function () {
+          const tray = document.querySelector('[data-shots]');
+          return Boolean(tray) && tray.children.length === 0;
         }));
 
 

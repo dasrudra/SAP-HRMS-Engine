@@ -166,6 +166,35 @@ app.use(cors({
           express.json({ limit: '8mb' }));
 });
 
+/*
+  AND THE TWO THAT CARRY SCREENSHOTS, for the same reason and with the
+  same ordering rule.
+
+  A message may carry three images of three megabytes each [CHAT_MAX_IMAGE
+  and CHAT_MAX_IMAGES, messenger-write.js]. base64 adds a third, so a full
+  line is about twelve megabytes of JSON - a hundred and twenty times what
+  the default parser accepts.
+
+  WITHOUT THIS THE WHOLE FEATURE IS UNREACHABLE and fails in the worst
+  way: anything bigger than about seventy-five kilobytes - which is to say
+  any real screenshot - is refused by the parser with a bare 413 before
+  prepareChatImages runs, so the careful "could not be attached" wording
+  never happens and the sender sees a raw error with no idea what to do
+  about it. A phone screenshot is two megabytes.
+
+  SEPARATE FROM THE UPLOAD ROUTES ABOVE because the guards differ: anybody
+  signed in may send a message, while only an admin may reply. Putting
+  requireAdmin in front of /api/messages/send would lock every colleague
+  out of the messenger.
+*/
+app.use('/api/messages/send',
+        function (req, res, next) { requireAuth(req, res, next); },
+        express.json({ limit: '14mb' }));
+app.use('/api/messages/reply',
+        function (req, res, next) { requireAuth(req, res, next); },
+        function (req, res, next) { requireAdmin(req, res, next); },
+        express.json({ limit: '14mb' }));
+
 app.use(express.json());
 
 /*
@@ -1563,6 +1592,56 @@ app.get('/api/messages/mine', requireAuth, async function (req, res) {
     });
   } catch (err) {
     fail(res, err, 'could not read your messages');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/chat/image - one screenshot off one message.
+// ---------------------------------------------------------------------------
+/*
+  Ported from getChatImage [Messenger.gs:565]. The permission check lives
+  in messenger-read.js and is the reason this endpoint exists at all - a
+  file id is not a permission.
+
+  IT ANSWERS A DATA URI, NOT THE BYTES, and that is the original's shape
+  rather than a habit carried over. The page signs every call with a
+  bearer token in a header, and an <img src="..."> cannot send a header.
+  Serving raw bytes would therefore mean putting the token in the query
+  string, where it lands in every proxy log and browser history on the
+  way - a worse trade than a slightly larger response for a picture
+  somebody has clicked on.
+
+  ONE AT A TIME, which is what the conversation view asks for: a thread
+  with three screenshots on each of forty lines must not become a
+  hundred-megabyte answer because somebody opened it.
+*/
+app.get('/api/chat/image', requireAuth, async function (req, res) {
+  try {
+    const got = await msgRead.chatImageFor(
+      req.user.employeeId, req.user.role,
+      req.query.message, req.query.file);
+
+    if (!got.ok) {
+      /*
+        404 AND NOT 403 WHEN IT IS NOT THEIRS. Telling a stranger apart
+        "that image does not exist" from "that image exists and is not
+        yours" is telling them which ids are real. The message in the
+        body still distinguishes them, because it is only ever read by
+        somebody who got this far legitimately.
+      */
+      return res.status(404).json(got);
+    }
+
+    res.json({
+      ok: true,
+      name: got.name,
+      size: got.size,
+      uri: 'data:' + got.mime + ';base64,' +
+           Buffer.from(got.bytes).toString('base64')
+    });
+  } catch (err) {
+    fail(res, err, 'could not open that image');
   }
 });
 

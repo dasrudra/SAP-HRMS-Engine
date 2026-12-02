@@ -271,21 +271,50 @@ async function main() {
 
   // =======================================================================
   console.log('');
-  console.log('  Attachments, with no file store configured');
+  console.log('  Attachments');
   // =======================================================================
+  /*
+    THESE TWO CHECKS USED TO ASSERT THE OPPOSITE, and were right to.
+
+    There was no file store, so saveChatImages returned [] and the sender
+    was told "1 image could not be attached" - which is what the live
+    script does to this day, having never had a folder configured. Now
+    there is a store (db/21-chat-image.sql), so an image that is actually
+    an image is kept, and the message says plain "Sent."
+
+    WHAT IS TESTED HERE IS THE LINE, not the picture: that a message
+    carrying nothing but a screenshot still goes, and reads
+    "(screenshot)" rather than being blank. chat-image-test.js covers
+    the store itself and, at length, who may open what.
+  */
   r = await call('POST', '/api/messages/send', tUser,
     { thread_id: '', topic: 'Screenshot', text: '',
       images: [{ name: 'a.png', mime: 'image/png', data: 'AAAA' }] });
   check('a line that is nothing but a screenshot still sends',
         r.body.ok === true, r.body.message);
-  check('and says the image did not make it',
-        /1 image could not be attached/.test(String(r.body.message)),
-        r.body.message);
+  check('and nothing is reported lost, now that there is somewhere to put it',
+        String(r.body.message) === 'Sent.', r.body.message);
   const shot = (await linesOf(r.body.threadId))[0];
   check('the line reads (screenshot) rather than being empty',
         shot && shot.body === '(screenshot)', shot && shot.body);
-  check('and carries no files', shot && JSON.stringify(shot.files) === '[]',
+  check('and the picture is indexed on it',
+        shot && (shot.files || []).length === 1 &&
+        shot.files[0].name === 'a.png',
         shot && JSON.stringify(shot.files));
+
+  /*
+    AND ONE THAT IS NOT AN IMAGE STILL CANNOT BE ATTACHED, so the "could
+    not be attached" wording is still exercised - it is the sentence that
+    stops somebody believing a screenshot went when it did not.
+  */
+  r = await call('POST', '/api/messages/send', tUser,
+    { thread_id: '', topic: 'Not a picture', text: 'Here is the file.',
+      images: [{ name: 'notes.pdf', mime: 'application/pdf', data: 'AAAA' }] });
+  check('a message carrying something that is not an image still sends',
+        r.body.ok === true, r.body.message);
+  check('AND THE SENDER IS TOLD IT DID NOT GO',
+        /1 image could not be attached/.test(String(r.body.message)),
+        r.body.message);
 
   // =======================================================================
   console.log('');
