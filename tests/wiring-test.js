@@ -762,6 +762,43 @@ check('no employee ID outside the reserved test blocks is written anywhere',
                  : 'every ID is in 200000xx, 2090xxxx or 2099xxxx');
 
 // ---------------------------------------------------------------------------
+// EVERY FILE IN db/ CAN BE RUN THE WAY IT IS ACTUALLY RUN
+// ---------------------------------------------------------------------------
+// Which is pgAdmin: Query Tool, Open File, F5. pgAdmin hands the whole
+// script to the server as one batch, and the server speaks SQL and nothing
+// else.
+//
+// A LINE STARTING WITH A BACKSLASH IS A psql COMMAND, NOT SQL. \echo, \i,
+// \copy, \set and the rest are interpreted by the psql CLIENT before
+// anything reaches the server. Through psql they work; through pgAdmin the
+// server sees the backslash, answers "syntax error at or near \", and
+// because it is one batch NOTHING in the file runs - not the statements
+// above the offending line, not the ones below it.
+//
+// This exists because db/21-chat-image.sql shipped with two \echo lines in
+// it. It had been tested here with `psql -f`, where they are fine, and the
+// difference between the two ways of running a file is invisible until
+// somebody is sitting in front of the one that does not work.
+const psqlOnly = [];
+const dbDir = path.join(__dirname, '..', 'db');
+if (fs.existsSync(dbDir)) {
+  fs.readdirSync(dbDir).filter((f) => /\.sql$/.test(f)).forEach(function (f) {
+    fs.readFileSync(path.join(dbDir, f), 'utf8').split('\n')
+      .forEach(function (line, i) {
+        // At the very start of a line only. A backslash inside a string or
+        // a comment is just a character, and \\n turns up in both.
+        if (/^\\[a-zA-Z]/.test(line)) {
+          psqlOnly.push(f + ':' + (i + 1) + ' ' + line.trim().slice(0, 24));
+        }
+      });
+  });
+}
+check('no db/ file uses a psql-only command, which pgAdmin cannot run',
+  psqlOnly.length === 0,
+  psqlOnly.length ? psqlOnly.join('; ')
+                  : 'every file in db/ is SQL the server can take in one batch');
+
+// ---------------------------------------------------------------------------
 // EVERY TOOL MEANT TO BE RUN FROM THE EDITOR CAN BE
 // ---------------------------------------------------------------------------
 // The Run button calls a function with NOTHING. Pick it from the dropdown,

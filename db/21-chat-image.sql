@@ -36,7 +36,10 @@
 --
 -- ---------------------------------------------------------------------------
 
-\echo 'Creating chat_image...'
+-- NO \echo IN HERE. It is a psql command, not SQL, and these files are run
+-- through pgAdmin's Query Tool - which sends the whole script to the server
+-- as one batch and gets "syntax error at or near \" on the first one, before
+-- a single statement has run. None of the other files in db/ use it either.
 
 CREATE TABLE IF NOT EXISTS chat_image (
   file_id     text PRIMARY KEY,
@@ -64,9 +67,9 @@ CREATE INDEX IF NOT EXISTS chat_image_message ON chat_image (message_id);
 
 GRANT SELECT, INSERT, DELETE ON chat_image TO tvl_api;
 
-\echo 'Done. chat_image is ready.'
-
--- What is there now. Nought on a first run, and that is correct.
+-- CHECK IT LANDED. This is what comes back in the Data Output tab, and on
+-- a first run it is one row reading 0 and 0, which is correct - there is
+-- nothing to put in it until somebody attaches a screenshot.
 SELECT count(*) AS images,
        COALESCE(sum(size), 0) AS bytes_held
   FROM chat_image;
