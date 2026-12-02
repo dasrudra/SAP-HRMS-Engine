@@ -706,7 +706,7 @@ has the same answer in both systems, and it was never a job for a backup.
 |---|---|---|---|
 | `TEAM` | the directory | `team` | DONE |
 | ACCOUNTS | logins | `account` | PART - 7 of 12 columns; see below |
-| AUTH_LOG | sign-in audit trail | - | TODO |
+| AUTH_LOG | sign-in audit trail | `auth_log` | DONE - `node api/import-accounts.js` loads it alongside the logins |
 | `TICKETS` | ITSM tickets | `ticket` | PART - table and import done (`node api/import-tickets.js`), endpoints not |
 | `KPI_MONTHLY` | monthly KPI figures | - | TODO |
 | `TRAINING` | training records | - | TODO |
