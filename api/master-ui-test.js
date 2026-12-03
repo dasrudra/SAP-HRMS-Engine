@@ -575,16 +575,118 @@ async function main() {
   console.log('');
   console.log('  The sign-ups box');
   // =======================================================================
-  check('it says new logins are closed',
-        (await p.textContent('#signupState')).trim() === 'Closed');
-  check('AND THE BUTTON SAYS IT IS NOT PORTED rather than pretending to work',
-        await p.evaluate(function () {
-          const b = document.getElementById('signupToggle');
-          return b.disabled && /not ported/i.test(b.getAttribute('title') || '');
-        }));
-  check('with the count beside it',
-        /have a login/.test(await p.textContent('#signupNote')),
-        await p.textContent('#signupNote'));
+  /*
+    THE SWITCH IS SHARED STATE, NOT A FIXTURE. app_setting has one row for
+    the whole system, so this block reads it, drives it both ways, and puts
+    it back - including if a check below fails. A run that left sign-ups
+    open would leave the real door open.
+  */
+  const switchWas = (await db.query(
+    "SELECT value FROM app_setting WHERE key = 'signups'"));
+  const wasValue = switchWas.length ? switchWas[0].value : null;
+
+  async function putSwitch(value) {
+    if (value === null) {
+      await db.query("DELETE FROM app_setting WHERE key = 'signups'");
+    } else {
+      await db.query(
+        `INSERT INTO app_setting (key, value, changed_by)
+         VALUES ('signups', $1, 'master-ui-test')
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [value]);
+    }
+  }
+
+  try {
+    await putSwitch('CLOSED');
+    await p.reload();
+    await p.waitForSelector('#page:not([hidden])', { timeout: 20000 });
+    await p.waitForTimeout(500);
+
+    check('it says new logins are closed',
+          (await p.textContent('#signupState')).trim() === 'Closed',
+          await p.textContent('#signupState'));
+    check('AND THE BUTTON IS LIVE NOW, offering to open them',
+          await p.evaluate(function () {
+            const b = document.getElementById('signupToggle');
+            return Boolean(b) && !b.disabled && /open sign-ups/i.test(b.textContent);
+          }),
+          'it used to be disabled and say "Not ported"');
+    check('with the count beside it, which is what somebody reads at a glance',
+          /have a login/.test(await p.textContent('#signupNote')),
+          await p.textContent('#signupNote'));
+
+    /*
+      OPENING IS ASKED ABOUT AND CLOSING IS NOT, which is the original's
+      rule and the right way round: closing is the safe direction.
+    */
+    await p.click('#signupToggle');
+    let dlgS = await dialogText(p);
+    check('OPENING THE DOOR ASKS FIRST',
+          dlgS && /Open sign-ups again/i.test(dlgS.title),
+          JSON.stringify(dlgS && dlgS.title));
+    check('and the question says who can actually get in',
+          dlgS && /EAS directory/i.test(dlgS.body),
+          JSON.stringify(dlgS && dlgS.body).slice(0, 160));
+
+    await clickDialog(p, 'cancel');
+    await closedDialog(p);
+    await p.waitForTimeout(300);
+    check('SAYING NO LEAVES IT CLOSED',
+          (await p.textContent('#signupState')).trim() === 'Closed' &&
+          (await db.query(
+            "SELECT value FROM app_setting WHERE key = 'signups'"
+          ))[0].value === 'CLOSED',
+          'a confirmation that opens the door anyway is not a confirmation');
+
+    await p.click('#signupToggle');
+    await p.waitForTimeout(300);
+    await clickDialog(p, 'confirm');
+    await closedDialog(p);
+    await p.waitForTimeout(500);
+
+    check('saying yes opens it',
+          (await p.textContent('#signupState')).trim() === 'Open',
+          await p.textContent('#signupState'));
+    check('AND IT REACHED THE DATABASE, not just the screen',
+          (await db.query(
+            "SELECT value FROM app_setting WHERE key = 'signups'"
+          ))[0].value === 'OPEN');
+    check('and the button turns round to offer the other direction',
+          await p.evaluate(function () {
+            const b = document.getElementById('signupToggle');
+            return /close sign-ups/i.test(b.textContent);
+          }),
+          await p.textContent('#signupToggle'));
+
+    /*
+      AND THE PUBLIC ENDPOINT AGREES. The sign-in card reads that one, with
+      no token, to decide whether to offer "First time here?" at all - so
+      a master who opens the door and a stranger who looks at the sign-in
+      page must be told the same thing.
+    */
+    check('the sign-in page is told the same, through the endpoint it uses',
+          await p.evaluate(async function () {
+            const r = await fetch('/api/signups');
+            const j = await r.json();
+            return j.ok === true && j.open === true;
+          }));
+
+    await p.click('#signupToggle');
+    await p.waitForTimeout(500);
+    check('CLOSING AGAIN NEEDS NO CEREMONY - it is the safe direction',
+          (await p.textContent('#signupState')).trim() === 'Closed' &&
+          (await db.query(
+            "SELECT value FROM app_setting WHERE key = 'signups'"
+          ))[0].value === 'CLOSED',
+          await p.textContent('#signupState'));
+  } finally {
+    await putSwitch(wasValue);
+  }
+
+  check('and the switch is back as this file found it, because it is ' +
+        'not a fixture',
+        ((await db.query("SELECT value FROM app_setting WHERE key = 'signups'"))
+          .map(function (r) { return r.value; })[0] || null) === wasValue);
 
 
   // =======================================================================

@@ -50,6 +50,8 @@ const kpi2 = require('./kpi2');
 const roster = require('./roster');
 const accounts = require('./accounts');
 const kpiConfig = require('./kpi-config');
+const settings = require('./settings');
+const signup = require('./signup');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -401,6 +403,85 @@ app.post('/api/login', async function (req, res) {
 
   } catch (err) {
     fail(res, err, 'could not sign you in');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/signups - whether anybody may create their own login.
+// ---------------------------------------------------------------------------
+/*
+  Ported from signupsAreOpen [Auth.gs:689], which exists for exactly this:
+  "the same, for a page that has nobody signed in yet."
+
+  NO TOKEN, AND IT MUST NOT HAVE ONE. The sign-in card asks this before
+  anybody has signed in, to decide whether to offer "First time here?" at
+  all - the original hides that line rather than letting it say no, because
+  "a button that only ever says no is worse than no button."
+
+  IT ANSWERS ONE BOOLEAN AND NOTHING ELSE. Who the masters are, how many
+  accounts exist and who has not signed up yet are all things the Accounts
+  screen shows to a master; none of them belongs in an answer served to
+  anybody who asks.
+*/
+app.get('/api/signups', async function (req, res) {
+  try {
+    res.json({ ok: true, open: await settings.signupsOpen() });
+  } catch (err) {
+    fail(res, err, 'could not check whether new logins are open');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// POST /api/signups - open or close the door. MASTER ONLY.
+// ---------------------------------------------------------------------------
+/*
+  Ported from masterSetSignups [Auth.gs:694].
+
+  MASTER AND NOT ADMIN, as in the original. An admin can already reset a
+  password and invite an employee ID; what they cannot do is change who is
+  allowed to exist on this system without being invited at all.
+*/
+app.post('/api/signups', requireAuth, requireMaster,
+  async function (req, res) {
+    try {
+      const want = Boolean(req.body && req.body.open);
+      const now = await settings.setSignups(want, req.user.employeeId);
+      // The auth log is where "who opened the door, and when" is answered
+      // later. app_setting holds the current state; this holds the history.
+      await accounts.logAuth('-', 'SIGNUPS', 'MASTER',
+                             (now ? 'opened' : 'closed') + ' by ' +
+                             req.user.employeeId);
+      res.json({ ok: true, open: now });
+    } catch (err) {
+      fail(res, err, 'could not change that');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/signup - somebody creating their own login.
+// ---------------------------------------------------------------------------
+/*
+  Ported from createAccount [Auth.gs:711]. NO TOKEN, BY DESIGN - the person
+  has no session and no password yet. Everything that guards it is in
+  api/signup.js, which says what and why.
+
+  IT ANSWERS 200 WITH ok:false ON A REFUSAL rather than a 4xx, and that is
+  not laziness. Every refusal here is a sentence the person has to read and
+  act on - the door is closed, that ID is already taken, you are not in the
+  directory, your password is too short - and the page prints
+  `message` from the body. A 400 would have the shell's generic error
+  handler speak over the top of it with "the server answered 400".
+*/
+app.post('/api/signup', async function (req, res) {
+  try {
+    const b = req.body || {};
+    res.json(await signup.createAccount(b.employee_id, b.full_name,
+                                        b.email, b.password));
+  } catch (err) {
+    fail(res, err, 'could not create that login');
   }
 });
 

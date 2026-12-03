@@ -208,7 +208,15 @@
   const TOKEN_STORE = 'easToken';
 
   const state = { token: '', user: null, boot: null,
-                  accounts: [], log: [] };
+                  accounts: [], log: [],
+                  /*
+                    null until /api/signups has answered. renderSignupBox
+                    draws nothing while it is null rather than guessing -
+                    this box read a hard-coded "Closed" for weeks, so a
+                    stale Closed on the way to the truth is the one wrong
+                    answer it must not give again.
+                  */
+                  signupsOpen: null };
 
 
   /**
@@ -332,12 +340,19 @@
    * enough that waiting for both costs nothing a person can feel.
    */
   async function loadMaster() {
-    const [accounts, log] = await Promise.all([
+    const [accounts, log, signups] = await Promise.all([
       get('/api/master/accounts'),
-      get('/api/master/log?limit=300')
+      get('/api/master/log?limit=300'),
+      /*
+        Asked alongside the other two rather than after them. It is one
+        row on a one-row table, and waiting for the accounts list before
+        asking would leave the switch blank for as long as the log takes.
+      */
+      get('/api/signups')
     ]);
     state.accounts = accounts.accounts || [];
     state.log = log.log || [];
+    state.signupsOpen = Boolean(signups.open);
 
     renderMasterAccounts();
     renderMasterLog();
@@ -346,19 +361,129 @@
 
 
   /**
-   * The New logins box.
+   * The New logins box.   [renderSignupSwitch, App.html:11745]
    *
    * The count beside it is informational only, as it is in App.html - the
-   * door closes when the master says so, never on reaching a number. Here
-   * it is closed because the door is not ported, so the count is the only
-   * part of this that still says anything.
+   * door closes when the master says so, never on reaching a number.
+   *
+   * NOTHING IS DRAWN UNTIL THE SWITCH STATE IS KNOWN. The original says
+   * why: "drawing 'Closed' on the way to 'Open' is a worse answer than
+   * drawing nothing", and it is worse here for a particular reason - this
+   * box said a flat "Closed" for weeks while the feature was unported, so
+   * a stale "Closed" is exactly the wrong thing to show on the way to the
+   * truth.
    */
   function renderSignupBox() {
     const real = state.accounts.length;
     const target = (state.boot && state.boot.teamSize) || 0;
-    setText('signupNote', target
-      ? real + ' of ' + target + ' have a login'
-      : real + ' have a login');
+
+    const pill = document.getElementById('signupState');
+    const note = document.getElementById('signupNote');
+    const button = document.getElementById('signupToggle');
+
+    if (state.signupsOpen === null || state.signupsOpen === undefined) {
+      if (pill) pill.textContent = '\u2014';
+      if (button) { button.disabled = true; button.textContent = '\u2026'; }
+      return;
+    }
+
+    const isOpen = Boolean(state.signupsOpen);
+
+    if (pill) {
+      pill.textContent = isOpen ? 'Open' : 'Closed';
+      pill.className = 'signup-state ' + (isOpen ? 'is-open' : 'is-shut');
+    }
+    if (note) {
+      /*
+        SHORT ENOUGH TO SIT BESIDE THE BUTTON, as in the original: this row
+        already carries two fields and a button, and a sentence of advice
+        here pushes the whole control onto a line of its own.
+
+        THE COUNT IN BOTH STATES, which is the one place this differs from
+        App.html. The original shows the count while open and swaps in
+        "Only an employee ID you add above" while closed. By its own
+        reasoning - "what is useful every time is the count, the advice is
+        read once" - the count should win, and it is what this screen has
+        been showing all along; replacing it with a sentence now would
+        take away the number somebody reads at a glance to see how the
+        rollout is going. The advice is on the button's hover, next to the
+        thing it is advice about.
+      */
+      note.textContent = target
+        ? real + ' of ' + target + ' have a login'
+        : real + ' have a login';
+    }
+    if (button) {
+      button.disabled = false;
+      button.textContent = isOpen ? 'Close sign-ups' : 'Open sign-ups';
+      button.className = 'btn btn-sm ' + (isOpen ? 'btn-danger-ghost'
+                                                 : 'btn-primary');
+      button.title = isOpen
+        ? 'Stop anybody creating their own login. After this, the only way ' +
+          'in is an employee ID you add above.'
+        : 'Let somebody who is in the EAS directory, and has no login yet, ' +
+          'create one for themselves. Right now the only way in is an ' +
+          'employee ID you add above.';
+      button.dataset.open = isOpen ? '1' : '';
+    }
+  }
+
+
+  /**
+   * Opening and closing the door.   [wireSignupSwitch, App.html:11788]
+   *
+   * CLOSING NEEDS NO CEREMONY and opening is asked about, which is the
+   * original's rule and the right way round: closing is the safe
+   * direction.
+   *
+   * THE WARNING SAYS WHAT IS TRUE OF THIS SYSTEM, which is narrower than
+   * what was true of the spreadsheet. There, anybody who reached the
+   * dashboard could claim any employee ID at all. Here account.employee_id
+   * is a foreign key to the team table, so only somebody already in the
+   * EAS directory can sign up - the database refuses the rest. Repeating
+   * the original's broader warning would be frightening somebody out of
+   * using a feature for a risk this port does not carry.
+   */
+  function wireSignupSwitch() {
+    bind('signupToggle', 'click', function () {
+      const button = document.getElementById('signupToggle');
+      if (!button) return;
+      const open = button.dataset.open === '1';
+
+      const go = function () {
+        button.disabled = true;
+        post('/api/signups', { open: !open })
+          .then(function (r) {
+            state.signupsOpen = Boolean(r.open);
+            renderSignupBox();
+            easShell.say(r.open ? 'New logins are open.'
+                                : 'New logins are closed.');
+          })
+          .catch(function (err) {
+            button.disabled = false;
+            if (err.message === 'signed out') return;
+            easDialog.tell({
+              title: 'That could not be changed',
+              body: '<p>' + escapeHtml(err.message) + '</p>'
+            });
+          });
+      };
+
+      if (open) return go();
+
+      easDialog.confirm({
+        title: 'Open sign-ups again?',
+        body: '<p>While this is open, anybody <strong>in the EAS ' +
+              'directory</strong> who does not yet have a login can create ' +
+              'one for themselves, without you adding their employee ID ' +
+              'first. They arrive as a Viewer.</p>' +
+              '<p>An employee ID that is not in the directory is refused, ' +
+              'so this cannot be used by somebody outside the team.</p>' +
+              '<p>Close it again once the people you are expecting are in.</p>',
+        confirmLabel: 'Open sign-ups',
+        tone: 'info'
+      }).then(function (yes) { if (yes) go(); });
+    });
   }
 
 
@@ -840,6 +965,7 @@
     bind('signinGo', 'click', function () { signIn(); });
     bind('password', 'keydown', function (e) { if (e.key === 'Enter') signIn(); });
     bind('employeeId', 'keydown', function (e) { if (e.key === 'Enter') signIn(); });
+    wireSignupSwitch();
     bind('signOut', 'click', function () { signedOut(''); });
 
     try { state.token = sessionStorage.getItem(TOKEN_STORE) || ''; }
