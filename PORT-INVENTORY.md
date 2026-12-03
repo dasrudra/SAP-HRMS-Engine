@@ -803,6 +803,19 @@ decided for a reason.
    asker has to be an admin or the owner of a verified conversation.
    38 server checks against 18 mutations, all caught; 4 more on the
    screen itself against 8, all caught.
+
+   **The messenger bar is PART ported** - `api/public/messenger.js`. The
+   signed-out half is done: the bar on the sign-in page, the published
+   FAQ inside it, and one message from somebody who cannot get in, which
+   lands in the inbox marked unverified. That is the half with no other
+   route - a person who has forgotten their password cannot sign in to
+   ask why they cannot sign in.
+
+   What is left is the signed-in widget: the list of somebody's own
+   queries, the conversation view, the unread dot and the paperclip on
+   that composer. Until it exists the bar hides itself the moment
+   somebody signs in, rather than offering a box that would file a
+   verified person's message as a stranger's.
 7. ~~Knowledge, Learn, FAQ, By-Weekly~~ DONE, data included - the FAQ, the
    shares and the four meeting addresses all have importers. Knowledge
    attachments reach Drive by file id, the way `Knowledge.gs` built them

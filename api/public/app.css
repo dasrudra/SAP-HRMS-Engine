@@ -2090,6 +2090,19 @@
   /* ---- the panel's front page: one row per query ---- */
 
   .msgr-list { flex: 1; min-height: 90px; overflow-y: auto; padding: 8px 10px; }
+  /*
+    What the list says when there is nothing in it - "nothing yet" signed
+    in, and where a reply can and cannot go signed out.
+
+    App.html writes this class and Styles.html never styled it, so in the
+    original it renders as a bare paragraph with a browser's default
+    margins inside a 352px panel. Given a rule here because both states
+    that use it are the first thing somebody reads in that panel.
+  */
+  .msgr-empty {
+    margin: 10px 4px; font-size: 12.5px; line-height: 1.6;
+    color: var(--text-mut);
+  }
   .msgr-q {
     display: block; width: 100%; box-sizing: border-box; text-align: left;
     padding: 9px 11px; margin-bottom: 4px;

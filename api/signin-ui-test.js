@@ -40,10 +40,12 @@
  * RUN IT MORE THAN TWENTY TIMES IN AN HOUR AND IT WILL FAIL
  * ---------------------------------------------------------------------------
  *
- * Each run really does create an account, and signing up is capped at 25 an
- * hour for the whole system - SIGNUPS_PER_HOUR, a global bucket living in
- * the SERVER's process. The last three checks then fail with "Too many new
- * logins have been created in the last hour", which is the cap working
+ * Each run really does create an account AND send one message from the
+ * sign-in page, and both are capped for the whole system: 25 sign-ups an
+ * hour (SIGNUPS_PER_HOUR) and 20 unverified messages (UNVERIFIED_PER_HOUR),
+ * each a global bucket living in the SERVER's process. The checks then fail
+ * with "Too many new logins have been created in the last hour" or "The
+ * sign-in message box is busy at the moment", which is the cap working
  * rather than anything broken. It turned up during a mutation sweep, which
  * ran this file twenty-two times in a few minutes.
  *
@@ -88,6 +90,13 @@ async function main() {
          (SELECT employee_id FROM team WHERE full_name LIKE $1)`, [NAME + '%']);
     await db.query('DELETE FROM team WHERE full_name LIKE $1', [NAME + '%']);
     await db.query('DELETE FROM auth_log WHERE employee_id = $1', [FRESH]);
+    /*
+      msg_thread.person is plain text, not a foreign key - deliberately,
+      because a sign-in-page message records what somebody TYPED and may
+      name an ID that does not exist. So deleting the person does not take
+      the thread with it, and the messenger block below writes one.
+    */
+    await db.query('DELETE FROM msg_thread WHERE person = $1', [FRESH]);
   }
   await sweep();
   await db.query('INSERT INTO team (employee_id, full_name) VALUES ($1,$2)',
@@ -402,6 +411,179 @@ async function main() {
 
     // =====================================================================
     console.log('');
+    console.log('  The messenger bar');
+    // =====================================================================
+    /*
+      THE ONLY WAY SOMEBODY WHO CANNOT SIGN IN REACHES THE TEAM. They have
+      no other route: they cannot sign in to ask why they cannot sign in.
+      Until this was built the answer was to find somebody's phone number.
+
+      Driven from a fresh page because the checks above signed somebody in,
+      and the bar follows the sign-in card.
+    */
+    await page.goto(PAGE);
+    /*
+      THE TOKEN FROM THE SIGN-UP ABOVE IS CLEARED FIRST. The page keeps it
+      in sessionStorage and signs itself back in on load, which would hide
+      the card - and the bar with it - before this block could look at
+      either.
+    */
+    await page.evaluate(function () {
+      try { sessionStorage.clear(); } catch (e) { /* fine */ }
+    });
+    await page.goto(PAGE);
+    await page.waitForSelector('#signinCard:not([hidden])', { timeout: 20000 });
+    await page.waitForTimeout(600);
+
+    check('the bar is on the sign-in page',
+          await page.evaluate(function () {
+            const m = document.getElementById('msgr');
+            return Boolean(m) && !m.hidden;
+          }));
+    check('AND IT IS ABOVE THE SIGN-IN SCREEN, which covers the viewport',
+          await page.evaluate(function () {
+            const m = Number(getComputedStyle(
+              document.getElementById('msgr')).zIndex);
+            const card = Number(getComputedStyle(
+              document.getElementById('signinCard')).zIndex);
+            return m > card;
+          }),
+          'at a lower z-index it is correct and completely invisible on the ' +
+          'one screen it matters most on');
+    check('it starts shut', await page.evaluate(function () {
+            return document.getElementById('msgrPanel').hidden;
+          }));
+    check('AND THE FAQ IS NOT FETCHED UNTIL SOMEBODY OPENS IT - most people ' +
+          'never do',
+          await page.evaluate(function () {
+            return document.getElementById('msgrFaq').innerHTML === '';
+          }));
+
+    await page.click('#msgrBar');
+    await page.waitForTimeout(900);
+    check('pressing it opens the panel',
+          await page.evaluate(function () {
+            return !document.getElementById('msgrPanel').hidden;
+          }));
+    check('and the published questions arrive, with no token at all',
+          await page.evaluate(function () {
+            return document.querySelectorAll('#msgrFaq .faq-item').length > 0;
+          }),
+          String(await page.evaluate(function () {
+            return document.querySelectorAll('#msgrFaq .faq-item').length;
+          })) + ' questions');
+    /*
+      A QUESTION IS TEXT, NOT MARKUP.
+
+      The FAQ is edited in a spreadsheet by whoever maintains it and
+      drawn on a page anybody can reach without signing in. Real
+      questions contain no angle brackets, so taking the escaping out
+      changes nothing anybody can see - which the sweep proved by doing
+      exactly that and watching every check pass.
+
+      Handed straight to paintFaq rather than written into the faq
+      table: this is about the rendering, and a test that put
+      "<img onerror=...>" into a live FAQ and then had to remember to
+      take it out again is a worse risk than the one it checks.
+    */
+    const escaped = await page.evaluate(function () {
+      window.easMessenger.paintFaq([{
+        question: '<img src=x onerror="window.__ESCAPED_FAIL=1">',
+        answer: '<b>bold</b>'
+      }]);
+      const list = document.getElementById('msgrFaq');
+      return {
+        images: list.querySelectorAll('img').length,
+        bolds: list.querySelectorAll('b').length,
+        text: list.textContent.indexOf('<img src=x') !== -1,
+        fired: Boolean(window.__ESCAPED_FAIL)
+      };
+    });
+    check('A QUESTION WITH MARKUP IN IT IS SHOWN AS TEXT, not run',
+          escaped.images === 0 && escaped.bolds === 0 &&
+          escaped.text === true && escaped.fired === false,
+          JSON.stringify(escaped));
+
+    // Put the real ones back for the checks below.
+    await page.evaluate(function () { window.easMessenger.loadFaq(); });
+    await page.reload();
+    await page.waitForTimeout(600);
+    await page.click('#msgrBar');
+    await page.waitForTimeout(900);
+
+    check('it says where a reply can and cannot go, before they write',
+          await page.evaluate(function () {
+            const el = document.querySelector('#msgrList .msgr-empty');
+            return Boolean(el) && /cannot come back/i.test(el.textContent);
+          }),
+          'implying an answer will appear here is how somebody sits waiting');
+    check('and asks for an employee ID, since there is no session to read one from',
+          await page.evaluate(function () {
+            return Boolean(document.getElementById('msgrId'));
+          }));
+    check('but not a subject, because there is nowhere for one to go',
+          await page.evaluate(function () {
+            return !document.getElementById('msgrSubject');
+          }),
+          'sendUnverifiedMessage takes an ID, a message and a name');
+
+    // ---- sending ---------------------------------------------------------
+    const MSG = 'I cannot sign in - my password stopped working today.';
+    await page.fill('#msgrText', MSG);
+    await page.click('#msgrSend');
+    await page.waitForTimeout(1200);
+    check('SENDING WITHOUT AN EMPLOYEE ID IS REFUSED, and says which one',
+          /employee ID/i.test(await page.textContent('#msgrNote')),
+          await page.textContent('#msgrNote'));
+    check('AND WHAT THEY WROTE IS STILL THERE',
+          (await page.inputValue('#msgrText')) === MSG,
+          'a refusal that empties the box loses the message');
+
+    await page.fill('#msgrId', FRESH);
+    await page.fill('#msgrName', 'Signin Test ' + FRESH.slice(-3));
+    await page.click('#msgrSend');
+    await page.waitForTimeout(1500);
+    check('with one, it sends',
+          /Sent to the EAS team/i.test(await page.textContent('#msgrNote')),
+          await page.textContent('#msgrNote'));
+    check('and the note is the server\'s own sentence about the reply, not a ' +
+          'cheerful one of ours',
+          /cannot come back/i.test(await page.textContent('#msgrNote')),
+          await page.textContent('#msgrNote'));
+    check('and the box is emptied, now that it has gone',
+          (await page.inputValue('#msgrText')) === '');
+
+    const landed = await db.query(
+      `SELECT t.verified, l.body FROM msg_thread t
+         JOIN msg_line l ON l.thread_id = t.thread_id
+        WHERE t.person = $1`, [FRESH]);
+    check('IT IS IN THE TEAM\'S INBOX', landed.length === 1 &&
+          landed[0].body === MSG, JSON.stringify(landed));
+    check('marked unverified, because an ID somebody typed is not who they are',
+          landed.length === 1 && landed[0].verified === false,
+          JSON.stringify(landed.map(function (r) { return r.verified; })));
+
+    // ---- and it goes away once they are in -------------------------------
+    /*
+      The signed-in widget - a thread list, a conversation, an unread
+      count - is not built yet. Leaving the bar up after a sign-in would
+      offer a box that posts to the sign-in endpoint and lands in the
+      inbox marked unverified, from somebody who IS verified.
+    */
+    await page.fill('#employeeId', FRESH);
+    await page.fill('#password', 'my-own-password');
+    await page.click('#signinGo');
+    await page.waitForSelector('#portalRoot:not([hidden])', { timeout: 20000 })
+      .catch(function () { /* reported below */ });
+    await page.waitForTimeout(700);
+    check('AND ONCE THEY ARE SIGNED IN THE BAR GOES, rather than offering a ' +
+          'box that would file their message as a stranger\'s',
+          await page.evaluate(function () {
+            return document.getElementById('msgr').hidden === true;
+          }));
+
+    // =====================================================================
+    console.log('');
     console.log('  Nothing on fire');
     // =====================================================================
     /*
@@ -418,8 +600,18 @@ async function main() {
     check('the two deliberate wrong passwords came back as 401 and nothing ' +
           'worse',
           expected401.length === 2, JSON.stringify(expected401));
+    /*
+      And one 400: the message sent on purpose with no employee ID, which
+      the endpoint refuses. Counted exactly, for the same reason - a
+      second one, from anywhere, still fails this.
+    */
+    const expected400 = errors.filter(function (e) {
+      return /Failed to load resource.*400/.test(e);
+    });
+    check('and the message sent with no employee ID came back as one 400',
+          expected400.length === 1, JSON.stringify(expected400));
     const unexplained = errors.filter(function (e) {
-      return !/Failed to load resource.*401/.test(e);
+      return !/Failed to load resource.*(400|401)/.test(e);
     });
     check('the screen threw nothing else', unexplained.length === 0,
           JSON.stringify(unexplained.slice(0, 3)));
