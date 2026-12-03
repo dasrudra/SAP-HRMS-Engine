@@ -27,6 +27,12 @@
 <link rel="stylesheet" href="app.css">
 <script src="shell.js"></script>
 <!--
+  THE SIGN-IN SCREEN. One file for all eight pages - it finds the
+  #signinCard below and builds the real card inside it, keeping the
+  ids this page's own signIn() and signedOut() already use.
+-->
+<script src="signin.js"></script>
+<!--
   No chart is drawn on this screen. It is here for bandColour, so that the
   three band colours have exactly one definition in the whole application -
   see the note on bandColour below. kpi-charts.js touches Chart.js only

@@ -866,6 +866,18 @@
     background: rgba(208,59,59,.18); border: 1px solid rgba(208,59,59,.45);
     color: #ffc9c9; font-size: 12.5px; line-height: 1.45;
   }
+  /*
+    NOTHING TO SAY DRAWS NOTHING. Index.html toggles `hidden` on these two
+    boxes; every page in this port sets .textContent instead, including on
+    the way back from a failed sign-in where it is cleared to ''. Without
+    this an empty red bar sits above the button after the first mistake is
+    corrected, which reads as an error nobody can see the text of.
+
+    A rule rather than a change to eight pages, and it costs the `hidden`
+    approach nothing - an element that is hidden is hidden either way.
+  */
+  .login-error:empty,
+  .login-alert:empty { display: none; }
   /* A deployment misconfiguration, not a wrong password. Amber rather than
      red, and above the form rather than inside it, because the person reading
      it has something to go and change - not another password to try. */

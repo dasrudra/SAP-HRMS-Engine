@@ -30,6 +30,12 @@
 <!-- The sidebar, the top bar, and the table of where each screen lives.
      It wraps this page's #page at DOM ready. See shell.js. -->
 <script src="shell.js"></script>
+<!--
+  THE SIGN-IN SCREEN. One file for all eight pages - it finds the
+  #signinCard below and builds the real card inside it, keeping the
+  ids this page's own signIn() and signedOut() already use.
+-->
+<script src="signin.js"></script>
 <style>
   body { background: var(--bg); }
   /* Only while the shell is not around it - see the same rule, and the
