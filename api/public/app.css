@@ -729,15 +729,55 @@
     padding-top: clamp(24px, 40vh, calc(100vh - 470px));
     overflow-y: auto;
 
-    /* The colour underneath. Bg.html layers the photograph and the dark pool
-       on top of this; when that file is missing, or the window is too narrow
-       for the picture to mean anything, this is what is left - and it is the
-       background the sign-in had before, so nothing looks broken. */
+    /* The colour underneath, behind everything else. */
     background-color: #0b1426;
+
+    /*
+      THE PHOTOGRAPH, AND WHAT IS LEFT WITHOUT IT.
+
+      Bg.html carried this picture as 312,000 characters of base64 inside
+      a <style> tag it built at runtime, because "Apps Script serves this
+      file from a sandbox with no asset folder of its own". This port has
+      one, so the same 3200x1362 JPEG is a file: signin-bg.jpg, decoded
+      straight out of Bg.html. The browser caches it, and it is no longer
+      a quarter of a megabyte of text inside every page load.
+
+      FIVE LAYERS, FRONT TO BACK, and the order is the point:
+
+        1  the dark pool that keeps the card readable over the picture
+        2  the picture
+        3-5 the gradients this screen had before the picture existed
+
+      The original replaced the gradients outright. Keeping them under
+      the photograph costs nothing - they are never seen while it loads -
+      and means a 404 on the JPEG leaves the screen looking like it did
+      last week rather than like a dark rectangle.
+    */
     background-image:
+      radial-gradient(560px 460px at 50% 56%,
+        rgba(4,9,18,.72), rgba(4,9,18,.28) 58%, rgba(4,9,18,0) 80%),
+      url("signin-bg.jpg"),
       radial-gradient(900px 500px at 20% -10%, rgba(37,99,235,.35), transparent 62%),
       radial-gradient(760px 460px at 88% 10%, rgba(12,163,12,.16), transparent 60%),
       linear-gradient(180deg, #16233c 0%, #0b1426 100%);
+    background-size: auto, cover, auto, auto, auto;
+    background-position: center, center center, 0 0, 0 0, 0 0;
+    background-repeat: no-repeat;
+  }
+  /*
+    Narrow windows crop the picture to a meaningless slice of the middle,
+    so below the width Bg.html used it is dropped - along with the pool,
+    which exists only to darken it - and the gradients stand alone.
+  */
+  @media (max-width: 860px) {
+    .login-screen {
+      background-image:
+        radial-gradient(900px 500px at 20% -10%, rgba(37,99,235,.35), transparent 62%),
+        radial-gradient(760px 460px at 88% 10%, rgba(12,163,12,.16), transparent 60%),
+        linear-gradient(180deg, #16233c 0%, #0b1426 100%);
+      background-size: auto;
+      background-position: 0 0;
+    }
   }
   /*
     The create-account card stays centred, and that is on purpose.

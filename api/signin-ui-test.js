@@ -521,11 +521,23 @@ async function main() {
           await page.evaluate(function () {
             return Boolean(document.getElementById('msgrId'));
           }));
-    check('but not a subject, because there is nowhere for one to go',
+    /*
+      THE SUBJECT BOX IS IN THE MARKUP AND PUT AWAY, not absent. The same
+      widget serves the signed-in panel now, where a new query does have a
+      subject; signed out there is nowhere to put one - sendUnverifiedMessage
+      takes an ID, a message and a name - so it is hidden rather than drawn
+      and thrown away.
+    */
+    check('but no subject box, because there is nowhere for one to go',
           await page.evaluate(function () {
-            return !document.getElementById('msgrSubject');
+            const el = document.getElementById('msgrSubjectWrap');
+            return Boolean(el) && el.hidden === true;
           }),
           'sendUnverifiedMessage takes an ID, a message and a name');
+    check('and no paperclip either, for the same reason',
+          await page.evaluate(function () {
+            return document.getElementById('msgrClip').hidden === true;
+          }));
 
     // ---- sending ---------------------------------------------------------
     const MSG = 'I cannot sign in - my password stopped working today.';
@@ -565,22 +577,32 @@ async function main() {
 
     // ---- and it goes away once they are in -------------------------------
     /*
-      The signed-in widget - a thread list, a conversation, an unread
-      count - is not built yet. Leaving the bar up after a sign-in would
-      offer a box that posts to the sign-in endpoint and lands in the
-      inbox marked unverified, from somebody who IS verified.
+      SIGNING IN TURNS IT INTO THE OTHER PANEL rather than taking it away.
+
+      This check used to assert that the bar disappeared, and that was
+      right while the signed-in widget did not exist: a bar left up would
+      have offered a box posting to the sign-in endpoint, filing a
+      verified person's message as a stranger's. The widget exists now,
+      so the bar stays and changes - the employee ID box goes, because
+      the server takes the ID from the token.
+
+      widgets-ui-test.js covers what it becomes. All this needs to know
+      is that it did not stay the signed-out one.
     */
     await page.fill('#employeeId', FRESH);
     await page.fill('#password', 'my-own-password');
     await page.click('#signinGo');
     await page.waitForSelector('#portalRoot:not([hidden])', { timeout: 20000 })
       .catch(function () { /* reported below */ });
-    await page.waitForTimeout(700);
-    check('AND ONCE THEY ARE SIGNED IN THE BAR GOES, rather than offering a ' +
-          'box that would file their message as a stranger\'s',
+    await page.waitForTimeout(1200);
+    check('AND ONCE THEY ARE SIGNED IN THE EMPLOYEE ID BOX GOES, so a ' +
+          'message cannot be sent in somebody else\'s name',
           await page.evaluate(function () {
-            return document.getElementById('msgr').hidden === true;
-          }));
+            return document.getElementById('msgr').hidden === false &&
+                   document.getElementById('msgrIdWrap').hidden === true &&
+                   window.easMessenger.signedIn() === true;
+          }),
+          'the server takes the ID from the session token instead');
 
     // =====================================================================
     console.log('');

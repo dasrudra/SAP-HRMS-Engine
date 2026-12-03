@@ -469,8 +469,18 @@ let expected400 = 0;
   console.log('');
   console.log('  The published answers');
   // =======================================================================
+  /*
+    SCOPED TO #faqList, THE HELP SCREEN'S OWN LIST.
+
+    There are two FAQ lists on this page now and there always were in the
+    original: this one, and the collapsed copy inside the messenger bar
+    (Index.html draws both, for the same reason - "most people's question
+    is already answered here"). An unscoped .faq-item counts fourteen
+    where the screen shows seven, which says nothing about either.
+  */
   const faq = await p.evaluate(function () {
-    return Array.prototype.slice.call(document.querySelectorAll('.faq-item'))
+    const host = document.getElementById('faqList');
+    return Array.prototype.slice.call(host.querySelectorAll('.faq-item'))
       .map(function (d) {
         return {
           q: (d.querySelector('summary') || {}).textContent || '',
@@ -493,9 +503,10 @@ let expected400 = 0;
   check('AS <details>, WHICH IS WHY THEY ARE NOT DIVS - keyboard support, ' +
         'find-in-page and an open state for nothing',
         await p.evaluate(function () {
-          const all = document.querySelectorAll('.faq-list details.faq-item');
-          return all.length > 0 && all.length ===
-            document.querySelectorAll('.faq-item').length;
+          const host = document.getElementById('faqList');
+          const all = host.querySelectorAll('details.faq-item');
+          return all.length > 0 &&
+                 all.length === host.querySelectorAll('.faq-item').length;
         }));
   check('and they start closed',
         faq.every(function (row) { return row.open === false; }));
@@ -871,10 +882,16 @@ let expected400 = 0;
     would have opened the first card's file picker. Caught by counting
     rather than by using it, because a shared id fails silently.
   */
+  /*
+    SCOPED TO #inboxList. The messenger bar has a paperclip of its own on
+    every page now, which is not one of this screen's reply composers and
+    carries no data-clip - counting it here made "every card has its own"
+    false for a button that is not on a card.
+  */
   check('every card has its own clip, keyed to that card and not by id',
         await p.evaluate(function () {
           const clips = Array.prototype.slice.call(
-            document.querySelectorAll('.msgr-clip'));
+            document.querySelectorAll('#inboxList .msgr-clip'));
           const keys = clips.map(function (c) {
             return c.getAttribute('data-clip'); });
           return clips.length > 1 &&
@@ -885,8 +902,8 @@ let expected400 = 0;
         'two cards sharing one id means one picker for both');
   check('and a picker of its own beside it',
         await p.evaluate(function () {
-          return document.querySelectorAll('[data-shotpick]').length ===
-                 document.querySelectorAll('.msgr-clip').length;
+          return document.querySelectorAll('#inboxList [data-shotpick]').length ===
+                 document.querySelectorAll('#inboxList .msgr-clip').length;
         }));
   check('with an empty tray waiting above the box',
         await p.evaluate(function () {
@@ -1144,7 +1161,8 @@ let expected400 = 0;
         'sign-in page where nobody is signed in at all',
         await p.isVisible('#faqList') &&
         (await p.evaluate(function () {
-          return document.querySelectorAll('.faq-item').length;
+          return document.getElementById('faqList')
+                   .querySelectorAll('.faq-item').length;
         })) === says.boot.faq.length);
   /*
     BY NAME, NOT BY ATTRIBUTE. `[data-admin-only]` matches two elements -

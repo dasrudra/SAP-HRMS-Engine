@@ -804,18 +804,24 @@ decided for a reason.
    38 server checks against 18 mutations, all caught; 4 more on the
    screen itself against 8, all caught.
 
-   **The messenger bar is PART ported** - `api/public/messenger.js`. The
-   signed-out half is done: the bar on the sign-in page, the published
-   FAQ inside it, and one message from somebody who cannot get in, which
-   lands in the inbox marked unverified. That is the half with no other
-   route - a person who has forgotten their password cannot sign in to
-   ask why they cannot sign in.
+   **The messenger bar is DONE, both halves** - `api/public/messenger.js`,
+   on all eight pages.
 
-   What is left is the signed-in widget: the list of somebody's own
-   queries, the conversation view, the unread dot and the paperclip on
-   that composer. Until it exists the bar hides itself the moment
-   somebody signs in, rather than offering a box that would file a
-   verified person's message as a stranger's.
+   Signed out it is the bar on the sign-in page, the published FAQ inside
+   it, and one message from somebody who cannot get in, which lands in the
+   inbox marked unverified. That is the half with no other route - a
+   person who has forgotten their password cannot sign in to ask why they
+   cannot sign in.
+
+   Signed in it is the conversation: every query of theirs, the replies,
+   an unread dot on the collapsed bar, a subject on a new query and a
+   paperclip that now has somewhere to put a screenshot. There is
+   deliberately NO employee ID box on that half - the server takes the ID
+   from the token, so a message cannot be sent in somebody else's name -
+   and signing out empties the panel rather than hiding it, because
+   somebody else may be in front of that screen next.
+
+   48 checks in a browser against 28 mutations, all caught.
 7. ~~Knowledge, Learn, FAQ, By-Weekly~~ DONE, data included - the FAQ, the
    shares and the four meeting addresses all have importers. Knowledge
    attachments reach Drive by file id, the way `Knowledge.gs` built them
@@ -823,6 +829,23 @@ decided for a reason.
    still needs a file store of our own is **uploading a NEW attachment**
    from the Knowledge screen, and the Learnings folder scan.
    ("Links" was `getByWeeklyLinks`, so it is four screens, not five.)
+
+   **The SLA button is DONE** - `api/public/sla.js` and
+   `api/service-levels.js`, on all eight pages, in the opposite corner
+   from Messages. `CONFIG.SERVICE_LEVELS` and `CONFIG.SLA` are carried
+   across as a quotation, `serviceLayers()` is derived from the KPI list,
+   and `checkLayers()` reconciles the two - Config.gs keeps them separate
+   because "a quotation that silently reworded itself when a KPI moved
+   would be the wrong kind of clever."
+
+   It also fills the **Service layers card** on the portal's front page,
+   which has been an empty box since the port began, from the same answer
+   rather than fetching twice.
+
+   SIGNED IN ONLY, and `/api/service` requires a token for the same
+   reason App.html hides the button on sign-out: these are internal
+   documents and "leaving it over the sign-in card would hand them to
+   somebody who has just been locked out."
 8. **KPI 1, KPI 2, Compare, Uploads** - KPI 1 and Compare
    are ported and proved identical to the original arithmetic (16,239
    comparisons); the ticket import and the roster both work. **KPI 2's

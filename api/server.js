@@ -52,6 +52,7 @@ const accounts = require('./accounts');
 const kpiConfig = require('./kpi-config');
 const settings = require('./settings');
 const signup = require('./signup');
+const service = require('./service-levels');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -1997,6 +1998,46 @@ app.get('/api/faq', async function (req, res) {
     res.json({ ok: true, count: faq.length, faq: faq });
   } catch (err) {
     fail(res, err, 'could not read the FAQ');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/service - the service layers, what EAS does, and the agreement.
+// ---------------------------------------------------------------------------
+/*
+  Ported from the three values Index.html writes into the page at render
+  time: window.__EAS_LAYERS__, __EAS_SERVICE_LEVELS__ and __EAS_SLA__.
+  Served rather than inlined, because this port has eight pages and
+  inlining would mean the same block eight times.
+
+  requireAuth, AND THE SLA BUTTON IS SIGNED-IN ONLY FOR THE SAME REASON.
+  App.html hides the button on sign-out and says why: these are internal
+  documents, and "leaving it over the sign-in card would hand them to
+  somebody who has just been locked out". A signed agreement between two
+  companies is not something to serve to anybody who asks.
+
+  NOTHING HERE TOUCHES THE DATABASE. It is three constants and a
+  derivation over the KPI list, so there is nothing to go slow or fall
+  over - which is why the reconciliation can be answered inline rather
+  than being a separate call nobody would make.
+*/
+app.get('/api/service', requireAuth, function (req, res) {
+  try {
+    res.json({
+      ok: true,
+      layers: service.layers(),
+      levels: service.SERVICE_LEVELS,
+      sla: service.SLA,
+      /*
+        Whether the derived layers and the quoted agreement still agree.
+        Sent so the screen could say something if they ever stop; nothing
+        draws it today, and the suite asserts on it.
+      */
+      check: service.checkLayers()
+    });
+  } catch (err) {
+    fail(res, err, 'could not read the service levels');
   }
 });
 
