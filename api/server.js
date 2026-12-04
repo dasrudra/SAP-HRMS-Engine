@@ -53,6 +53,7 @@ const kpiConfig = require('./kpi-config');
 const settings = require('./settings');
 const signup = require('./signup');
 const service = require('./service-levels');
+const photos = require('./photos');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -1998,6 +1999,52 @@ app.get('/api/faq', async function (req, res) {
     res.json({ ok: true, count: faq.length, faq: faq });
   } catch (err) {
     fail(res, err, 'could not read the FAQ');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/team/photo/:employeeId - one directory photograph.
+// ---------------------------------------------------------------------------
+/*
+  The faces on the EAS Team page, served from here instead of from Google.
+  db/23-team-photo.sql says why they moved: the page asked lh3 for
+  thirty-seven images at once and most came back as something that was not
+  an image, so the directory drew initials.
+
+  REAL BYTES, NOT A DATA URI, which is the opposite of the chat images next
+  door. The difference is who asks and how often. A chat screenshot is one
+  picture somebody clicked on, fetched with a bearer token the page already
+  has; these are thirty-seven faces drawn by <img src> on every visit to
+  the directory, and an <img> cannot send a header. So this is a normal
+  image response a browser can cache, and the token travels where a browser
+  will put it on an image request: nowhere.
+
+  WHICH MEANS THE GUARD IS THE EMPLOYEE ID ITSELF. These are head-and-
+  shoulders photographs of colleagues, already shared "anyone with the
+  link" in Drive - that is what made them load at all - so this is not
+  loosening anything. It is the same picture at a harder-to-guess address.
+
+  CACHED FOR A DAY. A face changes when somebody sends in a new photograph,
+  which is a thing that happens once. Without this the directory refetches
+  thirty-seven images on every visit and we have rebuilt the problem.
+*/
+app.get('/api/team/photo/:employeeId', async function (req, res) {
+  try {
+    const got = await photos.photoOf(req.params.employeeId);
+    if (!got) return res.status(404).end();
+
+    res.set('Content-Type', got.mime);
+    res.set('Cache-Control', 'private, max-age=86400');
+    res.send(got.bytes);
+  } catch (err) {
+    /*
+      NO JSON ERROR BODY. An <img> that gets {"ok":false} draws a broken
+      icon either way, and the page's own fallback - the second address,
+      then initials - is a better answer than a body nothing will read.
+    */
+    console.error('[api] team photo: ' + err.message);
+    res.status(404).end();
   }
 });
 

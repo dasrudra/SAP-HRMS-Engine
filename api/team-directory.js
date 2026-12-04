@@ -67,6 +67,7 @@
 
 const db = require('./db');
 const roster = require('./roster');
+const photos = require('./photos');
 
 
 /**
@@ -181,10 +182,28 @@ function photoAltUrl(raw) {
  * grouped, headed or counted, and a card under a blank heading looks like a
  * rendering fault rather than a row that needs a cell filled in.
  */
-function person(row) {
+function person(row, stored) {
   const text = function (value) {
     return String(value === null || value === undefined ? '' : value).trim();
   };
+
+  /*
+    A PHOTOGRAPH THIS SYSTEM HOLDS BEATS ONE DRIVE MIGHT SERVE.
+
+    `stored` maps employee id to the Drive id the stored copy came from.
+    A match means our own endpoint can serve it - no request to Google,
+    and no page where four faces out of thirty-seven arrive.
+
+    A MISMATCH FALLS BACK rather than serving the old picture: somebody
+    who changes their photograph in the TEAM tab and re-imports the team
+    would otherwise keep the previous face until the photo import is run
+    again, and the stale one is the worse of the two wrong answers.
+
+    Nobody stored at all - a system where import-photos.js has never been
+    run - gets exactly what it got before, which is why this is additive.
+  */
+  const driveId = photoId(row.photo_file_id);
+  const here = stored && driveId && stored[text(row.employee_id)] === driveId;
 
   return {
     name: text(row.full_name),
@@ -199,8 +218,15 @@ function person(row) {
     phone: text(row.mobile),
     email: text(row.email),
     blood: text(row.blood_group),
-    photo: photoUrl(row.photo_file_id),
-    photoAlt: photoAltUrl(row.photo_file_id),
+    photo: here ? '/api/team/photo/' + encodeURIComponent(text(row.employee_id))
+                : photoUrl(row.photo_file_id),
+    /*
+      The Drive address stays as the second try even for a stored one.
+      If this system ever serves a broken row, the page lands where it
+      used to rather than on initials.
+    */
+    photoAlt: here ? photoUrl(row.photo_file_id)
+                   : photoAltUrl(row.photo_file_id),
     note: text(row.note),
 
     // WHAT TO PRINT BESIDE A DESIGNATION: everybody's module, the
@@ -237,11 +263,16 @@ function person(row) {
  * @param  {Array}  names     roster display names, for the drift report
  * @return {Object} { sections, lead, count, filled, drift }
  */
-function shape(rows, sections, names) {
+function shape(rows, sections, names, stored) {
   const all = (rows || []).filter(function (row) {
     return String(row.full_name === null || row.full_name === undefined ?
                   '' : row.full_name).trim() !== '';
-  }).map(person);
+  /*
+    NOT .map(person). Array.map hands the callback (element, index, array),
+    so person would have received the row's INDEX as `stored` - a number,
+    which reads as "nothing is stored" by accident rather than on purpose.
+  */
+  }).map(function (row) { return person(row, stored); });
 
   /*
     AN EMPTY DIRECTORY IS AN ANSWER, NOT AN ERROR. Team.gs returns an empty
@@ -426,7 +457,18 @@ async function read(minutes) {
   const rows = await db.query(DIRECTORY_SQL, [String(minutes || 8)]);
   const sections = await roster.loadSections();
   const names = await rosterNames();
-  return shape(rows, sections, names);
+  /*
+    WHICH PHOTOGRAPHS THIS SYSTEM HOLDS, as one small query rather than a
+    join - team_photo carries a megabyte or two of image data and this
+    wants one boolean per person. Wrapped, because a directory that will
+    not draw because the photo table is missing would be a worse failure
+    than a directory of initials; a system that has not run
+    db/23-team-photo.sql yet gets exactly what it got before.
+  */
+  let stored = null;
+  try { stored = await photos.storedIds(); }
+  catch (err) { console.error('  team_photo: ' + err.message); }
+  return shape(rows, sections, names, stored);
 }
 
 
