@@ -140,6 +140,7 @@ async function main() {
   const employeeId = String(process.argv[2] || '').trim();
   const makeAdmin  = process.argv.indexOf('--admin') !== -1;
   const makeMaster = process.argv.indexOf('--master') !== -1;
+  const makeUser   = process.argv.indexOf('--user') !== -1;
 
   /*
     --master EXISTS BECAUSE OF A BAD AFTERNOON, and the comment is worth
@@ -156,9 +157,9 @@ async function main() {
     recovery tool. The import can no longer do that, and this can now put
     the role back if anything else ever does.
   */
-  if (makeAdmin && makeMaster) {
+  if ([makeAdmin, makeMaster, makeUser].filter(Boolean).length > 1) {
     console.error('');
-    console.error('  Pick one of --admin and --master, not both.');
+    console.error('  Pick one of --user, --admin and --master, not more.');
     console.error('');
     process.exit(1);
   }
@@ -166,10 +167,12 @@ async function main() {
   if (!employeeId) {
     console.error('');
     console.error('  Usage:  node set-password.js <employee_id> ' +
-                  '[--admin | --master]');
+                  '[--user | --admin | --master]');
     console.error('  Example: node set-password.js 20990001 --admin');
     console.error('');
-    console.error('  No flag  USER    reads the portal and the dashboard');
+    console.error('  No flag          keeps the role the account already');
+    console.error('                   has, and a NEW account becomes USER');
+    console.error('  --user   USER    reads the portal and the dashboard');
     console.error('  --admin  ADMIN   also archives, answers the inbox and');
     console.error('                   sees the maintenance notices');
     console.error('  --master MASTER  also the Master screen: uploads,');
@@ -196,14 +199,37 @@ async function main() {
   const existing = await db.query(
     'SELECT role FROM account WHERE employee_id = $1', [employeeId]);
 
+  /*
+    NO FLAG, ON AN ACCOUNT THAT EXISTS, MEANS LEAVE THE ROLE ALONE.
+
+    It used to mean USER, which quietly made this a demotion tool. The
+    MASTER of this system forgot his password, ran this to set a new one -
+    which is exactly what it is for - and signed back in as a viewer, with
+    the Master screen gone and nothing on the screen saying why. He then
+    spent an evening looking for the bug in the page.
+
+    The role line below did print '(was MASTER)'. One line, directly above
+    a password prompt, which is not where anybody is looking.
+
+    SETTING A PASSWORD IS NOT A STATEMENT ABOUT A ROLE. Asking for a role
+    is, so --user still demotes, and now it is the only thing that does. A
+    NEW account with no flag is still USER: there is no existing role to
+    keep, and USER is the right thing to assume.
+  */
+  const asked = makeMaster ? 'MASTER'
+              : makeAdmin ? 'ADMIN'
+              : makeUser ? 'USER'
+              : '';
+  const role = asked || (existing.length ? existing[0].role : 'USER');
+
   console.log('');
   console.log('  Setting a password for: ' + who[0].full_name +
               '  (' + employeeId + ')');
-  console.log('  Role:                   ' +
-              (makeMaster ? 'MASTER' : makeAdmin ? 'ADMIN' : 'USER') +
-              (existing.length && existing[0].role !==
-                 (makeMaster ? 'MASTER' : makeAdmin ? 'ADMIN' : 'USER')
-                ? '   (was ' + existing[0].role + ')' : ''));
+  console.log('  Role:                   ' + role +
+              (!existing.length ? ''
+                : existing[0].role !== role
+                  ? '   (WAS ' + existing[0].role + ' - this is a change)'
+                  : '   (unchanged)'));
   console.log('  Account:                ' +
               (existing.length ? 'exists - will be UPDATED' : 'will be created'));
   console.log('');
@@ -222,7 +248,6 @@ async function main() {
   }
 
   const hash = hashPassword(first);
-  const role = makeMaster ? 'MASTER' : makeAdmin ? 'ADMIN' : 'USER';
 
   /*
     ON CONFLICT DO UPDATE - one statement that inserts or updates, often
