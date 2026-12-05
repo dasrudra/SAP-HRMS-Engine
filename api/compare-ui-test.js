@@ -451,6 +451,142 @@ async function main() {
 
   const trend = await chartFor(p, 'chartTrend');
   check('the trend is drawn too', Boolean(trend));
+
+  /*
+    THE TARGET LINE IS ACTUALLY ON THE CHART, not merely configured.
+
+    Everything else here reads options.plugins.targetLine, which says what
+    was ASKED FOR. The plugin is what decides whether anything is drawn,
+    and it had been drawing nothing on this chart for as long as it has
+    existed: it reads `opts.scaleId`, this call passed `axis`, so it
+    looked up a scale named 'y' - which a two-axis chart does not have -
+    found undefined and returned. No line, no badge, no error. The 90%
+    target was simply absent from the one chart in the system whose whole
+    subject is performance against it.
+
+    targetLinePlugin records where it put the badge, and its own comment
+    says that recording is for the test that checks the placement. There
+    was no such test. This is it.
+
+    DRIVEN AGAINST THE PLUGIN DIRECTLY, and that is not a dodge.
+
+    This sandbox has no route to cdnjs, so provideChartJs installs a stub
+    Chart - and a stub runs no plugins, so reading $targetBadge off a
+    rendered chart would report "nothing drawn" here no matter what the
+    code said, and would only ever be a real check on a machine with the
+    library. A check that cannot fail where it runs is not a check.
+
+    So the plugin is handed THE PAGE'S OWN targetLine options - read back
+    out of the chart config the page just built, not retyped here - along
+    with a chart shaped like this one. If the options name something the
+    plugin does not read, it draws nothing and this fails, with or without
+    Chart.js.
+  */
+  const badge = await p.evaluate(function () {  // eslint-disable-line
+    const C = window.kpiCharts;
+    const chart = (window.__charts || {}).chartTrend;
+    if (!C || !chart) return null;
+
+    /* drawChart's hook above records the CONFIG, not a Chart instance. */
+    const config = chart.config || chart;
+    const opts = ((config.options || {}).plugins || {}).targetLine;
+    const scaleIds = Object.keys((config.options || {}).scales || {});
+    if (!opts) return null;
+
+    /* Every call the plugin makes on a 2d context, and nothing else. */
+    const ctx = {
+      save: function () {}, restore: function () {},
+      beginPath: function () {}, moveTo: function () {}, lineTo: function () {},
+      stroke: function () {}, fill: function () {}, closePath: function () {},
+      fillText: function () {}, arc: function () {}, rect: function () {},
+      roundRect: function () {}, quadraticCurveTo: function () {},
+      measureText: function (t) { return { width: String(t).length * 6 }; }
+    };
+
+    const scales = {};
+    scaleIds.forEach(function (id) {
+      scales[id] = {
+        min: 89.5, max: 100.4,
+        position: id === 'yRate' ? 'right' : (id === 'x' ? 'bottom' : 'left'),
+        right: id === 'yRate' ? 520 : 60,
+        getPixelForValue: function () { return 150; }
+      };
+    });
+
+    const fake = { scales: scales, ctx: ctx, width: 640,
+                   chartArea: { left: 60, right: 500, top: 10, bottom: 300 } };
+    C.targetLinePlugin.afterDatasetsDraw(fake, {}, opts);
+    return fake.$targetBadge || null;
+  });
+
+  check('THE TARGET LINE AND ITS BADGE ARE DRAWN, not just configured',
+        badge !== null,
+        badge === null ? 'the plugin drew nothing for these options' : 'drawn');
+  check('  and the badge clears the right-hand rate axis',
+        Boolean(badge) && badge.x >= badge.axisRight,
+        badge && ('badge at ' + Math.round(badge.x) +
+                  ', axis ends ' + Math.round(badge.axisRight)));
+
+  /*
+    AND THE RATE AXIS WEARS A PER CENT SIGN. Bare 98, 96, 94 down the
+    right of a chart counting tickets on the left can be read as hundreds
+    of tickets. App.html gives this axis a callback for that reason.
+  */
+  /*
+    AND PINNED TO THE AXIS THE RATE IS DRAWN AGAINST.
+
+    Named as a literal this would pass while pointing at the wrong scale -
+    the plugin draws happily against yVolume, just at a height that means
+    nothing, since 90 is inside a count that runs to 3,500. So it is
+    checked as a RELATIONSHIP: whichever axis carries the success-rate
+    dataset is the axis the target has to sit on, and neither name is
+    written out here.
+  */
+  check('THE TARGET SITS ON THE SAME AXIS AS THE RATE IT IS A TARGET FOR',
+        await p.evaluate(function () {
+          const c = (window.__charts || {}).chartTrend;
+          if (!c) return false;
+          const rate = (c.data.datasets || []).filter(function (d) {
+            return d.type === 'line';
+          })[0];
+          const pinned = ((c.options.plugins || {}).targetLine || {}).scaleId;
+          return Boolean(rate) && Boolean(pinned) && rate.yAxisID === pinned;
+        }),
+        await p.evaluate(function () {
+          const c = (window.__charts || {}).chartTrend;
+          const rate = ((c || {}).data.datasets || []).filter(function (d) {
+            return d.type === 'line';
+          })[0];
+          return 'rate on ' + ((rate || {}).yAxisID || '?') + ', target on ' +
+                 (((c || {}).options.plugins.targetLine || {}).scaleId || '?');
+        }));
+
+  /*
+    AND THE PLUGIN IS ACTUALLY ON THIS CHART.
+
+    The check above drives targetLinePlugin by hand, which is what makes
+    it work without Chart.js - and what makes it blind to the plugin being
+    taken off the chart altogether. Deleting it from the config left that
+    check passing and the chart bare. One line closes it.
+  */
+  check('and targetLinePlugin is attached to the chart that needs it',
+        await p.evaluate(function () {
+          const c = (window.__charts || {}).chartTrend;
+          const list = (c && c.plugins) || [];
+          return list.indexOf(window.kpiCharts.targetLinePlugin) !== -1;
+        }),
+        await p.evaluate(function () {
+          const c = (window.__charts || {}).chartTrend;
+          return ((c && c.plugins) || []).length + ' plugin(s) on the chart';
+        }));
+
+  check('the rate axis is labelled as a percentage',
+        await p.evaluate(function () {
+          const c = (window.__charts || {}).chartTrend;
+          const ticks = c && c.options.scales.yRate.ticks;
+          return Boolean(ticks && typeof ticks.callback === 'function' &&
+                         String(ticks.callback(98)) === '98%');
+        }));
   /*
     EVERY MONTH THERE IS - which on a real database is every month of
     uploaded tickets, not the three this fixture wrote. Counted against

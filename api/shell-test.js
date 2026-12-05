@@ -559,6 +559,88 @@ async function main() {
           return el.classList.contains('is-admin') &&
                  el.classList.contains('is-master');
         }));
+  /*
+    THE THREE CONTROLS THE DASHBOARD BAR WAS MISSING.
+
+    Index.html's top bar carries a presence dot, an Away button and Back.
+    This shell had none of them: presence was genuinely not ported when it
+    was written, and Back was dropped on the reasoning that the browser's
+    own Back does the job now that every screen is a page.
+
+    Presence is ported - the portal bar has had it for weeks - so the
+    dashboard was the one place in the system that could not tell you
+    whether you were showing as away. Index.html's own comment is the
+    argument: both shells carry it because whichever one you are looking
+    at is the one that has to tell you the truth about yourself.
+  */
+  check('THE PRESENCE DOT IS IN THE BAR and says you are at your desk',
+        await p.evaluate(function () {
+          const dot = document.getElementById('presDot');
+          return Boolean(dot) && !dot.hidden &&
+                 dot.getAttribute('data-state') === 'ACTIVE';
+        }),
+        await p.evaluate(function () {
+          const d = document.getElementById('presDot');
+          return d ? (d.hidden ? 'hidden' : d.getAttribute('data-state'))
+                   : 'not there';
+        }));
+  check('the Away button is there, and reads Away while you are at the desk',
+        (await p.textContent('#awayBtn')).trim() === 'Away' &&
+        await p.isVisible('#awayBtn'));
+
+  await p.click('#awayBtn');
+  await p.waitForTimeout(150);
+  /*
+    THE BUTTON SAYS WHAT IT WILL DO, so once you are away it reads Back.
+    Reading 'Away' while away is the one wording that cannot be acted on.
+  */
+  check('PRESSING IT TURNS THE DOT AWAY and the button reads Back',
+        await p.evaluate(function () {
+          return document.getElementById('presDot')
+                   .getAttribute('data-state') === 'AWAY' &&
+                 document.getElementById('awayBtn').textContent.trim() ===
+                   'Back';
+        }),
+        await p.textContent('#awayBtn'));
+  check('  and it is marked pressed, so a screen reader says so too',
+        (await p.getAttribute('#awayBtn', 'aria-pressed')) === 'true');
+
+  await p.click('#awayBtn');
+  await p.waitForTimeout(150);
+  check('and pressing it again comes back to the desk',
+        await p.evaluate(function () {
+          return document.getElementById('presDot')
+                   .getAttribute('data-state') === 'ACTIVE' &&
+                 document.getElementById('awayBtn').textContent.trim() ===
+                   'Away';
+        }));
+
+  /*
+    BACK IS NOT THERE WHEN THERE IS NOWHERE TO GO. This page was opened
+    directly, so the previous history entry is not one of these screens and
+    pressing Back would leave the system - which is worse than no button.
+  */
+  check('BACK IS ABSENT when you arrived here directly',
+        await p.isHidden('#backBtn'));
+
+  /*
+    AND IT IS THERE WHEN THERE IS SOMEWHERE TO GO, which is the half that
+    makes the check above mean anything. Absent-when-there-is-nowhere
+    passes just as well when the button is broken and never appears at
+    all, so both directions are driven: navigate from one screen to
+    another, and Back arrives naming the one just left.
+  */
+  await p.click('.nav-item[data-href="kpi1.html"]');
+  await p.waitForSelector('#page:not([hidden])', { timeout: 20000 });
+  await p.waitForTimeout(250);
+  check('BACK ARRIVES once one screen has been left for another',
+        await p.isVisible('#backBtn'));
+  check('  and it says where it goes, before it is pressed',
+        (await p.getAttribute('#backBtn', 'title')) === 'Back to Data Uploads',
+        await p.getAttribute('#backBtn', 'title'));
+
+  await open(p, 'uploads.html', 'MASTER');
+
   check('the top bar names the screen',
         (await p.textContent('#viewLabel')) === 'Data Uploads',
         await p.textContent('#viewLabel'));
@@ -1178,8 +1260,20 @@ async function main() {
     file a page expects and the server does not serve, which is how a
     screen quietly loses its stylesheet.
   */
+  /*
+    AND A 401 ON THE PRESENCE BEAT, for a reason that is this file's own
+    doing rather than the server's. Several blocks above hand signedIn() a
+    token that was never real - 'TOKEN-THE-BOOT-USED' - precisely to prove
+    the shell sends the boot's token and not whatever is in storage. The
+    shell now also ticks presence with that token, and the server is right
+    to refuse it.
+
+    Narrow on purpose: this forgives 401 on that one path. A 404 there -
+    the route gone - still fails, which is what this check is for.
+  */
   const unexpected = badRequests.filter(function (r) {
-    return !/cdnjs\.cloudflare\.com/.test(r);
+    return !/cdnjs\.cloudflare\.com/.test(r) &&
+           !/^401 .*\/api\/presence\/tick$/.test(r);
   });
   check('every file the shell asked for was served',
         unexpected.length === 0, unexpected.slice(0, 4).join(' | '));

@@ -2574,6 +2574,20 @@
       inset 0 1px 0 rgba(255, 255, 255, .11);
     font-family: inherit; cursor: pointer; position: relative; overflow: hidden;
     transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease;
+    /*
+      THE CARD IS AN ANCHOR HERE AND WAS A BUTTON IN App.html.
+
+      It had to change: the archive control sits beside it, and a button
+      nested inside a button is invalid markup. An anchor also gains what
+      the original could not do - middle-click and "open in new tab" on a
+      document.
+
+      What came with it was the browser's own link styling, so every
+      title on the Learnings grid drew with a blue underline through it.
+      font-family and cursor above are the matching resets for a button;
+      these two are the ones an anchor needs, and they were missed.
+    */
+    text-decoration: none; color: inherit;
   }
   /* The accent, as a hairline along the top edge rather than a block of it. */
   .lrn-card::before {

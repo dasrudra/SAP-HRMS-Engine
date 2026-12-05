@@ -1147,16 +1147,37 @@
         labels: labels,
         datasets: [
           {
+            /*
+              ORANGE, AND THE BARS BLUE. App.html draws this one with
+              TREND_LINE '#eb6834' for the rate and TREND_BAR '#2a78d6'
+              solid for the volume, which is C.SERIES[1] and C.SERIES[0] -
+              the same two colours, named from the shared palette so there
+              is one place they live.
+
+              Both were blue here, the line on SERIES[0] and the bars on a
+              16% wash of it, so the chart carried one colour at two
+              strengths. On a plot with a scale down each side that is the
+              one thing it cannot do: nothing said which axis to read
+              either series against, and the bars were too faint to be the
+              ground the line is read over.
+            */
             type: 'line',
             label: 'Success rate',
             data: rates,
             yAxisID: 'yRate',
-            borderColor: C.SERIES[0],
-            backgroundColor: C.SERIES[0],
-            borderWidth: 2,
-            tension: 0.25,
-            pointRadius: 3,
-            pointHoverRadius: 5,
+            borderColor: C.SERIES[1],
+            backgroundColor: C.SERIES[1],
+            borderWidth: 2.5,
+            /* A monthly rate is a discrete reading, not a curve through
+               the months between. App.html: tension 0. */
+            tension: 0,
+            pointRadius: 4,
+            pointHoverRadius: 7,
+            pointBackgroundColor: C.SERIES[1],
+            /* A 2px surface ring keeps a point legible where it crosses a
+               bar. */
+            pointBorderColor: '#ffffff',
+            pointBorderWidth: 2,
             spanGaps: true,
             order: 0
           },
@@ -1164,39 +1185,87 @@
             label: volumeLabel,
             data: volume,
             yAxisID: 'yVolume',
-            backgroundColor: 'rgba(42,120,214,.16)',
+            backgroundColor: C.SERIES[0],
             order: 1
-          }, C.BAR, { maxBarThickness: 34 })
+            /*
+              Wider than the shared cap of 38. This chart runs the full
+              width with twelve months spread across it, and the bars are
+              the quiet ground the rate line is read against - too thin and
+              there is nothing for the line to sit on. App.html: 48.
+            */
+          }, C.BAR, { maxBarThickness: 48 })
         ]
       },
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        layout: { padding: { top: 22, right: 92 } },
+        /* Room on the right for the target badge AND the rate axis. */
+        layout: { padding: { top: 18, right: 104 } },
+        /* One tooltip for the month, carrying both series - the question
+           is always "how many, and at what rate", not one of the two. */
+        interaction: { mode: 'index', intersect: false },
         scales: {
-          yRate: Object.assign({ position: 'right', min: floor, max: 100.4 },
-                               C.gridStyle()),
-          yVolume: Object.assign({ position: 'left', beginAtZero: true },
-                                 C.gridStyle(), { grid: { display: false } }),
+          /*
+            THE RATE AXIS WEARS THE RATE'S COLOUR AND ITS PER CENT SIGN.
+
+            Grey ticks reading 98, 96, 94 down the right of a chart whose
+            left axis counts tickets are ambiguous on sight: they could be
+            hundreds of tickets. Orange, and with the sign, they can only
+            be the rate. App.html does both.
+
+            No grid of its own either. Two sets of horizontal lines across
+            one plot is noise, and the left axis already has them.
+          */
+          yRate: Object.assign({}, C.gridStyle(), {
+            position: 'right',
+            min: floor,
+            max: 100.4,
+            grid: { drawOnChartArea: false },
+            ticks: { color: C.SERIES[1], font: C.AXIS_FONT, padding: 6,
+                     callback: function (v) { return v + '%'; } }
+          }),
+          /* Volume on the left, from zero - a count must never be
+             truncated - and titled, so the bars name themselves. */
+          yVolume: Object.assign({
+            position: 'left',
+            beginAtZero: true,
+            title: { display: true, text: volumeLabel,
+                     color: C.SERIES[0], font: { size: 11, weight: '600' } }
+          }, C.gridStyle()),
           x: C.categoryAxis()
         },
         plugins: {
           legend: {
             position: 'bottom',
-            labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true,
+            labels: { boxWidth: 9, boxHeight: 9, usePointStyle: true,
                       padding: 16, pointStyle: 'circle', color: '#5a6b7d',
                       font: C.AXIS_FONT }
           },
-          tooltip: C.tooltipStyle({
+          tooltip: Object.assign(C.tooltipStyle({
             label: function (item) {
               return item.dataset.yAxisID === 'yRate'
                 ? 'Success rate: ' + (item.raw === null ? 'no data'
                                                         : fmt(item.raw) + '%')
                 : volumeLabel + ': ' + count(item.raw);
             }
-          }),
+          }), { displayColors: true, usePointStyle: true }),
+          /*
+            scaleId, NOT axis - AND THAT ONE WORD COST THE WHOLE TARGET.
+
+            targetLinePlugin reads `opts.scaleId || 'y'`. Written `axis`
+            the plugin looked for a scale called 'y', this chart has
+            'yRate' and 'yVolume', the lookup came back undefined and the
+            plugin returned without drawing. No line, no badge, no error -
+            the 90% target simply was not on the chart, and the only way to
+            notice was to know it should have been.
+
+            Drawn in the LINE's colour, not the usual navy. On a two-scale
+            plot a neutral rule reads as if it belonged to the left axis -
+            a volume threshold at 1,050 tickets, which it is not. Wearing
+            the rate's colour it can only be read against the rate.
+          */
           targetLine: { value: c.target, label: 'Target ' + c.target + '%',
-                        axis: 'yRate' },
+                        scaleId: 'yRate', color: C.SERIES[1] },
           valueLabels: { enabled: false }
         }
       },

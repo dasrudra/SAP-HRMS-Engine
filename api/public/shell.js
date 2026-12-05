@@ -269,21 +269,41 @@
 
 
   /*
-    THE TOP BAR, from Index.html lines 333-369, minus two things - and for
-    stated reasons rather than by accident:
+    THE TOP BAR, from Index.html lines 333-369.
 
-      the in-app Back button, because the browser's Back now does that job
-        (see the note at the top of this file);
-      the presence dot and the Away button, because presence - Presence.gs,
-        paintPresenceSelf, the portal's own bar - is not ported yet. Half a
-        presence indicator is worse than none: a dot reading OFFLINE because
-        nothing updates it is a lie about a colleague.
+    It used to leave out three of those controls - the presence dot, the
+    Away button and Back - and the note here said why: presence was not
+    ported, and the browser's Back does the job the in-app one did.
+
+    The first half of that stopped being true. Presence IS ported - the
+    portal bar has had the dot and the Away button for weeks, and
+    /api/presence/tick has been answering them. So the dashboard was the
+    only place in the system that could not tell you whether you were
+    showing as at your desk, which is exactly the split Index.html's own
+    comment warns about: "Both shells carry it for the same reason both
+    carry Back: whichever one you happen to be looking at is the one that
+    has to tell you the truth about yourself."
+
+    The second half is still true and the button is here anyway. Each
+    screen is its own page now, so Back IS the browser's Back - this one
+    calls history.back(). What it adds is what the original added: it says
+    where Back goes before you press it, and it is not there at all when
+    there is nowhere to go.
   */
   function topbarHtml(o) {
     return '<header class="topbar">' +
       '<div class="topbar-left">' +
         '<span class="topbar-label">SIGNED IN:</span>' +
         '<strong id="operatorName">\u2014</strong>' +
+        '<span class="pres-dot" id="presDot" data-state="OFFLINE" hidden>' +
+        '</span>' +
+        '<button class="back-btn" id="backBtn" type="button" hidden>' +
+          '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" ' +
+               'stroke="currentColor" stroke-width="2" ' +
+               'stroke-linecap="round" stroke-linejoin="round" ' +
+               'aria-hidden="true"><path d="M10 3L5 8l5 5"/></svg>' +
+          'Back' +
+        '</button>' +
       '</div>' +
       '<div class="topbar-right">' +
         '<span id="viewLabel">' + escapeHtml(labelOf(o.view)) + '</span>' +
@@ -291,6 +311,8 @@
         '<span class="dot" id="liveDot"></span>' +
         '<span class="live-text" id="liveText">Live</span>' +
         '<span class="badge" id="roleBadge">VIEWER</span>' +
+        '<button class="away-btn" id="awayBtn" type="button" hidden ' +
+                'aria-pressed="false">Away</button>' +
         '<button class="signout-btn" id="signOut" type="button" ' +
                 'title="Sign out">Sign out</button>' +
       '</div>' +
@@ -298,7 +320,150 @@
   }
 
 
+  // =======================================================================
+  // BACK
+  // =======================================================================
+  /*
+    WHERE BACK GOES, AND WHETHER THERE IS A BACK AT ALL.
+
+    The portal keeps state.trail because its screens are views on one page.
+    Here they are files, so the history stack already holds the trail and
+    history.back() walks it. The only thing worth working out is whether
+    the previous entry is one of OUR screens: arriving by bookmark, by a
+    typed address or from another site, Back would leave the system, and a
+    button that quietly throws you out of the app is worse than no button.
+
+    document.referrer answers it. Same origin and a path this shell knows
+    means the last page was one of these screens.
+  */
+  function backTarget() {
+    const from = document.referrer;
+    if (!from || from.indexOf(location.origin + '/') !== 0) return null;
+    const path = from.slice(location.origin.length).split(/[?#]/)[0];
+    if (path === location.pathname) return null;
+    const file = path.replace(/^\//, '');
+    const screen = SCREENS.filter(function (s) { return s.href === file; })[0];
+    return screen ? screen.label : null;
+  }
+
+
+  function paintBack() {
+    const el = byId('backBtn');
+    if (!el) return;
+    const label = backTarget();
+    el.hidden = !label;
+    el.title = label ? 'Back to ' + label : 'Back';
+  }
+
+
+  // =======================================================================
+  // PRESENCE - the dot beside your name, and the Away button
+  // =======================================================================
+  /*
+    Ported from paintPresenceSelf and toggleAway in App.html. The server
+    side already exists; this is the half of it the dashboard was missing.
+
+    AWAY DOES NOT SURVIVE THE PAGE. App.html says so and means it: away is
+    a statement about right now, made by pressing a button, and a stale one
+    left over from yesterday is a lie about a colleague. Each page load
+    starts at the desk.
+  */
+  const PRESENCE_EVERY_MS = 60000;
+  let presenceAway = false;
+  let presenceTimer = null;
+
+
+  function paintPresence() {
+    const dot = byId('presDot');
+    if (dot) {
+      dot.hidden = false;
+      dot.setAttribute('data-state', presenceAway ? 'AWAY' : 'ACTIVE');
+      dot.setAttribute('title', presenceAway
+        ? 'Away from their desk'
+        : 'At your desk - press Away to change it');
+    }
+    const button = byId('awayBtn');
+    if (button) {
+      button.hidden = false;
+      /*
+        THE BUTTON SAYS WHAT IT WILL DO, not what the state is. Reading
+        "Away" while you are away is the one wording that cannot be acted
+        on. Same rule as the portal's.
+      */
+      button.textContent = presenceAway ? 'Back' : 'Away';
+      button.setAttribute('aria-pressed', presenceAway ? 'true' : 'false');
+      button.setAttribute('title', presenceAway
+        ? 'You are showing as away. Press to show as at your desk.'
+        : 'Press to show as away from your desk.');
+    }
+  }
+
+
+  /*
+    THE TOKEN THE BOOT WAS MADE WITH, for the reason loadBadge gives at
+    length further down: a boot is a round trip, and anything that
+    replaces the token while it is in flight leaves this about to send one
+    that disagrees with the role it was just handed. Held here because the
+    interval outlives the call that started it.
+  */
+  let presenceToken = '';
+
+
+  function presenceTick() {
+    const token = presenceToken || tokenFromStore();
+    if (!token) return;
+    fetch('/api/presence/tick', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ away: presenceAway })
+    }).catch(function () { /* a missed beat is not worth a notice */ });
+  }
+
+
+  function startPresence(token) {
+    presenceToken = token || '';
+    paintPresence();
+    presenceTick();
+    clearInterval(presenceTimer);
+    presenceTimer = setInterval(presenceTick, PRESENCE_EVERY_MS);
+  }
+
+
+  function toggleAway() {
+    presenceAway = !presenceAway;
+    paintPresence();
+    presenceTick();
+  }
+
+
+  function stopPresence() {
+    clearInterval(presenceTimer);
+    presenceTimer = null;
+    presenceAway = false;
+    /* Dropped with the beat. A token kept past sign-out is one a later
+       tick could still send. */
+    presenceToken = '';
+    const dot = byId('presDot');
+    if (dot) dot.hidden = true;
+    const button = byId('awayBtn');
+    if (button) button.hidden = true;
+  }
+
+
   function wire(app) {
+    /*
+      BOUND HERE AND NOT IN signedIn(), because mount() runs once and
+      signedIn() can run again - a password change re-boots the shell -
+      and a second addEventListener on the same button would send two
+      presence ticks per press and toggle Away straight back again.
+    */
+    const back = app.querySelector('#backBtn');
+    if (back) back.addEventListener('click', function () { history.back(); });
+
+    const away = app.querySelector('#awayBtn');
+    if (away) away.addEventListener('click', toggleAway);
+
     app.querySelector('.nav').addEventListener('click', function (e) {
       const button = e.target.closest ? e.target.closest('.nav-item') : null;
       if (!button) return;
@@ -376,6 +541,15 @@
       badge.classList.toggle('is-admin', isAdmin);
       badge.classList.toggle('is-master', isMaster);
     }
+
+    /*
+      The dot, the Away button and Back travel with the sign-in, exactly as
+      they do in App.html - where the same three ids are hidden again on
+      Sign out, in one list, for the same reason: none of them means
+      anything to somebody who is not signed in.
+    */
+    paintBack();
+    startPresence(b.token || tokenFromStore());
 
     /*
       SCOPED TO THE SIDEBAR. The page has data-admin-only elements of its
@@ -635,6 +809,16 @@
   function signedOut() {
     const app = byId('appRoot');
     if (app) app.hidden = true;
+    /*
+      THE TICKING STOPS TOO, not just the dot. Left running it would go on
+      posting /api/presence/tick with a token that is no longer anybody's,
+      which is a 401 a minute for as long as the tab is open - and, while
+      the token is still inside its hour, a colleague showing as at their
+      desk after they signed out.
+    */
+    stopPresence();
+    const back = byId('backBtn');
+    if (back) back.hidden = true;
   }
 
 
