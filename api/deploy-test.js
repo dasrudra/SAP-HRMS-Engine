@@ -51,6 +51,41 @@ function check(name, ok, detail) {
 }
 
 
+/**
+ * A POST with the Host and Origin headers set by hand.
+ *
+ * Both are forged deliberately: the whole question is what this server does
+ * when a page served from an address OTHER than localhost posts back to it,
+ * and there is no other way to ask that from one machine.
+ */
+function post(host, origin, path) {
+  return new Promise(function (resolve, reject) {
+    const body = JSON.stringify({ employeeId: '00000000', password: 'no' });
+    const headers = {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(body),
+      'Host': host
+    };
+    if (origin) headers.Origin = origin;
+
+    const req = http.request({
+      host: '127.0.0.1', port: Number(process.env.PORT || 3000),
+      method: 'POST', path: path || '/api/login', headers: headers,
+      timeout: 10000
+    }, function (res) {
+      res.resume();
+      res.on('end', function () {
+        resolve({ code: res.statusCode,
+                  acao: res.headers['access-control-allow-origin'] || '' });
+      });
+    });
+    req.on('timeout', function () { req.destroy(); reject(new Error('timeout')); });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+
 /** A GET that does NOT follow redirects - the redirect is the subject. */
 function get(url) {
   return new Promise(function (resolve, reject) {
@@ -205,6 +240,63 @@ async function main() {
         vendor.WANTED.some(function (w) {
           return /\/ajax\/libs\/Chart\.js\/4\.4\.1\//.test(w.url);
         }));
+
+  // =======================================================================
+  console.log('');
+  console.log('  Signing in from an address that is not localhost');
+  // =======================================================================
+  /*
+    THE BUG THIS SECTION EXISTS FOR.
+
+    ALLOWED_ORIGINS named localhost and the Blogger site. A browser sends no
+    Origin when it navigates to a page, but DOES send one on a POST back to
+    the page's own address - so on the machine other people reach by name,
+    the screen loaded and the sign-in answered 500. Not 403: 500, because
+    the refusal was thrown as an Error and express turns that into a fault
+    of the server's own.
+
+    Every colleague would have seen the system come up and then break on
+    the first thing they did. It passed every suite, because every suite
+    reaches it at localhost, which was on the list.
+
+    400 below is the right answer: the credentials are deliberately wrong.
+    The subject is that it is not 500 and that the header comes back.
+  */
+  const own = await post('tvl-eas-0004:3000', 'http://tvl-eas-0004:3000');
+  check('A PAGE POSTING BACK TO THE ADDRESS IT CAME FROM IS NOT A 500',
+        own.code !== 500, String(own.code));
+  check('  and it is answered normally - here, bad credentials',
+        own.code === 400, String(own.code));
+  check('  and the browser is told that origin may read the answer',
+        own.acao === 'http://tvl-eas-0004:3000', own.acao || '(none)');
+
+  const byNumber = await post('10.206.15.127:3000', 'http://10.206.15.127:3000');
+  check('the same holds for a bare IP address',
+        byNumber.code === 400 && byNumber.acao === 'http://10.206.15.127:3000',
+        String(byNumber.code) + ' ' + (byNumber.acao || '(none)'));
+
+  /*
+    AND THE PORT IS PART OF IT. http://host:3000 and http://host:4000 are
+    different origins to a browser, so matching on the name alone would
+    quietly let a different service on the same machine through.
+  */
+  const otherPort = await post('tvl-eas-0004:3000', 'http://tvl-eas-0004:4000');
+  check('THE PORT COUNTS - another port on this machine is a stranger',
+        otherPort.acao === '', otherPort.acao || '(none)');
+
+  const stranger = await post('tvl-eas-0004:3000', 'https://evil.example.com');
+  check('a site nobody allowed gets no permission to read the answer',
+        stranger.acao === '', stranger.acao || '(none)');
+  check('  AND IS STILL NOT REPORTED AS A FAULT OF THIS SERVER',
+        stranger.code !== 500, String(stranger.code));
+
+  const listed = await post('tvl-eas-0004:3000', 'https://tvl-eas.blogspot.com');
+  check('a genuinely different site named in ALLOWED_ORIGINS is let in',
+        listed.acao === 'https://tvl-eas.blogspot.com', listed.acao || '(none)');
+
+  const noOrigin = await post('tvl-eas-0004:3000', '');
+  check('and a request with no Origin at all still works',
+        noOrigin.code === 400, String(noOrigin.code));
 
   // =======================================================================
   console.log('');

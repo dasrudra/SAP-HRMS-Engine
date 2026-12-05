@@ -127,14 +127,74 @@ const ALLOWED = String(process.env.ALLOWED_ORIGINS || '')
   .map(function (s) { return s.trim(); })
   .filter(Boolean);
 
-app.use(cors({
-  origin: function (origin, done) {
-    // No origin: curl, Postman, or the browser's own address bar. Allowed -
-    // these are not cross-site requests and there is no cookie to steal.
-    if (!origin) return done(null, true);
-    if (ALLOWED.indexOf(origin) !== -1) return done(null, true);
-    return done(new Error('Origin not allowed: ' + origin));
+
+/**
+ * Is this request going back to the address it was served from.
+ *
+ * THIS IS THE ONE THAT WAS MISSING, AND IT COST A WORKING SYSTEM.
+ *
+ * A browser sends no Origin header when it NAVIGATES to a page, but it does
+ * send one on a POST even when the POST goes straight back to the page's own
+ * address. So a list of allowed origins that names localhost and nothing
+ * else behaves like this on a machine other people can reach:
+ *
+ *   open http://tvl-eas-0004:3000/kpi1.html   GET, no Origin, works
+ *   sign in on that page                      POST, Origin is
+ *                                             http://tvl-eas-0004:3000,
+ *                                             not in the list, refused
+ *
+ * The page loads and nothing on it works. Every colleague on the floor would
+ * have seen the screen come up and then a bare 500 on sign-in, which reads
+ * as "this system is broken" rather than "that address is not on a list".
+ *
+ * A request whose Origin is the server's own Host is not cross-site at all -
+ * the Same-Origin Policy is not even in play - so it is allowed whatever the
+ * list says, and ALLOWED_ORIGINS goes back to meaning what it is for: OTHER
+ * sites, like the Blogger pages.
+ *
+ * Compared on host AND port, because http://localhost:3000 and
+ * http://localhost:4000 are different origins to a browser and have to be
+ * different origins here.
+ */
+function sameOrigin(origin, host) {
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === String(host).trim().toLowerCase();
+  } catch (e) {
+    return false;
   }
+}
+
+
+/*
+  The request-aware form of cors, because the plain `origin` callback is
+  handed the Origin and nothing else - and the question being asked here is
+  whether the Origin matches THIS request's Host, which needs both.
+*/
+app.use(cors(function (req, done) {
+  const origin = req.headers.origin;
+
+  // No origin: curl, Postman, or the browser's own address bar. Allowed -
+  // these are not cross-site requests and there is no cookie to steal.
+  if (!origin) return done(null, { origin: true });
+
+  // The server's own pages, at whatever address they were opened on.
+  if (sameOrigin(origin, req.headers.host)) return done(null, { origin: true });
+
+  // Another site, named in .env. Today that is the Blogger portal.
+  if (ALLOWED.indexOf(origin) !== -1) return done(null, { origin: true });
+
+  /*
+    REFUSED BY SAYING NOTHING, NOT BY FAILING.
+
+    This used to be `done(new Error(...))`, which express turns into a 500 -
+    so the SERVER reported a fault for something the server did perfectly.
+    Answering with no Access-Control-Allow-Origin header is the refusal the
+    comment above describes: the browser blocks the page from reading the
+    response, says so plainly in its console, and a JSON POST never even
+    gets past the preflight.
+  */
+  return done(null, { origin: false });
 }));
 
 /*
