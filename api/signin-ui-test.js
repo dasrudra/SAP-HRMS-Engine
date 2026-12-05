@@ -285,6 +285,54 @@ async function main() {
           }),
           await page.textContent('#signinWhy'));
 
+    /*
+      THE SENTENCE ITSELF, AND NOT MERELY THAT THERE IS ONE.
+
+      The check above asked only whether the box had something in it. It
+      had: the word 'signed out'. /api/login answers a wrong password with
+      401 and 'wrong employee ID or password', and every page's request()
+      caught 401 before reading the body, threw that sentence away and
+      reported a session ending instead.
+
+      So somebody who mistyped their password was told 'signed out' - which
+      names no cause, suggests no fix, and reads like a fault in the system
+      rather than a typo. It survived this suite because a wrong message is
+      the same length as a right one, and length was all that was asked.
+    */
+    const said = await page.textContent('#signinWhy');
+    check('IT SAYS THE PASSWORD IS WRONG, which is what actually happened',
+          /wrong employee ID or password/i.test(said), said);
+    check('  and NOT "signed out", which is a different thing entirely',
+          !/signed out/i.test(said), said);
+
+    /*
+      AND THE SAME IN THE SEVEN PAGES THIS SUITE DOES NOT DRIVE.
+
+      The sign-in CARD is shared - signin.js builds one card for all eight
+      pages - but each page keeps its own request(), so each page has its
+      own copy of this guard. This suite drives portal.html, so putting the
+      bug back in kpi1.html left it at full marks: proved by doing exactly
+      that.
+
+      Driving all eight here would cost eight more browser runs to assert
+      one line. Reading the line is enough, and it cannot be fooled by a
+      page this suite never opens.
+    */
+    const fs = require('fs');
+    const path = require('path');
+    const pages = ['compare', 'help', 'kpi1', 'kpi2',
+                   'master', 'portal', 'summary', 'uploads'];
+    const unguarded = pages.filter(function (name) {
+      const src = fs.readFileSync(
+        path.join(__dirname, 'public', name + '.html'), 'utf8');
+      const guards = src.match(/if \(res\.status === 401[^)]*\)/g) || [];
+      return guards.length !== 1 ||
+             guards[0].indexOf("path !== '/api/login'") === -1;
+    });
+    check('EVERY PAGE LETS THE SIGN-IN CALL\'S OWN 401 THROUGH',
+          unguarded.length === 0,
+          unguarded.join(', ') || 'all eight');
+
     // =====================================================================
     console.log('');
     console.log('  Enter, once');

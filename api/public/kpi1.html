@@ -378,7 +378,14 @@
     }
 
     const res = await fetch(path, opts);
-    if (res.status === 401) {
+    /*
+      NOT THE SIGN-IN CALL. /api/login answers 401 with 'wrong employee ID
+      or password', and catching it here threw that sentence away and put
+      'signed out' on the card instead - which tells somebody who mistyped
+      their password nothing at all, and reads like a fault in the system
+      rather than a typo. Every OTHER 401 does mean the session has gone.
+    */
+    if (res.status === 401 && path !== '/api/login') {
       signedOut('Your session has ended.');
       throw new Error('signed out');
     }
