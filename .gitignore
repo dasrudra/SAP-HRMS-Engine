@@ -63,6 +63,13 @@ tests/harness/page.html
 # into Apps Script. Same reasoning as the page above: generated, and stale the
 # moment anything is edited.
 preview/
+
+# Written by api/run-on-boot.js --install, and specific to the machine it was
+# written on: it holds that machine's path to the repository and that
+# machine's path to node.exe. Committed, it would be wrong on every other
+# machine while looking authoritative. Regenerate it instead - the command
+# is one line and prints what it wrote.
+api/run-eas.cmd
 .DS_Store
 Thumbs.db
 *.log

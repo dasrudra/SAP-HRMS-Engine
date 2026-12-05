@@ -202,18 +202,33 @@ async function main() {
         (await p.textContent('.page-head h1')).indexOf(
           'KPI 1: Error/Issue Resolution Time') === 0);
   /*
-    THE CDN PATH IS CASE-SENSITIVE, and cdnjs calls the library 'Chart.js'.
-    Written 'chart.js' it 404s, no Chart is defined, and both chart cards
-    render as empty white boxes with their headings still on them - which
-    looks like a screen with no data rather than a screen with no library.
-    Checked against the URL App.html uses, so the two cannot drift.
+    THE LIBRARY IS ASKED OF THIS SERVER, NOT OF THE INTERNET.
+
+    public/vendor if node vendor.js has downloaded it, a 302 to the CDN if
+    it has not. One address in the page either way, so a company network
+    that blocks cdnjs cannot render both chart cards as empty white boxes
+    with their headings still on them - which looks like a screen with no
+    data rather than a screen with no library.
   */
-  check('THE CHART LIBRARY IS ASKED FOR BY THE NAME THE CDN USES',
+  check('the chart library is asked of this system, not of the internet',
         await p.evaluate(function () {
           return Array.prototype.slice.call(document.querySelectorAll('script'))
             .some(function (s) {
-              return /cdnjs\.cloudflare\.com\/ajax\/libs\/Chart\.js\//.test(s.src);
+              return /\/vendor\/chart\.umd\.min\.js$/.test(s.src);
             });
+        }));
+  /*
+    AND THE FALLBACK IS STILL CASE-SENSITIVE. cdnjs calls the library
+    'Chart.js'; written 'chart.js' that address 404s and the redirect leads
+    nowhere. It is one string in vendor.js now instead of four strings in
+    four pages where three could be right and the fourth silently wrong,
+    which is why this reads it from there.
+  */
+  check('THE CDN FALLBACK NAMES THE LIBRARY THE WAY THE CDN DOES',
+        require('./vendor').WANTED.some(function (w) {
+          return w.name === 'chart.umd.min.js' &&
+                 /cdnjs\.cloudflare\.com\/ajax\/libs\/Chart\.js\/4\.4\.1\//
+                   .test(w.url);
         }));
   check('the design system loaded',
         await p.evaluate(function () {

@@ -35,7 +35,13 @@
   whatever the CDN is serving that minute, and "the upload broke and nobody
   changed anything" is not a morning anybody needs.
 -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<!--
+  Asked of this server and not of the internet. It serves the file itself
+  once node vendor.js has downloaded it, and redirects to the CDN until
+  then - so a company network that blocks cdnjs cannot leave a dropped
+  file silently unread. See server.js, at the /vendor/:file route.
+-->
+<script src="vendor/xlsx.full.min.js"></script>
 <script src="upload-parse.js"></script>
 <!--
   THE SHELL: the sidebar, the top bar, and the table of where each screen

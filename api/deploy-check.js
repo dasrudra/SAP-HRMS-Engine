@@ -1,0 +1,679 @@
+/**
+ * deploy-check.js - is this machine actually ready to run TVL-EAS.
+ * ===========================================================================
+ *
+ *     cd api
+ *     node deploy-check.js
+ *
+ * Nothing is changed. It looks at this machine and says, in order, what is
+ * ready and what is not, and for anything that is not it prints the exact
+ * command that fixes it.
+ *
+ * ---------------------------------------------------------------------------
+ * WHY A PROGRAM AND NOT A CHECKLIST
+ * ---------------------------------------------------------------------------
+ *
+ * A checklist says "make sure JWT_SECRET is strong". This says "JWT_SECRET
+ * is still the line from env.example, and here is the command". A checklist
+ * cannot tell the difference and a checklist is never re-read six weeks
+ * later, which is exactly when a machine drifts: a password changes, a
+ * service gets set to Manual, a scheduled task gets deleted by somebody
+ * tidying up.
+ *
+ * Run it before showing this to anybody, and run it again any time the
+ * system is behaving oddly on one machine and fine on another.
+ *
+ * ---------------------------------------------------------------------------
+ * THREE LEVELS, AND THE DIFFERENCE MATTERS
+ * ---------------------------------------------------------------------------
+ *
+ *   STOP   this does not work, or it works and is unsafe. Exit code 1.
+ *   WARN   it works, and something will bite later.
+ *   ok     checked, and fine.
+ *   ..     could not be checked here, and it says why rather than
+ *          claiming a pass. Most of these are the Windows checks seen
+ *          from somewhere that is not Windows.
+ *
+ * NOTHING IS REPORTED AS ok THAT WAS NOT ACTUALLY LOOKED AT. A readiness
+ * tool that guesses is worse than no readiness tool, because it is believed.
+ */
+
+require('dotenv').config();
+
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const { execFileSync } = require('child_process');
+
+const db = require('./db');
+const backup = require('./backup');
+const vendor = require('./vendor');
+
+const WINDOWS = process.platform === 'win32';
+const PORT = Number(process.env.PORT || 3000);
+const HERE = __dirname;
+
+/* The placeholder values env.example ships with. Finding one of these in a
+   real .env means that line was never filled in. */
+const PLACEHOLDERS = [
+  'put-your-postgres-password-here',
+  'run-the-command-above-and-paste-the-result-here'
+];
+
+const results = [];
+let section = '';
+
+
+function head(name) { section = name; results.push({ head: name }); }
+
+function add(level, line, fix) {
+  results.push({ level: level, line: line, fix: fix, section: section });
+}
+
+const ok = (line) => add('ok', line);
+const warn = (line, fix) => add('WARN', line, fix);
+const stop = (line, fix) => add('STOP', line, fix);
+const skip = (line) => add('..', line);
+
+
+/** A command, or '' if it cannot be run. Never throws. */
+function sh(file, args) {
+  try {
+    return String(execFileSync(file, args,
+      { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }));
+  } catch (e) {
+    return '';
+  }
+}
+
+
+/** Whether something is already answering on a port of this machine. */
+function portBusy(port) {
+  return new Promise(function (resolve) {
+    const probe = net.connect({ host: '127.0.0.1', port: port });
+    const done = function (answer) {
+      probe.destroy();
+      resolve(answer);
+    };
+    probe.setTimeout(2000);
+    probe.on('connect', function () { done(true); });
+    probe.on('timeout', function () { done(false); });
+    probe.on('error', function () { done(false); });
+  });
+}
+
+
+function lanAddresses() {
+  const cards = require('os').networkInterfaces();
+  const out = [];
+  Object.keys(cards).forEach(function (card) {
+    (cards[card] || []).forEach(function (n) {
+      if ((n.family === 'IPv4' || n.family === 4) && !n.internal) {
+        out.push({ card: card, address: n.address });
+      }
+    });
+  });
+  return out;
+}
+
+
+// ===========================================================================
+// Node and the files
+// ===========================================================================
+function checkBasics() {
+  head('THIS MACHINE');
+
+  const major = Number(String(process.versions.node).split('.')[0]);
+  if (major >= 18) {
+    ok('Node ' + process.versions.node + ' on ' + process.platform);
+  } else {
+    stop('Node ' + process.versions.node + ' is too old',
+         ['Node 18 or newer is needed. Install the current LTS from',
+          'nodejs.org, then run this again.']);
+  }
+
+  const env = path.join(HERE, '.env');
+  if (!fs.existsSync(env)) {
+    stop('there is no api\\.env, so nothing can start',
+         ['In Terminal 2:',
+          '    copy .env.example .env',
+          'then open .env and fill in the two values it asks for.']);
+    return;
+  }
+  ok('api\\.env is there');
+
+  /*
+    IS THE SECRET IN GIT. The repository is public, so a tracked .env is
+    not a worry about tidiness - it is the database password and the token
+    signing key published on the internet. .gitignore already covers it;
+    this is the check that it is actually working.
+  */
+  const tracked = sh('git', ['-C', HERE, 'ls-files', '--', '.env']).trim();
+  if (tracked) {
+    stop('api\\.env IS TRACKED BY GIT - the secrets are published',
+         ['    git -C . rm --cached api/.env',
+          '    git commit -m "stop tracking api/.env"',
+          'Then change the PostgreSQL password and JWT_SECRET, because',
+          'both have been public and both are in the history.']);
+  } else if (tracked === '' && sh('git', ['-C', HERE, 'rev-parse', '--git-dir'])) {
+    ok('api\\.env is not tracked by git, so the secrets stay on this machine');
+  } else {
+    skip('whether api\\.env is tracked: git did not answer');
+  }
+}
+
+
+// ===========================================================================
+// The database
+// ===========================================================================
+async function checkDatabase() {
+  head('THE DATABASE');
+
+  const where = (process.env.PGHOST || '127.0.0.1') + ':' +
+                (process.env.PGPORT || 5432);
+
+  let rows;
+  try {
+    rows = await db.query(
+      'SELECT version() AS v, current_database() AS d, current_user AS u');
+  } catch (e) {
+    stop('cannot reach PostgreSQL at ' + where + ' - ' + e.message,
+         ['Open pgAdmin. If the server will not connect there either, it is',
+          'not running: Windows key, "services", find postgresql-x64-NN and',
+          'Start it.',
+          'If pgAdmin connects but this does not, the port or the password in',
+          'api\\.env is wrong. In pgAdmin: right-click the server,',
+          'Properties, Connection, and read the port off it.']);
+    return false;
+  }
+
+  const v = String(rows[0].v).split(' ').slice(0, 2).join(' ');
+  ok(v + ' at ' + where + ', database ' + rows[0].d + ', as ' + rows[0].u);
+
+  /*
+    IS THE SCHEMA CURRENT. Named tables rather than a count, because a
+    count cannot say WHICH migration was missed, and "run them all again"
+    is not advice anybody should act on against a live database.
+  */
+  const needed = {
+    'chat_image': 'db\\21-chat-image.sql',
+    'app_setting': 'db\\22-settings.sql',
+    'team_photo': 'db\\23-team-photo.sql'
+  };
+  const have = (await db.query(
+    `SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public'`)).map(function (r) { return r.table_name; });
+
+  const missing = Object.keys(needed).filter(function (t) {
+    return have.indexOf(t) === -1;
+  });
+  if (missing.length) {
+    stop(missing.length + ' table(s) are missing: ' + missing.join(', '),
+         ['In pgAdmin, signed in as postgres: Query Tool, Open File, pick',
+          'each of these in order, F5 after each one:'].concat(
+            missing.map(function (t) { return '    ' + needed[t]; })));
+  } else {
+    ok(have.length + ' tables, and the three newest are all there');
+  }
+
+  // ---- is there anything in it ------------------------------------------
+  const counts = {};
+  for (const table of ['ticket', 'team', 'account', 'learn']) {
+    if (have.indexOf(table) === -1) continue;
+    try {
+      counts[table] = (await db.query(
+        'SELECT count(*)::int AS n FROM ' + table))[0].n;
+    } catch (e) { /* reported by the missing-table check above */ }
+  }
+  const loaded = Object.keys(counts).map(function (t) {
+    return counts[t] + ' ' + t;
+  }).join(', ');
+
+  if (!counts.ticket) {
+    warn('the ticket table is empty' + (loaded ? ' (' + loaded + ')' : ''),
+         ['Nothing is broken, but every KPI screen will read zero. Load the',
+          'data with the importers in api\\ - node import-tickets.js and',
+          'the others - or restore a dump with node backup.js --restore.']);
+  } else {
+    ok(loaded);
+  }
+
+  // ---- is there somebody who can administer it --------------------------
+  if (have.indexOf('account') !== -1) {
+    const masters = (await db.query(
+      "SELECT count(*)::int AS n FROM account WHERE role = 'MASTER'"))[0].n;
+    if (!masters) {
+      stop('no account has the MASTER role',
+           ['Nobody can open the Master screen, change roles, or open sign',
+            '-ups. Promote yourself in pgAdmin:',
+            "    UPDATE account SET role = 'MASTER' WHERE employee_id = '<yours>';"]);
+    } else {
+      ok(masters + ' account(s) can administer the system');
+    }
+  }
+
+  // ---- does PostgreSQL come back by itself after a reboot ---------------
+  if (!WINDOWS) {
+    skip('whether PostgreSQL starts with Windows: this is ' + process.platform);
+  } else {
+    const services = sh('sc', ['query', 'state=', 'all']);
+    const names = (services.match(/SERVICE_NAME:\s*(postgresql[^\r\n]*)/gi) || [])
+      .map(function (l) { return l.split(':')[1].trim(); });
+
+    if (!names.length) {
+      warn('no PostgreSQL Windows service found',
+           ['If PostgreSQL was installed by the normal installer there should',
+            'be one. Without it the database does not come back after a',
+            'reboot and this system starts to nothing.']);
+    } else {
+      const auto = names.filter(function (n) {
+        return /AUTO_START/i.test(sh('sc', ['qc', n]));
+      });
+      if (auto.length) {
+        ok(auto.join(', ') + ' starts automatically with Windows');
+      } else {
+        stop(names.join(', ') + ' is NOT set to start automatically',
+             ['After the next reboot the database will not be running and',
+              'every screen will fail. In a Command Prompt opened as',
+              'Administrator:',
+              '    sc config ' + names[0] + ' start= auto']);
+      }
+    }
+  }
+
+  return true;
+}
+
+
+// ===========================================================================
+// Secrets
+// ===========================================================================
+function checkSecrets() {
+  head('SIGN-IN AND SECRETS');
+
+  const secret = String(process.env.JWT_SECRET || '');
+  const generate = 'node -e "console.log(require(\'crypto\')' +
+                   '.randomBytes(48).toString(\'base64\'))"';
+
+  if (!secret) {
+    stop('JWT_SECRET is not set, so the server refuses to start',
+         ['Generate one and paste it into api\\.env as JWT_SECRET=',
+          '    ' + generate]);
+  } else if (PLACEHOLDERS.indexOf(secret) !== -1) {
+    stop('JWT_SECRET IS STILL THE LINE FROM env.example',
+         ['That line is in the public repository. Anybody who reads it can',
+          'mint a token that says they are an ADMIN, sign in as nobody, and',
+          'read the whole directory. Replace it before one colleague uses',
+          'this:',
+          '    ' + generate,
+          'Everybody signed in now will be asked to sign in once more. That',
+          'is the whole cost.']);
+  } else if (secret.length < 32) {
+    stop('JWT_SECRET is only ' + secret.length + ' characters',
+         ['Short enough to guess offline. 32 is the floor the server',
+          'enforces; 64 costs nothing:',
+          '    ' + generate]);
+  } else {
+    ok('JWT_SECRET is set, ' + secret.length + ' characters');
+  }
+
+  const pw = String(process.env.PGPASSWORD || '');
+  if (!pw) {
+    warn('PGPASSWORD is not set',
+         ['It works if PostgreSQL is trusting local connections, and it',
+          'stops working the moment this moves to a server.']);
+  } else if (PLACEHOLDERS.indexOf(pw) !== -1) {
+    stop('PGPASSWORD is still the placeholder from env.example',
+         ['Put the real postgres password in api\\.env.']);
+  } else {
+    ok('PGPASSWORD is set');
+  }
+
+  const origins = String(process.env.ALLOWED_ORIGINS || '');
+  if (origins.indexOf('*') !== -1) {
+    stop('ALLOWED_ORIGINS contains * - any website can read this API',
+         ['Name the sites instead, comma separated:',
+          '    ALLOWED_ORIGINS=https://tvl-eas.blogspot.com,http://localhost:' +
+          PORT]);
+  } else if (!origins) {
+    warn('ALLOWED_ORIGINS is not set',
+         ['Only matters for the pages embedded in the Blogger site; the',
+          'screens served by this system are same-origin and unaffected.']);
+  } else {
+    ok('ALLOWED_ORIGINS names ' + origins.split(',').length + ' site(s), no *');
+  }
+
+  /*
+    HTTPS PAGES CANNOT CALL AN HTTP API, AND THIS IS AN HTTP API.
+
+    tvl-eas.blogspot.com is served over HTTPS by Google and cannot be served
+    any other way. A browser refuses outright to let an HTTPS page fetch
+    from an http:// address - it is called mixed content, it is not a
+    warning, and it is not something a setting on this side can allow.
+
+    So while this runs on a PC with no certificate, the Blogger pages
+    cannot reach it. The screens this system serves itself are unaffected:
+    they are HTTP pages calling an HTTP API on the same address, which is
+    ordinary same-origin traffic.
+
+    Worth saying out loud because the symptom is a dead screen with a
+    console message nobody is looking at, and because the obvious guess -
+    that CORS is misconfigured - sends you to the one setting that cannot
+    fix it.
+  */
+  const secure = origins.split(',')
+    .map(function (s) { return s.trim(); })
+    .filter(function (s) { return /^https:\/\//i.test(s); });
+
+  if (secure.length) {
+    warn(secure.length + ' allowed origin(s) are https, and this server is ' +
+         'plain http',
+         ['A browser blocks an HTTPS page from calling an HTTP API outright,',
+          'so these cannot reach this machine whatever CORS says:'].concat(
+            secure.map(function (s) { return '    ' + s; }),
+            ['Nothing to fix while people use the address this system prints',
+             'on startup - those pages are http calling http. It matters the',
+             'day the Blogger site is meant to read from here, and the only',
+             'fix then is a certificate, which is a job for the IT team and',
+             'a real domain name.']));
+  }
+}
+
+
+// ===========================================================================
+// Who can reach it
+// ===========================================================================
+async function checkReach() {
+  head('WHO CAN REACH IT');
+
+  const host = process.env.HOST || '0.0.0.0';
+  const lan = lanAddresses();
+
+  if (host !== '0.0.0.0') {
+    warn('HOST is ' + host + ', so this machine is the only one that can ' +
+         'reach it',
+         ['Right while testing alone. Remove the HOST line from api\\.env',
+          'when colleagues need to use it.']);
+  } else if (!lan.length) {
+    warn('no network address found, so nobody else can reach this machine',
+         ['Plug in the cable or join the office wi-fi.']);
+  } else {
+    ok('answers on every network card');
+    /*
+      THE MACHINE NAME FIRST, AND NOT AS A NICETY.
+
+      These addresses come from DHCP. The office router hands this PC
+      192.168.x.y today and is free to hand it a different one after a
+      reboot or a weekend, at which point every bookmark a colleague saved
+      points at somebody else's machine - or at nothing, which is the
+      better of the two outcomes.
+
+      The Windows machine name does not change, and Windows machines on
+      the same network resolve each other's names without any DNS being
+      set up. So the name is the address to circulate and the number is
+      the fallback for anything that cannot resolve it.
+    */
+    ok('  share this        http://' + require('os').hostname() + ':' + PORT);
+    lan.forEach(function (n) {
+      ok('  or the number     http://' + n.address + ':' + PORT +
+         '   (' + n.card + ')');
+    });
+  }
+
+  const busy = await portBusy(PORT);
+  if (busy) {
+    ok('something is answering on port ' + PORT +
+       ' - the server is already running');
+  } else {
+    warn('nothing is answering on port ' + PORT + ' yet',
+         ['Expected if you have not started it. In Terminal 3:',
+          '    npm start']);
+  }
+
+  if (!WINDOWS) {
+    skip('the Windows firewall: this is ' + process.platform);
+  } else {
+    const rule = sh('netsh', ['advfirewall', 'firewall', 'show', 'rule',
+                              'name=TVL-EAS']);
+    if (/TVL-EAS/.test(rule)) {
+      ok('a firewall rule named TVL-EAS exists');
+    } else {
+      warn('no firewall rule named TVL-EAS',
+           ['Windows blocks incoming connections by default, so colleagues',
+            'will get nothing while localhost on this machine works fine.',
+            'In a Command Prompt opened as Administrator:',
+            '    netsh advfirewall firewall add rule name="TVL-EAS"' +
+            ' dir=in action=allow protocol=TCP localport=' + PORT,
+            'This cannot be verified from this machine - connecting to your',
+            'own address does not go through the firewall. The real test is',
+            'somebody else opening the address above.']);
+    }
+  }
+}
+
+
+// ===========================================================================
+// The two browser libraries
+// ===========================================================================
+function checkVendor() {
+  head('THE BROWSER LIBRARIES');
+
+  const missing = [];
+  vendor.WANTED.forEach(function (w) {
+    const file = path.join(vendor.OUT, w.name);
+    if (!fs.existsSync(file)) {
+      missing.push(w);
+      return;
+    }
+    const body = fs.readFileSync(file);
+    const wrong = vendor.checkBody(body, w.marker);
+    if (wrong) {
+      stop(w.what + ' is there but is not the library: ' + wrong,
+           ['Delete it and download it again:',
+            '    del public\\vendor\\' + w.name,
+            '    node vendor.js']);
+    } else {
+      ok(w.what + ' is served by this system, ' +
+         Math.round(body.length / 1024) + ' KB');
+    }
+  });
+
+  /*
+    ONE WARNING FOR THE ONE FIX. Reported per library this said the same
+    thing three times over and inflated the count at the bottom, which is
+    the number deciding whether anybody reads any of it.
+  */
+  if (missing.length) {
+    warn(missing.map(function (w) { return w.what; }).join(' and ') +
+         ' still come from the internet, so ' +
+         missing.map(function (w) { return w.used; }).join(' and ') +
+         ' need cdnjs.cloudflare.com',
+         ['Nothing is broken today. It breaks the day the company network',
+          'blocks cdnjs, and it breaks quietly: the chart cards render as',
+          'empty white boxes with their headings still on them, and a',
+          'dropped .xlsx is simply never read. One command fixes it:',
+          '    node vendor.js']);
+  }
+}
+
+
+// ===========================================================================
+// Staying up
+// ===========================================================================
+function checkStaysUp() {
+  head('STAYING UP');
+
+  if (!WINDOWS) {
+    skip('the boot task: this is ' + process.platform);
+    skip('whether this machine sleeps: this is ' + process.platform);
+    return;
+  }
+
+  /*
+    DOES THIS MACHINE GO TO SLEEP.
+
+    A desktop with the factory power plan asleep after thirty minutes idle
+    is not a server, and the way it fails is the worst kind: the system
+    works all day while somebody is at the keyboard and is unreachable
+    every evening and every lunchtime, which reads as "the system is
+    flaky" rather than "the PC is asleep".
+
+    0x00000000 is never. Read off the AC line specifically - what the
+    machine does on battery does not matter for a desktop, and for a
+    laptop on a desk it is the plugged-in setting that is in force.
+  */
+  const sleepCfg = sh('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_SLEEP',
+                                   'STANDBYIDLE']);
+  const ac = sleepCfg.match(/Current AC Power Setting Index:\s*(0x[0-9a-f]+)/i);
+  if (!ac) {
+    skip('whether this machine sleeps: powercfg did not answer');
+  } else if (Number(ac[1]) === 0) {
+    ok('this machine never sleeps on mains power');
+  } else {
+    stop('this machine sleeps after ' + Math.round(Number(ac[1]) / 60) +
+         ' minutes idle',
+         ['While it is asleep nobody can reach the system, and it will look',
+          'like the system is at fault rather than the PC. In a Command',
+          'Prompt opened as Administrator:',
+          '    powercfg /change standby-timeout-ac 0',
+          '    powercfg /change hibernate-timeout-ac 0',
+          'The screen can still turn off - that is a different setting and',
+          'it does not stop the server:',
+          '    powercfg /change monitor-timeout-ac 10']);
+  }
+
+  const task = sh('schtasks', ['/query', '/tn', 'TVL-EAS']);
+  if (/TVL-EAS/.test(task)) {
+    ok('the TVL-EAS task exists, so this starts with Windows');
+    if (/Disabled/i.test(task)) {
+      stop('...but the TVL-EAS task is DISABLED',
+           ['    schtasks /change /tn "TVL-EAS" /enable']);
+    }
+  } else {
+    warn('no boot task, so this runs only while a terminal is open',
+         ['Close the terminal, log out or reboot and the system is gone,',
+          'with no sign of why. To set it up:',
+          '    node run-on-boot.js --install']);
+  }
+}
+
+
+// ===========================================================================
+// Backups
+// ===========================================================================
+async function checkBackups() {
+  head('BACKUPS');
+
+  let health;
+  try {
+    health = await backup.backupHealth();
+  } catch (e) {
+    warn('could not read the backup folder: ' + e.message);
+    return;
+  }
+
+  const folder = health.folder || '(unset)';
+  if (backup.insideRepo(folder)) {
+    warn('backups are going into the repository, on the same disk as the ' +
+         'database',
+         ['That survives a dropped table and nothing else - not a dead',
+          'disk, not a stolen laptop. Point BACKUP_DIR in api\\.env at a',
+          'synced folder or the file server:',
+          '    BACKUP_DIR=G:\\My Drive\\TVL-EAS Backups']);
+  } else {
+    ok('backups go to ' + folder);
+  }
+
+  if (!health.on) {
+    warn('BACKUP_SCHEDULED is not set, so the Summary screen does not ' +
+         'expect backups',
+         ['Create the nightly task, then set BACKUP_SCHEDULED=yes:',
+          '    node backup.js --install']);
+  } else if (!health.last) {
+    stop('backups are declared scheduled but none has ever run',
+         ['The task does not exist or it fails. Run it by hand and read the',
+          'error:',
+          '    node backup.js']);
+  } else if (health.stale) {
+    stop('the newest backup is stale: ' + health.last,
+         ['Older than ' + backup.BACKUP_STALE_HOURS + ' hours. Run it by',
+          'hand and read the error:',
+          '    node backup.js']);
+  } else {
+    ok('newest backup ' + health.last + ', ' + health.count + ' kept');
+  }
+}
+
+
+// ===========================================================================
+// Printing
+// ===========================================================================
+function report() {
+  const pad = { 'ok': '  ok  ', 'WARN': '  WARN', 'STOP': '  STOP', '..': '  ..  ' };
+
+  console.log('');
+  console.log('  ============================================================');
+  console.log('   TVL-EAS - is this machine ready');
+  console.log('  ============================================================');
+
+  results.forEach(function (r) {
+    if (r.head) {
+      console.log('');
+      console.log('  ' + r.head);
+      return;
+    }
+    console.log(pad[r.level] + '  ' + r.line);
+  });
+
+  const stops = results.filter(function (r) { return r.level === 'STOP'; });
+  const warns = results.filter(function (r) { return r.level === 'WARN'; });
+  const todo = stops.concat(warns).filter(function (r) { return r.fix; });
+
+  console.log('');
+  console.log('  ------------------------------------------------------------');
+  if (!stops.length && !warns.length) {
+    console.log('   Ready. Nothing to fix.');
+    console.log('  ------------------------------------------------------------');
+    console.log('');
+    return 0;
+  }
+  console.log('   ' + (stops.length
+    ? stops.length + ' thing(s) will stop this working'
+    : 'nothing is broken') +
+    (warns.length ? ', ' + warns.length + ' worth fixing' : '') + '.');
+  console.log('  ------------------------------------------------------------');
+
+  todo.forEach(function (r) {
+    console.log('');
+    console.log('  ' + r.level + '  ' + r.line);
+    r.fix.forEach(function (line) { console.log('        ' + line); });
+  });
+
+  console.log('');
+  return stops.length ? 1 : 0;
+}
+
+
+async function main() {
+  checkBasics();
+  const up = await checkDatabase();
+  checkSecrets();
+  await checkReach();
+  checkVendor();
+  checkStaysUp();
+  if (up) await checkBackups();
+
+  const code = report();
+  try { await db.pool.end(); } catch (e) { /* best effort */ }
+  process.exit(code);
+}
+
+
+main().catch(async function (err) {
+  console.error('');
+  console.error('  deploy-check itself failed: ' + err.message);
+  console.error('  ' + err.stack);
+  console.error('');
+  try { await db.pool.end(); } catch (e) { /* best effort */ }
+  process.exit(1);
+});

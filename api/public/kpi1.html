@@ -28,8 +28,14 @@
 <link rel="stylesheet" href="app.css">
 <!-- Chart.js, pinned for the same reason App.html pins it: a dashboard
      that redraws itself differently because a CDN shipped a new minor
-     version is not a dashboard anybody can report off. -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+     version is not a dashboard anybody can report off.
+
+     ASKED OF THIS SERVER AND NOT OF THE INTERNET. It serves the file
+     itself once node vendor.js has downloaded it, and redirects to the
+     CDN until then - so a company network that blocks cdnjs cannot turn
+     both chart cards below into empty white boxes. See server.js, at the
+     /vendor/:file route. -->
+<script src="vendor/chart.umd.min.js"></script>
 <script src="kpi-charts.js"></script>
 <!-- The sidebar, the top bar, and the table of where each screen lives.
      It wraps this page's #page at DOM ready. See shell.js. -->

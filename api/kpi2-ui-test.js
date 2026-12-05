@@ -196,12 +196,24 @@ async function main() {
   check('the heading is the one the old screen had',
         (await p.textContent('.page-head h1')).indexOf(
           'KPI 2: SAP User Training Satisfaction') === 0);
-  check('THE CHART LIBRARY IS ASKED FOR BY THE NAME THE CDN USES',
+  /*
+    Asked of this server, not of the internet: public/vendor if
+    node vendor.js has downloaded it, a 302 to the CDN if it has not. The
+    capital C and j that cdnjs spells 'Chart.js' with are checked where
+    they now live, in vendor.js, rather than in each page.
+  */
+  check('the chart library is asked of this system, not of the internet',
         await p.evaluate(function () {
           return Array.prototype.slice.call(document.querySelectorAll('script'))
             .some(function (s) {
-              return /cdnjs\.cloudflare\.com\/ajax\/libs\/Chart\.js\//.test(s.src);
+              return /\/vendor\/chart\.umd\.min\.js$/.test(s.src);
             });
+        }));
+  check('THE CDN FALLBACK NAMES THE LIBRARY THE WAY THE CDN DOES',
+        require('./vendor').WANTED.some(function (w) {
+          return w.name === 'chart.umd.min.js' &&
+                 /cdnjs\.cloudflare\.com\/ajax\/libs\/Chart\.js\/4\.4\.1\//
+                   .test(w.url);
         }));
   /*
     THE LINE THAT KEEPS THIS FIGURE IN ITS PLACE.

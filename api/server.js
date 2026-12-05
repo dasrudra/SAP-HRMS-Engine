@@ -224,6 +224,49 @@ app.get('/', function (req, res) { res.redirect(302, '/kpi1.html'); });
 */
 app.use(express.static(require('path').join(__dirname, 'public')));
 
+/*
+  THE TWO BROWSER LIBRARIES: OURS IF WE HAVE THEM, THE CDN IF WE DO NOT.
+
+  Four screens need a library from the internet - Chart.js for the three
+  chart screens, SheetJS for reading a dropped .xlsx. On a company network
+  that is a bet, and losing it is ugly: Chart.js blocked means both chart
+  cards on KPI 1 render as empty white boxes with their headings still on
+  them, which does not look like a blocked download. It looks like a screen
+  with no data.
+
+  So every page asks THIS server for them - `src="vendor/chart.umd.min.js"`
+  - and there are two ways that is answered:
+
+    the file is in public/vendor    express.static above served it and this
+                                    route never runs. No internet needed.
+
+    it is not there                 302 to the CDN, which is exactly what
+                                    the pages did before any of this.
+
+  `node vendor.js` is what puts the files there. Until it has been run, or
+  if it failed, nothing is broken - the pages keep working the way they
+  always did. That is the point of doing it this way round rather than with
+  a fallback written into each page: one address in the HTML, one place that
+  decides, and no screen that can half-load.
+
+  ONLY THE TWO KNOWN NAMES. Built from vendor.js's own list so the two
+  cannot drift, and so this cannot be talked into redirecting anywhere
+  else - `/vendor/../../etc/passwd` is not in the list, so it 404s.
+*/
+const VENDOR_CDN = Object.create(null);
+require('./vendor').WANTED.forEach(function (w) { VENDOR_CDN[w.name] = w.url; });
+
+app.get('/vendor/:file', function (req, res) {
+  const url = VENDOR_CDN[req.params.file];
+  if (!url) return res.status(404).end();
+  /*
+    302 and not 301. A permanent redirect is cached by the browser forever,
+    so the day vendor.js finally runs, every machine that saw the 301 would
+    carry on going to the CDN and nobody could tell why.
+  */
+  res.redirect(302, url);
+});
+
 
 // ---------------------------------------------------------------------------
 // Timing, so the speed is a number and not an impression.
@@ -3612,9 +3655,86 @@ function fail(res, err, sentence) {
 }
 
 
-app.listen(PORT, function () {
+/**
+ * Every address on this machine that somebody else could type.
+ *
+ * WHY THIS IS HERE AT ALL. The line this used to print said
+ * `http://localhost:3000` and nothing else, which is true and useless:
+ * localhost on a colleague's machine is their own machine. While this runs
+ * on one PC rather than a server, the address other people need is this
+ * PC's address on the office network, and the only thing that reliably
+ * knows it is this process.
+ *
+ * `family` is compared against both spellings because Node has reported it
+ * as 'IPv4' and as 4 in different versions, and a banner that silently
+ * prints nothing is the failure this is meant to prevent.
+ */
+function lanAddresses() {
+  const cards = require('os').networkInterfaces();
+  const out = [];
+  Object.keys(cards).forEach(function (card) {
+    (cards[card] || []).forEach(function (net) {
+      if ((net.family === 'IPv4' || net.family === 4) && !net.internal) {
+        out.push({ card: card, address: net.address });
+      }
+    });
+  });
+  return out;
+}
+
+/*
+  WHICH INTERFACES TO ANSWER ON.
+
+  0.0.0.0 is all of them, which is what express did by default and what
+  makes this reachable from the floor. It is named here rather than left
+  implied because it is a decision, and because naming it gives a way to
+  take it back: HOST=127.0.0.1 in api\.env locks the system to this machine
+  with no other change, which is the right setting while testing alone or
+  if the thing is ever carrying something it should not.
+*/
+const HOST = process.env.HOST || '0.0.0.0';
+
+app.listen(PORT, HOST, function () {
+  const lan = lanAddresses();
   console.log('');
-  console.log('  TVL-EAS API listening on http://localhost:' + PORT);
+  console.log('  TVL-EAS is running.');
+  console.log('');
+  console.log('  On this machine');
+  console.log('    http://localhost:' + PORT);
+  console.log('');
+
+  if (HOST !== '0.0.0.0') {
+    console.log('  THIS MACHINE ONLY. HOST is set to ' + HOST + ' in');
+    console.log('  api\\.env, so nobody else on the network can reach it.');
+  } else if (!lan.length) {
+    console.log('  No network connection found, so this machine is the only');
+    console.log('  one that can reach it right now. Plug in or join the');
+    console.log('  office wi-fi and restart to get an address to share.');
+  } else {
+    /*
+      THE MACHINE NAME FIRST, AND NOT TO BE TIDY.
+
+      These numbers come from the office DHCP server, which is free to
+      hand this PC a different one after a reboot or a weekend. Every
+      bookmark a colleague saved then points at somebody else's machine.
+      The Windows machine name does not change, and Windows machines on
+      one network resolve each other's names with no DNS set up at all -
+      so the name is the address to circulate and the number is what to
+      fall back on.
+    */
+    console.log('  For everybody else, on the office network');
+    console.log('    http://' + require('os').hostname() + ':' + PORT +
+                '      <- give out this one');
+    lan.forEach(function (net) {
+      console.log('    http://' + net.address + ':' + PORT +
+                  '      (' + net.card + ')');
+    });
+    console.log('');
+    console.log('  If that address does not open on their machine it is');
+    console.log('  almost always the Windows firewall. node deploy-check.js');
+    console.log('  says so plainly and prints the one command that fixes it.');
+  }
+
   console.log('');
   console.log('  try:  http://localhost:' + PORT + '/api/health');
   console.log('        http://localhost:' + PORT + '/api/team');

@@ -22,10 +22,15 @@
   the rest is noise."
 -->
 <link rel="stylesheet" href="app.css">
-<!-- Capital C and j: cdnjs calls the library 'Chart.js'. Lower-cased it
-     404s, no Chart is defined, and both chart cards render as empty white
-     boxes with their headings still on them. -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<!-- Asked of this server, not of the internet. It serves the file itself
+     once node vendor.js has downloaded it, and redirects to the CDN until
+     then - so a company network that blocks cdnjs cannot turn both chart
+     cards below into empty white boxes with their headings still on them.
+
+     The capital C and j that cdnjs spells 'Chart.js' with now live in
+     vendor.js, in one place, instead of in four pages where three of them
+     could be right and the fourth silently wrong. -->
+<script src="vendor/chart.umd.min.js"></script>
 <script src="kpi-charts.js"></script>
 <!-- The sidebar, the top bar, and the table of where each screen lives.
      It wraps this page's #page at DOM ready. See shell.js. -->

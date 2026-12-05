@@ -1,0 +1,324 @@
+/**
+ * deploy-test.js - the deployment plumbing, and whether it tells the truth.
+ * ===========================================================================
+ *
+ * NEEDS A RUNNING SERVER. No database.
+ *
+ *     terminal 3:   npm start
+ *     terminal 2:   node deploy-test.js
+ *
+ * ---------------------------------------------------------------------------
+ * WHAT IS WORTH TESTING HERE
+ * ---------------------------------------------------------------------------
+ *
+ * Not that a redirect redirects. Three things that would be silent:
+ *
+ * 1. THE VENDOR ROUTE. Four screens load a library through /vendor/. If a
+ *    present file stopped winning over the redirect, every page would go
+ *    to the internet again and nothing would look wrong until the day the
+ *    network blocked it. If the redirect stopped happening, the charts
+ *    would empty out the moment anybody deleted the local copies.
+ *
+ * 2. THE PLACEHOLDER LIST. deploy-check.js knows the two lines
+ *    .env.example ships with and shouts if it finds one in a real .env.
+ *    Reword those lines in .env.example and the list goes stale, deploy
+ *    -check quietly stops catching an unfilled .env, and it keeps saying
+ *    ok. A check that has stopped checking is worse than no check. So the
+ *    two files are compared against each other here rather than trusted
+ *    to stay in step.
+ *
+ * 3. THE LAUNCHER. run-eas.cmd is generated, never read by a human, and
+ *    runs where nobody is watching. The `cd /d` line is the one that has
+ *    to be there: a scheduled task starts in C:\Windows\System32, and
+ *    without it the task starts, fails to find server.js, and restarts
+ *    forever.
+ */
+
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+
+const vendor = require('./vendor');
+
+const BASE = 'http://localhost:' + (process.env.PORT || 3000);
+const VENDOR_DIR = vendor.OUT;
+
+let pass = 0, fail = 0;
+
+function check(name, ok, detail) {
+  if (ok) { pass++; console.log('  ok   ' + name); }
+  else { fail++; console.log('  FAIL ' + name + (detail ? '   ' + detail : '')); }
+}
+
+
+/** A GET that does NOT follow redirects - the redirect is the subject. */
+function get(url) {
+  return new Promise(function (resolve, reject) {
+    const req = http.get(url, { timeout: 10000 }, function (res) {
+      const chunks = [];
+      res.on('data', function (c) { chunks.push(c); });
+      res.on('end', function () {
+        resolve({ code: res.statusCode,
+                  location: res.headers.location || '',
+                  type: res.headers['content-type'] || '',
+                  body: Buffer.concat(chunks) });
+      });
+    });
+    req.on('timeout', function () { req.destroy(); reject(new Error('timeout')); });
+    req.on('error', reject);
+  });
+}
+
+
+async function main() {
+  console.log('');
+  console.log('  deploy-test');
+
+  // =======================================================================
+  console.log('');
+  console.log('  The vendor route, with nothing downloaded');
+  // =======================================================================
+  /*
+    THE LOCAL COPIES ARE MOVED ASIDE AND PUT BACK.
+
+    Both states have to be tested and the machine can only be in one of
+    them, so anything already downloaded is renamed for the duration and
+    restored at the end - including if this dies half way, which is what
+    the try/finally around the whole run is for. Deleting them would mean
+    a failed run silently costs you the files.
+  */
+  const parked = [];
+  vendor.WANTED.forEach(function (w) {
+    const live = path.join(VENDOR_DIR, w.name);
+    if (fs.existsSync(live)) {
+      const aside = live + '.deploytest';
+      fs.renameSync(live, aside);
+      parked.push({ live: live, aside: aside });
+    }
+  });
+
+  try {
+    for (const w of vendor.WANTED) {
+      const r = await get(BASE + '/vendor/' + w.name);
+      check('a missing ' + w.what + ' redirects rather than 404s',
+            r.code === 302, String(r.code));
+      check('  and it redirects to the CDN address vendor.js names',
+            r.location === w.url, r.location);
+    }
+
+    /*
+      THE GUARD. This route turns a filename into an outbound address, so
+      the question is not whether it works but whether it can be talked
+      into working on something else.
+    */
+    const unknown = await get(BASE + '/vendor/anything-else.js');
+    check('a name that is not one of the two 404s',
+          unknown.code === 404, String(unknown.code));
+
+    const climb = await get(BASE + '/vendor/..%2F..%2Fserver.js');
+    check('AND IT CANNOT BE CLIMBED OUT OF',
+          climb.code === 404, String(climb.code));
+
+    // ===================================================================
+    console.log('');
+    console.log('  The vendor route, with the file there');
+    // ===================================================================
+    const first = vendor.WANTED[0];
+    const live = path.join(VENDOR_DIR, first.name);
+    fs.mkdirSync(VENDOR_DIR, { recursive: true });
+    fs.writeFileSync(live, '/* stand-in */ var Chart = 1;');
+
+    const served = await get(BASE + '/vendor/' + first.name);
+    check('A PRESENT FILE IS SERVED AND THE REDIRECT DOES NOT HAPPEN',
+          served.code === 200 && !served.location,
+          String(served.code) + ' ' + served.location);
+    check('  and it is the bytes on disk, not something else',
+          /stand-in/.test(served.body.toString('utf8')));
+    check('  served as JavaScript, so a browser will run it',
+          /javascript/.test(served.type), served.type);
+    fs.unlinkSync(live);
+
+  } finally {
+    parked.forEach(function (p) { fs.renameSync(p.aside, p.live); });
+  }
+  if (parked.length) {
+    check('the downloaded libraries are back where they were',
+          parked.every(function (p) { return fs.existsSync(p.live); }));
+  }
+
+  // =======================================================================
+  console.log('');
+  console.log('  What counts as the library arriving');
+  // =======================================================================
+  const big = function (text) {
+    /* Over vendor.js's floor, so size is never what decides these. */
+    return Buffer.from(text + ';'.repeat(vendor.MIN_BYTES));
+  };
+
+  check('a company proxy answering with a policy page is refused',
+        /not JavaScript/.test(
+          vendor.checkBody(big('<!DOCTYPE html><html>blocked'), 'Chart')));
+  check('  and so is one that does not announce itself as HTML',
+        /not JavaScript/.test(
+          vendor.checkBody(big('   <html>blocked</html>'), 'Chart')));
+  check('A SHORT ANSWER IS REFUSED, whatever is in it',
+        /too small/.test(vendor.checkBody(Buffer.from('var Chart=1;'), 'Chart')));
+  check('THE WRONG LIBRARY IS REFUSED - the right size is not enough',
+        /never mentions Chart/.test(vendor.checkBody(big('var XLSX=1;'), 'Chart')));
+  check('nothing at all is refused rather than crashing',
+        /too small/.test(vendor.checkBody(null, 'Chart')));
+  check('and the real thing is accepted',
+        vendor.checkBody(big('var Chart=function(){};'), 'Chart') === '');
+  /*
+    THE MARKER IS THE NAME OF A GLOBAL, SO ITS CASE IS THE POINT.
+
+    Matched case-insensitively this check would accept the wrong file:
+    the word 'chart' in lower case turns up in all sorts of JavaScript -
+    SheetJS itself handles chartsheets and mentions it - while the thing
+    being looked for is a global spelled Chart. Written without this
+    assertion, loosening the match to ignore case broke nothing that any
+    suite noticed.
+  */
+  check('A LOWER-CASE chart IS NOT THE GLOBAL Chart',
+        /never mentions Chart/.test(
+          vendor.checkBody(big('var chart = {};'), 'Chart')));
+
+  // =======================================================================
+  console.log('');
+  console.log('  The addresses vendor.js downloads from');
+  // =======================================================================
+  /*
+    cdnjs CALLS THE LIBRARY 'Chart.js', WITH THE CAPITAL C.
+
+    Spelled 'chart.js' that address 404s. Before these two files existed
+    the URL sat in four pages and the lesson was checked in two of them;
+    now it is one string here, which is better - and worth one assertion
+    so that the one string cannot quietly go wrong.
+  */
+  vendor.WANTED.forEach(function (w) {
+    check('the ' + w.what + ' address is https on cdnjs',
+          /^https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\//.test(w.url), w.url);
+    check('  and it ends with the name it is saved under',
+          w.url.slice(-w.name.length) === w.name, w.url);
+  });
+  check('AND Chart.js IS SPELLED THE WAY cdnjs SPELLS IT',
+        vendor.WANTED.some(function (w) {
+          return /\/ajax\/libs\/Chart\.js\/4\.4\.1\//.test(w.url);
+        }));
+
+  // =======================================================================
+  console.log('');
+  console.log('  deploy-check knows what .env.example actually says');
+  // =======================================================================
+  /*
+    READ OUT OF THE FILE, not copied into this suite. Copying it here
+    would leave three places to keep in step instead of two.
+  */
+  const example = fs.readFileSync(path.join(__dirname, '.env.example'), 'utf8');
+  const values = example.split(/\r?\n/)
+    .filter(function (l) { return /^[A-Z_]+=/.test(l); })
+    .map(function (l) { return l.slice(l.indexOf('=') + 1).trim(); })
+    .filter(function (v) { return v && !/^[0-9]+$/.test(v); });
+
+  const deployCheck = fs.readFileSync(path.join(__dirname, 'deploy-check.js'),
+                                      'utf8');
+
+  const unguarded = values.filter(function (v) {
+    /* Only the two that are secrets. The rest are real defaults. */
+    if (!/put-your|paste-the-result|change-me|your-/.test(v)) return false;
+    return deployCheck.indexOf(v) === -1;
+  });
+  check('EVERY PLACEHOLDER SECRET IN .env.example IS ONE deploy-check ' +
+        'LOOKS FOR',
+        unguarded.length === 0,
+        unguarded.join(' | ') || 'all of them');
+
+  check('and it looks for at least the password and the signing key',
+        /put-your-postgres-password-here/.test(deployCheck) &&
+        /paste-the-result-here/.test(deployCheck));
+
+  /*
+    HOST IS DOCUMENTED. It decides whether the whole office can reach this
+    machine, so it is not a setting to discover by reading server.js.
+  */
+  check('HOST is documented in .env.example',
+        /^#\s*HOST=|^HOST=/m.test(example));
+  check('  and server.js actually reads it',
+        /process\.env\.HOST/.test(
+          fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8')));
+
+  // =======================================================================
+  console.log('');
+  console.log('  The launcher that runs without a terminal');
+  // =======================================================================
+  /*
+    ASKED FOR THE BATCH FILE ITSELF, not for the source that writes it.
+
+    Reading run-on-boot.js as text and looking for the lines expected to
+    be in the output caught less than it appeared to: the file's own
+    comment explaining why a batch label needs CRLF contains the words
+    `goto loop`, so the check for a restart loop matched a sentence and
+    could not fail for the reason in its name. Removing the loop entirely
+    left the suite at full marks.
+
+    Generated into a string rather than written to disk, so this suite
+    does not leave a run-eas.cmd behind pointing at wherever it ran.
+  */
+  const boot = require('./run-on-boot');
+  const script = boot.launcher();
+
+  check('the launcher moves to the api folder before anything else',
+        script.indexOf('cd /d "' + __dirname + '"') !== -1);
+  check('IT NAMES THE FULL PATH TO NODE, not the word node',
+        script.indexOf('"' + process.execPath + '" server.js') !== -1);
+  /*
+    AND NOT THE BARE WORD, which is the half that bites. The task runs as
+    SYSTEM, whose PATH is not the PATH in your terminal: `node server.js`
+    works perfectly when you try it by hand and fails every time the task
+    runs it.
+  */
+  check('  and never calls node by name alone',
+        !/^node /m.test(script), script.match(/^node .*/m));
+  check('it restarts rather than exiting on a crash',
+        /^goto loop$/m.test(script) && /^:loop$/m.test(script));
+  check('everything it prints goes to a file, since there is no window',
+        script.indexOf('server.js >> "' + boot.LOG + '"') !== -1);
+  check('it writes CRLF, which a batch file label needs',
+        script.indexOf('\r\n') !== -1 && !/[^\r]\n/.test(script));
+
+  /*
+    IT MUST NOT CREATE THE TASK. Installing a boot task that runs as
+    SYSTEM is his decision and his Administrator prompt, not something
+    this should do while his back is turned.
+
+    Checked by where `/create` is allowed to appear: on a line that
+    prints. An added execFileSync call does not print, so it fails this
+    whatever order its arguments are written in - which the first version
+    of this check, a regex expecting schtasks before execFileSync on one
+    line, did not.
+  */
+  const src = fs.readFileSync(path.join(__dirname, 'run-on-boot.js'), 'utf8');
+  const creates = src.split(/\r?\n/).filter(function (l) {
+    return l.indexOf('/create') !== -1;
+  });
+  check('AND IT DOES NOT CREATE THE WINDOWS TASK ITSELF',
+        creates.length > 0 && creates.every(function (l) {
+          return l.indexOf('console.log') !== -1;
+        }),
+        creates.filter(function (l) {
+          return l.indexOf('console.log') === -1;
+        }).join(' | '));
+
+  console.log('');
+  console.log('  ' + pass + ' passed, ' + fail + ' failed');
+  console.log('');
+  process.exit(fail ? 1 : 0);
+}
+
+
+main().catch(function (err) {
+  console.error('');
+  console.error('  Died: ' + (err && err.stack || err));
+  console.error('');
+  process.exit(1);
+});
