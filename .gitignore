@@ -70,6 +70,7 @@ preview/
 # machine while looking authoritative. Regenerate it instead - the command
 # is one line and prints what it wrote.
 api/run-eas.cmd
+api/run-eas.xml
 .DS_Store
 Thumbs.db
 *.log

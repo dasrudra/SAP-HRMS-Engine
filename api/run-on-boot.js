@@ -56,6 +56,7 @@ const { execFileSync } = require('child_process');
 const HERE = __dirname;
 const CMD = path.join(HERE, 'run-eas.cmd');
 const LOG = path.join(HERE, 'eas.log');
+const XML = path.join(HERE, 'run-eas.xml');
 const TASK = 'TVL-EAS';
 const NODE = process.execPath;
 
@@ -106,8 +107,118 @@ function launcher() {
 }
 
 
+function xmlText(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                  .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+
+/**
+ * The task, as XML, because the command line cannot say these things.
+ *
+ * ---------------------------------------------------------------------------
+ * THE DEFAULTS THAT TAKE A LAPTOP DOWN
+ * ---------------------------------------------------------------------------
+ *
+ * `schtasks /create /sc onstart` looks like it says everything that
+ * matters. It does not. The settings it leaves at their defaults are the
+ * ones that decide whether this is still running tomorrow morning:
+ *
+ *   DisallowStartIfOnBatteries   defaults to TRUE. On a laptop that is not
+ *                                plugged in, the task simply does not start.
+ *   StopIfGoingOnBatteries       defaults to TRUE. Unplug the machine and
+ *                                Windows STOPS the task that is already
+ *                                running. Close the lid on battery and the
+ *                                system is gone, with nothing in any log
+ *                                because nothing failed - it was stopped.
+ *   ExecutionTimeLimit           defaults to three days. This is meant to
+ *                                run forever; after 72 hours Windows would
+ *                                end it as a hung task.
+ *
+ * None of the three can be set by `schtasks /create` without XML, and all
+ * three are wrong for a server. So the task is defined here instead.
+ *
+ * ---------------------------------------------------------------------------
+ * TWO TRIGGERS, AND THEY CANNOT COLLIDE
+ * ---------------------------------------------------------------------------
+ *
+ * BootTrigger covers a restart nobody was there for. LogonTrigger covers
+ * everything else - a lid closed and opened, a task stopped by hand and
+ * forgotten, a resume where the boot trigger has long since fired.
+ *
+ * Two triggers on one task is only safe because of
+ * MultipleInstancesPolicy IgnoreNew: if it is already running, the second
+ * trigger is ignored rather than starting a second copy that would fail on
+ * EADDRINUSE and fill the log with it.
+ *
+ * StartWhenAvailable catches up a trigger that was missed while the
+ * machine was asleep rather than skipping it.
+ */
+function taskXml() {
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" ' +
+      'xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    '  <RegistrationInfo>',
+    '    <Description>TVL-EAS. Starts the API at boot and at logon, and ' +
+      'restarts it if it stops. Written by api/run-on-boot.js.</Description>',
+    '  </RegistrationInfo>',
+    '  <Triggers>',
+    '    <BootTrigger><Enabled>true</Enabled></BootTrigger>',
+    '    <LogonTrigger><Enabled>true</Enabled></LogonTrigger>',
+    '  </Triggers>',
+    '  <Principals>',
+    '    <Principal id="Author">',
+    /* S-1-5-18 is SYSTEM. By SID rather than by name, because the name is
+       localised and "SYSTEM" is not what every Windows calls it. */
+    '      <UserId>S-1-5-18</UserId>',
+    '      <RunLevel>HighestAvailable</RunLevel>',
+    '    </Principal>',
+    '  </Principals>',
+    '  <Settings>',
+    '    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>',
+    '    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>',
+    '    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>',
+    '    <AllowHardTerminate>true</AllowHardTerminate>',
+    '    <StartWhenAvailable>true</StartWhenAvailable>',
+    '    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>',
+    '    <IdleSettings>',
+    '      <StopOnIdleEnd>false</StopOnIdleEnd>',
+    '      <RestartOnIdle>false</RestartOnIdle>',
+    '    </IdleSettings>',
+    '    <AllowStartOnDemand>true</AllowStartOnDemand>',
+    '    <Enabled>true</Enabled>',
+    '    <Hidden>false</Hidden>',
+    '    <RunOnlyIfIdle>false</RunOnlyIfIdle>',
+    '    <WakeToRun>false</WakeToRun>',
+    /* PT0S is "no limit". The default of three days would end this. */
+    '    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>',
+    '    <Priority>5</Priority>',
+    '    <RestartOnFailure>',
+    '      <Interval>PT1M</Interval>',
+    '      <Count>999</Count>',
+    '    </RestartOnFailure>',
+    '  </Settings>',
+    '  <Actions Context="Author">',
+    '    <Exec>',
+    '      <Command>' + xmlText(CMD) + '</Command>',
+    '      <WorkingDirectory>' + xmlText(HERE) + '</WorkingDirectory>',
+    '    </Exec>',
+    '  </Actions>',
+    '</Task>',
+    ''
+  ].join('\r\n');
+}
+
+
 function install() {
   fs.writeFileSync(CMD, launcher());
+  /*
+    UTF-16 with a byte order mark, which is what Windows itself writes when
+    it exports a task and what the header above declares. schtasks has been
+    known to refuse a UTF-8 file whose header says UTF-16.
+  */
+  fs.writeFileSync(XML, '﻿' + taskXml(), 'utf16le');
 
   console.log('');
   console.log('  ============================================================');
@@ -116,9 +227,10 @@ function install() {
   console.log('');
   console.log('  Written for you:');
   console.log('    ' + CMD);
+  console.log('    ' + XML);
   console.log('');
-  console.log('  It starts the server, and restarts it ten seconds after');
-  console.log('  any crash. Everything it would have printed goes to');
+  console.log('  The .cmd starts the server and restarts it ten seconds');
+  console.log('  after any crash. Everything it would have printed goes to');
   console.log('    ' + LOG);
   console.log('');
   console.log('  ------------------------------------------------------------');
@@ -127,27 +239,33 @@ function install() {
   console.log('  Command Prompt, Run as administrator - and paste this one');
   console.log('  line:');
   console.log('');
-  console.log('    schtasks /create /tn "' + TASK + '" /sc onstart' +
-              ' /ru SYSTEM /rl highest /tr "' + CMD + '" /f');
+  console.log('    schtasks /create /tn "' + TASK + '" /xml "' + XML + '" /f');
   console.log('');
   console.log('  ------------------------------------------------------------');
   console.log('');
-  console.log('  WHAT THAT LINE MEANS, word by word, because it runs as');
-  console.log('  SYSTEM and you should know why:');
+  console.log('  FROM A FILE, AND NOT FROM /sc onstart, FOR ONE REASON:');
+  console.log('  three settings that decide whether this is still running');
+  console.log('  tomorrow cannot be given on the command line, and their');
+  console.log('  defaults are all wrong for a laptop.');
   console.log('');
-  console.log('    /sc onstart    when the machine boots, not when you log');
-  console.log('                   in. The system is then up whenever the PC');
-  console.log('                   is up, even after an overnight update');
-  console.log('                   reboot that nobody was there for.');
+  console.log('    on battery     Windows will not START a task on battery,');
+  console.log('                   and STOPS one that is already running the');
+  console.log('                   moment the machine is unplugged. Close the');
+  console.log('                   lid unplugged and the system is simply');
+  console.log('                   gone - nothing failed, so nothing is in');
+  console.log('                   any log. Both are turned off here.');
   console.log('');
-  console.log('    /ru SYSTEM     as the machine rather than as you. This is');
-  console.log('                   the part that makes "before anybody logs');
-  console.log('                   in" possible without Windows storing your');
-  console.log('                   password. It also means no window ever');
-  console.log('                   appears, which is why eas.log exists.');
+  console.log('    three days     the default time limit on a task. This one');
+  console.log('                   is meant to run forever, so it has none.');
   console.log('');
-  console.log('    /f             replace the task if it is already there,');
-  console.log('                   so running this twice is harmless.');
+  console.log('    at logon too   as well as at boot, so opening the lid or');
+  console.log('                   signing in brings it back without waiting');
+  console.log('                   for a restart. Two triggers are safe here');
+  console.log('                   because a second one is ignored while it');
+  console.log('                   is already running.');
+  console.log('');
+  console.log('  It still runs as SYSTEM, so no window ever appears and');
+  console.log('  Windows never has to store your password.');
   console.log('');
   console.log('  Then start it now rather than waiting for a reboot:');
   console.log('');
@@ -261,7 +379,7 @@ function remove() {
   run the CLI below - status(), then process.exit - and take the suite with
   it.
 */
-module.exports = { launcher, CMD, LOG, TASK, NODE };
+module.exports = { launcher, taskXml, CMD, XML, LOG, TASK, NODE };
 
 
 if (require.main === module) {

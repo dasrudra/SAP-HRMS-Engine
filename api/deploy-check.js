@@ -549,6 +549,43 @@ function checkStaysUp() {
       stop('...but the TVL-EAS task is DISABLED',
            ['    schtasks /change /tn "TVL-EAS" /enable']);
     }
+
+    /*
+      AND IT IS ALLOWED TO RUN ON BATTERY.
+
+      This is the one that took the system down overnight and left nothing
+      to find. Task Scheduler defaults to refusing to start a task on
+      battery AND to stopping one that is already running the moment the
+      machine is unplugged. Nothing fails, so no log says anything: the
+      lid closes and the system is simply gone until the next full
+      restart.
+
+      Read out of the task's own XML rather than assumed, because the
+      whole point is that the setting is invisible unless you look.
+    */
+    const xml = sh('schtasks', ['/query', '/tn', 'TVL-EAS', '/xml']);
+    if (!/<Task/.test(xml)) {
+      skip('whether the task may run on battery: schtasks gave no XML');
+    } else {
+      const refuses = /<DisallowStartIfOnBatteries>\s*true/i.test(xml);
+      const stops = /<StopIfGoingOnBatteries>\s*true/i.test(xml);
+      if (refuses || stops) {
+        stop('THE TASK IS SET TO STOP ON BATTERY, so closing the lid ' +
+             'unplugged kills the system',
+             ['Windows stops it without an error, so nothing in eas.log',
+              'explains the outage. Rewrite the task with the settings that',
+              'turn both off:',
+              '    node run-on-boot.js --install',
+              'then run the schtasks line it prints, as Administrator.']);
+      } else {
+        ok('and it may run on battery, so a closed lid does not stop it');
+      }
+      if (/<ExecutionTimeLimit>\s*PT72H/i.test(xml)) {
+        warn('the task has the default three-day time limit',
+             ['Windows ends it after 72 hours as a hung task. Same fix:',
+              '    node run-on-boot.js --install']);
+      }
+    }
   } else {
     warn('no boot task, so this runs only while a terminal is open',
          ['Close the terminal, log out or reboot and the system is gone,',

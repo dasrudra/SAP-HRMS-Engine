@@ -389,8 +389,54 @@ async function main() {
     of this check, a regex expecting schtasks before execFileSync on one
     line, did not.
   */
+  /*
+    THE THREE SETTINGS THAT TOOK THE SYSTEM DOWN OVERNIGHT.
+
+    The task was created with `schtasks /create /sc onstart`, which leaves
+    these at their defaults - and the defaults are written for a desk
+    machine running a nightly job, not for a server on a laptop:
+
+      a task will not START on battery
+      a task that IS running is STOPPED the moment the machine is unplugged
+      a task is ended after three days as hung
+
+    So the lid closed on battery and the system was gone, with nothing in
+    eas.log, because nothing failed - Windows stopped it. None of the three
+    can be set from the command line, which is why the task is written as
+    XML now. Checked here because all three are invisible unless you look.
+  */
+  const xml = boot.taskXml();
+  check('THE TASK MAY START ON BATTERY',
+        /<DisallowStartIfOnBatteries>false</.test(xml));
+  check('AND IS NOT STOPPED WHEN THE MACHINE IS UNPLUGGED',
+        /<StopIfGoingOnBatteries>false</.test(xml));
+  check('and it has no three-day time limit, because it runs forever',
+        /<ExecutionTimeLimit>PT0S</.test(xml));
+  check('it starts at boot AND at logon, so a closed lid is not a restart',
+        /<BootTrigger>/.test(xml) && /<LogonTrigger>/.test(xml));
+  check('  and the second trigger cannot start a second copy on the port',
+        /<MultipleInstancesPolicy>IgnoreNew</.test(xml));
+  check('a trigger missed while asleep is caught up, not skipped',
+        /<StartWhenAvailable>true</.test(xml));
+  check('it runs as SYSTEM by SID, which is not a localised name',
+        /<UserId>S-1-5-18<\/UserId>/.test(xml));
+  check('and it runs the launcher this same script writes',
+        xml.indexOf('<Command>' + boot.CMD + '</Command>') !== -1);
+
+  /*
+    COMMENT LINES DROPPED FIRST, and that is not a convenience.
+
+    This read every line mentioning /create, and the note above - which
+    explains why `schtasks /create /sc onstart` is not used - is such a
+    line. The check failed on prose. Worse than the noise is what it
+    teaches: a check that fires on comments gets loosened until it stops
+    firing on code too. The rule is about CODE, so comments go first.
+  */
   const src = fs.readFileSync(path.join(__dirname, 'run-on-boot.js'), 'utf8');
   const creates = src.split(/\r?\n/).filter(function (l) {
+    const t = l.trim();
+    if (t.indexOf('*') === 0 || t.indexOf('//') === 0 ||
+        t.indexOf('/*') === 0) return false;
     return l.indexOf('/create') !== -1;
   });
   check('AND IT DOES NOT CREATE THE WINDOWS TASK ITSELF',
