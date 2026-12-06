@@ -175,21 +175,22 @@ function columnsOf(header, wanted, required) {
  * before the question it answers, and the thread reads as nonsense with
  * nothing visibly broken.
  */
+/*
+  WHICH WAY ROUND THE DATES ARE, worked out from the file rather than
+  assumed. This used to take the day first on the reasoning that the sheet
+  is en-GB. It is not: Google Sheets exports in the SPREADSHEET's locale
+  and that one is American, so 11/6/2026 is 6 November and was being read
+  as 11 June. See sheet-date.js - it carries the whole story and the four
+  real dates it got wrong.
+
+  Set once per run by announce(), which prints what it decided and why.
+*/
+const sheetDate = require('./sheet-date');
+let DATE_ORDER = sheetDate.MDY;
+
+
 function readDate(value) {
-  const text = String(value || '').trim();
-  if (!text) return null;
-
-  const dmy = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})([ T](\d{1,2}):(\d{2})(:(\d{2}))?)?/
-                .exec(text);
-  if (dmy) {
-    const d = new Date(Date.UTC(
-      Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]),
-      Number(dmy[5] || 0), Number(dmy[6] || 0), Number(dmy[8] || 0)));
-    return isNaN(d.getTime()) ? null : d;
-  }
-
-  const parsed = new Date(text);
-  return isNaN(parsed.getTime()) ? null : parsed;
+  return sheetDate.read(value, DATE_ORDER);
 }
 
 
@@ -235,7 +236,9 @@ function readCsv(file, what) {
     console.error('');
     process.exit(1);
   }
-  return parseCsv(fs.readFileSync(file, 'utf8'));
+  const rows = parseCsv(fs.readFileSync(file, 'utf8'));
+  DATE_ORDER = sheetDate.announce(rows, process.argv);
+  return rows;
 }
 
 

@@ -172,28 +172,22 @@ function flat(value) {
  * time is built at UTC midnight instead, as the other importers do, so a
  * date-only cell reads as that date wherever it is printed.
  */
+/*
+  WHICH WAY ROUND THE DATES ARE, worked out from the file rather than
+  assumed. This used to take the day first on the reasoning that the sheet
+  is en-GB. It is not: Google Sheets exports in the SPREADSHEET's locale
+  and that one is American, so 11/6/2026 is 6 November and was being read
+  as 11 June. See sheet-date.js - it carries the whole story and the four
+  real dates it got wrong.
+
+  Set once per run by announce(), which prints what it decided and why.
+*/
+const sheetDate = require('./sheet-date');
+let DATE_ORDER = sheetDate.MDY;
+
+
 function readStamp(value) {
-  const text = String(value || '').trim();
-  if (!text) return null;
-
-  const dmy = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/.exec(text);
-  if (dmy) {
-    const clock = /(\d{1,2}):(\d{2})(?::(\d{2}))?/.exec(text.slice(dmy[0].length));
-    const y = Number(dmy[3]);
-    const m = Number(dmy[2]) - 1;
-    const d = Number(dmy[1]);
-
-    const made = clock
-      ? new Date(y, m, d, Number(clock[1]), Number(clock[2]),
-                 Number(clock[3] || 0))
-      : new Date(Date.UTC(y, m, d));
-    return isNaN(made.getTime()) ? null : made;
-  }
-
-  // An ISO stamp, which is what Apps Script writes when the cell is plain
-  // text rather than a date, and what a sheet set to ISO exports.
-  const parsed = new Date(text);
-  return isNaN(parsed.getTime()) ? null : parsed;
+  return sheetDate.read(value, DATE_ORDER);
 }
 
 
@@ -264,6 +258,7 @@ async function main() {
   }
 
   const rows = parseCsv(fs.readFileSync(FILE, 'utf8'));
+  DATE_ORDER = sheetDate.announce(rows, process.argv);
   if (rows.length < 2) {
     console.error('');
     console.error('  That file has no rows under its headers.');

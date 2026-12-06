@@ -25,10 +25,12 @@
   the standard toggle names the policy document instead, which is the same
   fact in the place it is actually read.
 -->
-<!-- The tab icon: the same EAS mark the sidebar draws. See
-     favicon.svg. Every page carries it, because every page is a
-     real page now and any one of them can be the bookmarked one. -->
-<link rel="icon" href="favicon.svg">
+<!-- The tab icon: the same EAS mark the sidebar draws, as a blue
+     rounded square with EAS across it. Written into the page rather
+     than kept in a file, because a file is one more thing to put in
+     the right place on every machine this is ever installed on, and
+     the one time it was a file it did not get there. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Ctext x='16' y='21.5' text-anchor='middle' font-family='Segoe UI,Helvetica,Arial,sans-serif' font-size='12.5' font-weight='800' fill='white'%3EEAS%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="app.css">
 <!-- Chart.js, pinned for the same reason App.html pins it: a dashboard
      that redraws itself differently because a CDN shipped a new minor

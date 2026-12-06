@@ -126,7 +126,9 @@ function readCsv(file) {
     console.error('');
     process.exit(1);
   }
-  return parseCsv(fs.readFileSync(file, 'utf8'));
+  const rows = parseCsv(fs.readFileSync(file, 'utf8'));
+  DATE_ORDER = sheetDate.announce(rows, process.argv);
+  return rows;
 }
 
 
@@ -146,19 +148,22 @@ function readCsv(file) {
  * AN UNREADABLE DATE IS NULL AND NOT TODAY. A document whose date could not
  * be read must not claim to be the newest thing in the library.
  */
+/*
+  WHICH WAY ROUND THE DATES ARE, worked out from the file rather than
+  assumed. This used to take the day first on the reasoning that the sheet
+  is en-GB. It is not: Google Sheets exports in the SPREADSHEET's locale
+  and that one is American, so 11/6/2026 is 6 November and was being read
+  as 11 June. See sheet-date.js - it carries the whole story and the four
+  real dates it got wrong.
+
+  Set once per run by announce(), which prints what it decided and why.
+*/
+const sheetDate = require('./sheet-date');
+let DATE_ORDER = sheetDate.MDY;
+
+
 function readDate(value) {
-  const text = String(value || '').trim();
-  if (!text) return null;
-
-  const dmy = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/.exec(text);
-  if (dmy) {
-    const d = new Date(Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1,
-                                Number(dmy[1])));
-    return isNaN(d.getTime()) ? null : d;
-  }
-
-  const parsed = new Date(text);
-  return isNaN(parsed.getTime()) ? null : parsed;
+  return sheetDate.read(value, DATE_ORDER);
 }
 
 
