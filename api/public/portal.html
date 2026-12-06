@@ -1141,6 +1141,68 @@
         <div class="lrn-chips" id="lrnChips"></div>
         <div class="lrn-grid" id="lrnGrid"></div>
       </div>
+
+      <!--
+        ---- THE READER ----
+        From Portal.html lines 697-744. The library above is one of two
+        screens: pressing a card swaps to this one, which shows the folder
+        the document lives in, the documents beside it, and the document
+        itself in the page.
+
+        It was missed in the port. The card was made a link to Drive
+        instead, so pressing one left the system altogether - no tree, no
+        neighbours, no way back but the browser's Back button. Every class
+        below was already in portal.css, waiting: the stylesheet came
+        across whole and only the markup and its script did not.
+      -->
+      <div class="lrn-reader" id="lrnReader" hidden>
+
+        <button class="lrn-back" id="lrnBack" type="button">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none"
+               stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <path d="M9.5 3.5L5 8l4.5 4.5"/>
+          </svg>
+          All documents
+        </button>
+
+        <div class="lrn-desk">
+
+          <!-- the folders, and the sub-folders under them -->
+          <aside class="lrn-tree" id="lrnTree" aria-label="Folders"></aside>
+
+          <div class="lrn-pane">
+            <div class="lrn-pane-head">
+              <span class="lrn-pane-icon" id="lrnDocIcon" data-kind="none"></span>
+              <span class="lrn-pane-who">
+                <strong id="lrnDocTitle">Nothing open yet</strong>
+                <span class="lrn-pane-meta" id="lrnDocMeta">
+                  Pick a document on the right to read it here.
+                </span>
+              </span>
+
+              <!--
+                Anchors, and disabled until something is open. An anchor
+                with no href is not focusable and not clickable, which is
+                exactly the state wanted - a Download button that downloads
+                nothing is worse than one that is visibly not ready yet.
+                renderLearnDoc() fills the href in and drops .is-off.
+              -->
+              <span class="lrn-pane-acts">
+                <a class="lrn-btn is-off" id="lrnDownload"
+                   target="_blank" rel="noopener noreferrer">Download</a>
+                <a class="lrn-btn is-primary is-off" id="lrnOpen"
+                   target="_blank" rel="noopener noreferrer">Open full document</a>
+              </span>
+            </div>
+
+            <div class="lrn-pane-body">
+              <div class="lrn-view" id="lrnView"></div>
+              <div class="lrn-files" id="lrnFiles"></div>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!--
@@ -1475,6 +1537,20 @@
       front door. The directory is the same bargain.
     */
     if (name !== 'learnings') return;
+
+    /*
+      THE LIBRARY, EVERY TIME THIS VIEW IS OPENED, and before the early
+      return below rather than after it.
+
+      Learnings only fetches once, so the second visit runs nothing at
+      all - and with the reader left open from the first visit, coming
+      back to Learnings landed on whatever document was last read, with
+      the shelf tabs and the search box hidden behind it. The reset in
+      renderLearn() cannot help: renderLearn is exactly what the early
+      return skips.
+    */
+    showLearnLibrary();
+
     if (LEARN.got.library) return;
     openLearnings();
   }
@@ -1845,7 +1921,22 @@
     type: '',
     module: '',
     biz: '',
-    canArchive: false
+    canArchive: false,
+
+    /*
+      THE READER'S OWN PICKS, separate from the library's chips above.
+
+      type/module/biz are what the chips filter the GRID by. pickType,
+      pickModule and pickBiz are where the TREE is standing. They are
+      deliberately not shared, as in App.html: walking into a folder in
+      the reader should not silently re-filter the library you go back to,
+      and clearing a chip should not move the tree out from under an open
+      document.
+    */
+    pickModule: '',
+    pickBiz: '',
+    pickType: '',
+    docId: ''
   };
 
   /* The tile drawings, from App.html, by what sort of file it is. */
@@ -1889,8 +1980,15 @@
            'File';
   }
 
-  function learnGlyph(kind) {
-    return '<svg viewBox="0 0 24 24" width="19" height="19" ' +
+  /*
+    `big` is the reading pane's size. The parameter was dropped in the
+    port because nothing used it - the pane it exists for had not been
+    built. App.html: 22 in the pane, 19 on a card.
+  */
+  function learnGlyph(kind, big) {
+    const size = big ? 22 : 19;
+    return '<svg viewBox="0 0 24 24" width="' + size + '" height="' + size +
+        '" ' +
         'fill="none" stroke="currentColor" stroke-width="1.6" ' +
         'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
         (LEARN_GLYPH[kind] || LEARN_GLYPH.file) +
@@ -1958,6 +2056,20 @@
 
   function renderLearn() {
     renderLearnShelves();
+
+    /*
+      BACK TO THE LIBRARY WHENEVER THE LIBRARY ITSELF CHANGES.
+
+      renderLearn runs when the shelf is switched and when the view is
+      opened. Both change what the library HOLDS, and the reader is a
+      view onto one document in it: switching to Previous Version with a
+      live document open would leave that document on screen, its tree
+      counting a shelf it is not on, and the Back button returning to a
+      grid of something else entirely.
+    */
+    showLearnLibrary();
+    LEARN.pickModule = LEARN.pickBiz = LEARN.pickType = '';
+    LEARN.docId = '';
 
     const lib = shelf();
     if (!lib || !lib.count) { renderLearnEmpty(lib); return; }
@@ -2179,22 +2291,321 @@
   }
 
 
+  // =======================================================================
+  // THE READER  -  one document, where it lives, and what is beside it
+  // =======================================================================
+  /*
+    Ported from App.html: learnInFolder, renderLearnTree, renderLearnFiles,
+    renderLearnDoc, showLearnLibrary, showLearnReader and learnDocById.
+
+    The three Drive addresses are built here rather than carried in the
+    payload. readLearn in content.js sends each document's Drive id and
+    nothing else, and knowledgeFiles already shows the three forms an id
+    turns into - so there is no reason to widen the API for it, and one
+    fewer thing that can disagree with itself.
+  */
+  function learnPreviewUrl(id) {
+    return 'https://drive.google.com/file/d/' + encodeURIComponent(id) +
+           '/preview';
+  }
+  function learnDownloadUrl(id) {
+    return 'https://drive.google.com/uc?export=download&id=' +
+           encodeURIComponent(id);
+  }
+
+
+  /** The documents in the folder the tree is standing in. */
+  function learnInFolder() {
+    const lib = shelf();
+    const docs = (lib && lib.docs) || [];
+    return docs.filter(function (d) {
+      if (LEARN.pickType) return d.type === LEARN.pickType;
+      if (LEARN.pickModule && d.module !== LEARN.pickModule) return false;
+      if (LEARN.pickBiz && d.business !== LEARN.pickBiz) return false;
+      return true;
+    });
+  }
+
+
+  function learnDocById(id) {
+    const lib = shelf();
+    const docs = (lib && lib.docs) || [];
+    for (let i = 0; i < docs.length; i++) {
+      if (docs[i].id === id) return docs[i];
+    }
+    return null;
+  }
+
+
+  function renderLearnTree() {
+    const tree = byId('lrnTree');
+    const lib = shelf();
+    if (!tree || !lib) return;
+
+    const docs = lib.docs || [];
+    const inModule = function (name) {
+      return docs.filter(function (d) { return d.module === name; });
+    };
+
+    const allOn = !LEARN.pickModule && !LEARN.pickType;
+    let html = '<span class="lrn-tree-cap">Library</span>' +
+      '<button class="lrn-folder is-root' + (allOn ? ' is-on' : '') + '" ' +
+      'type="button" data-module="" data-biz="" data-type="" ' +
+      'aria-pressed="' + (allOn ? 'true' : 'false') + '">' +
+      '<span>All documents</span><span class="lrn-n">' + docs.length +
+      '</span></button>';
+
+    (lib.modules || []).forEach(function (m) {
+      const mine = inModule(m.name);
+      /*
+        A module with no documents in it yet is not drawn. The five
+        folders exist in Drive before they have anything in them, and a
+        tree of empty folders is a tree nobody trusts.
+      */
+      if (!mine.length) return;
+
+      const on = LEARN.pickModule === m.name && !LEARN.pickBiz &&
+                 !LEARN.pickType;
+      html += '<button class="lrn-folder' + (on ? ' is-on' : '') + '" ' +
+        'type="button" data-accent="' + m.accent + '" ' +
+        'data-module="' + escapeHtml(m.name) + '" data-biz="" data-type="" ' +
+        'aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        '<span class="lrn-dot" aria-hidden="true"></span>' +
+        '<span>' + escapeHtml(m.name) + '</span>' +
+        '<span class="lrn-n">' + mine.length + '</span>' +
+      '</button>';
+
+      /*
+        MG and RMG under it, but only for the modules that have them and
+        only once that module is the one being looked at. Every
+        sub-folder of every module on screen at once is forty rows of
+        tree for a library of fifty documents.
+      */
+      if (!m.split) return;
+      if (LEARN.pickModule !== m.name) return;
+
+      const subs = (lib.businesses || []).map(function (b) {
+        const n = mine.filter(function (d) { return d.business === b; }).length;
+        if (!n) return '';
+        const sub = LEARN.pickBiz === b && !LEARN.pickType;
+        return '<button class="lrn-sub' + (sub ? ' is-on' : '') + '" ' +
+          'type="button" data-module="' + escapeHtml(m.name) + '" ' +
+          'data-biz="' + escapeHtml(b) + '" data-type="" ' +
+          'aria-pressed="' + (sub ? 'true' : 'false') + '">' +
+          escapeHtml(b) + '<span class="lrn-n">' + n + '</span></button>';
+      }).join('');
+
+      if (subs) html += '<span class="lrn-subs">' + subs + '</span>';
+    });
+
+    /*
+      AND THE SAME LIBRARY CUT THE OTHER WAY. The folders answer "what do
+      we have for MM". This answers "show me every SOP", which is the
+      other half of how somebody looks for a document and is not
+      reachable by walking a tree organised by module.
+    */
+    const types = (lib.types || []).filter(function (t) {
+      return docs.some(function (d) { return d.type === t.name; });
+    });
+
+    if (types.length > 1) {
+      html += '<span class="lrn-tree-cap">By type</span>';
+      types.forEach(function (t) {
+        const n = docs.filter(function (d) { return d.type === t.name; }).length;
+        const on = LEARN.pickType === t.name;
+        html += '<button class="lrn-folder' + (on ? ' is-on' : '') + '" ' +
+          'type="button" data-accent="' + t.accent + '" ' +
+          'data-module="" data-biz="" data-type="' + escapeHtml(t.name) + '" ' +
+          'aria-pressed="' + (on ? 'true' : 'false') + '">' +
+          '<span class="lrn-dot" aria-hidden="true"></span>' +
+          '<span>' + escapeHtml(t.name) + '</span>' +
+          '<span class="lrn-n">' + n + '</span>' +
+        '</button>';
+      });
+    }
+
+    tree.innerHTML = html;
+  }
+
+
+  function renderLearnFiles() {
+    const box = byId('lrnFiles');
+    if (!box) return;
+
+    const docs = learnInFolder();
+
+    const where = LEARN.pickType
+      ? LEARN.pickType
+      : (LEARN.pickModule
+          ? LEARN.pickModule + (LEARN.pickBiz ? ' › ' + LEARN.pickBiz : '')
+          : 'All documents');
+
+    const list = docs.length
+      ? docs.map(function (d) {
+          const on = LEARN.docId === d.id;
+          return '<button class="lrn-file' + (on ? ' is-on' : '') + '" ' +
+              'type="button" data-id="' + escapeHtml(d.id) + '" ' +
+              'data-accent="' + learnAccent(d.type) + '" ' +
+              'aria-pressed="' + (on ? 'true' : 'false') + '">' +
+            learnIcon(d.kind) +
+            '<span class="lrn-file-who">' +
+              '<strong>' + escapeHtml(d.title) + '</strong>' +
+              '<span>' + escapeHtml(d.type) +
+                (d.size ? ' · ' + escapeHtml(d.size) : '') + '</span>' +
+            '</span>' +
+          '</button>';
+        }).join('')
+      : '<span class="lrn-files-none">Nothing in here yet.</span>';
+
+    box.innerHTML =
+      '<div class="lrn-files-head">' +
+        '<span>' + escapeHtml(where) + '</span>' +
+        '<span class="lrn-n">' + docs.length + '</span>' +
+      '</div>' +
+      '<div class="lrn-files-list">' + list + '</div>';
+  }
+
+
+  /**
+   * Puts one document in the middle pane, and makes the two buttons live.
+   *
+   * THE BUTTONS ARE DEAD UNTIL THERE IS SOMETHING TO POINT THEM AT. An
+   * anchor with no href is not clickable and not focusable, so this is the
+   * real state of the control and not a grey coat of paint over a live one.
+   *
+   * Passing nothing puts the pane back to its waiting state, which is what
+   * picking a different folder does - the document that was open is not in
+   * the folder now being looked at, and leaving it up makes the heading
+   * above it a lie.
+   */
+  function renderLearnDoc(doc) {
+    const view = byId('lrnView');
+    const icon = byId('lrnDocIcon');
+    const title = byId('lrnDocTitle');
+    const meta = byId('lrnDocMeta');
+    const down = byId('lrnDownload');
+    const open = byId('lrnOpen');
+
+    LEARN.docId = doc ? doc.id : '';
+
+    if (down) {
+      down.classList.toggle('is-off', !doc);
+      if (doc) down.href = learnDownloadUrl(doc.id);
+      else down.removeAttribute('href');
+    }
+    if (open) {
+      open.classList.toggle('is-off', !doc);
+      if (doc) open.href = driveUrl(doc.id); else open.removeAttribute('href');
+    }
+
+    if (!doc) {
+      if (icon) { icon.setAttribute('data-kind', 'none'); icon.innerHTML = ''; }
+      if (title) title.textContent = 'Nothing open yet';
+      if (meta) {
+        meta.textContent = 'Pick a document on the right to read it here.';
+      }
+      if (view) {
+        view.innerHTML = '<div class="lrn-view-wait">' +
+          '<span class="lrn-view-mark" aria-hidden="true"></span>' +
+          '<strong>No document open</strong>' +
+          '<span>Choose one from the list beside this panel.</span></div>';
+      }
+      return;
+    }
+
+    if (icon) {
+      icon.setAttribute('data-kind', doc.kind);
+      icon.setAttribute('data-accent', String(learnAccent(doc.type)));
+      /* The same glyph the cards use, at the reading pane's size. The
+         tile is in the markup already, so only the drawing goes in. */
+      icon.innerHTML = learnGlyph(doc.kind, true);
+    }
+    if (title) title.textContent = doc.title;
+    if (meta) {
+      meta.textContent = [
+        doc.module, doc.business, doc.type, doc.size,
+        doc.updated ? 'updated ' + doc.updated : ''
+      ].filter(Boolean).join(' · ');
+    }
+
+    if (view) {
+      /*
+        THE /preview FORM, not /view. Drive refuses to be framed from the
+        normal file address - X-Frame-Options - and the page renders a
+        grey rectangle with no error anywhere. /preview is the address
+        Drive publishes for exactly this.
+
+        The iframe is rebuilt rather than having its src reassigned,
+        because assigning src pushes an entry onto the browser's history
+        and reading four documents then takes four presses of Back to
+        leave the page.
+      */
+      view.innerHTML = '<iframe class="lrn-frame" title="' +
+        escapeHtml(doc.title) + '" src="' +
+        escapeHtml(learnPreviewUrl(doc.id)) + '" ' +
+        'allow="autoplay" referrerpolicy="no-referrer"></iframe>';
+    }
+  }
+
+
+  /** The library screen. */
+  function showLearnLibrary() {
+    const lib = byId('lrnLibrary');
+    const reader = byId('lrnReader');
+    if (lib) lib.hidden = false;
+    if (reader) reader.hidden = true;
+  }
+
+
+  /**
+   * The reader, on one document, with the tree opened at where it lives.
+   *
+   * The tree is moved to that document's folder first - landing in the
+   * reader with "All documents" selected and a document open from
+   * somewhere inside it gives no sense of where the thing actually sits.
+   */
+  function showLearnReader(doc) {
+    const lib = byId('lrnLibrary');
+    const reader = byId('lrnReader');
+    if (lib) lib.hidden = true;
+    if (reader) reader.hidden = false;
+
+    if (doc) {
+      LEARN.pickType = '';
+      LEARN.pickModule = doc.module || '';
+      LEARN.pickBiz = doc.business || '';
+    }
+
+    renderLearnTree();
+    renderLearnFiles();
+    renderLearnDoc(doc || null);
+  }
+
+
   /**
    * One document.
    *
-   * AN ANCHOR, NOT A BUTTON, which the original did not have to decide: it
-   * opened a reading pane in the same page. This opens the document in
-   * Drive, and a thing that opens a document in a new tab should be a link
-   * - middle-click, ctrl-click and "copy address" all work, and none of
-   * them do on a button.
+   * A BUTTON, as App.html has it, because pressing it opens the reader
+   * below - not Drive.
+   *
+   * It was an anchor for a while, with a note arguing that a thing which
+   * opens a document in a new tab should be a link so middle-click and
+   * "copy address" work. The argument was sound and the premise was not:
+   * the original never opened a new tab. It opened a reading pane in the
+   * same page, with the folder tree beside it and the neighbouring
+   * documents listed - and that pane had simply not been ported, so the
+   * card had nowhere to go but out of the system.
+   *
+   * The reader exists now, so the card goes back to what it was. "Open
+   * full document" inside the reader is the link to Drive, and that one
+   * IS an anchor.
    */
   function learnCard(d) {
     const admin = LEARN.canArchive;
     const archived = LEARN.shelf === 'archived';
 
     return '<div class="lrn-cardwrap' + (archived ? ' is-archived' : '') + '">' +
-      '<a class="lrn-card" href="' + escapeHtml(driveUrl(d.id)) + '" ' +
-          'target="_blank" rel="noopener noreferrer" ' +
+      '<button class="lrn-card" type="button" ' +
           'data-id="' + escapeHtml(d.id) + '" ' +
           'data-accent="' + learnAccent(d.type) + '">' +
         learnIcon(d.kind) +
@@ -2218,11 +2629,12 @@
           '<span>' + escapeHtml(archived ? (d.archivedAt || 'archived')
                                          : (d.updated || '')) + '</span>' +
         '</span>' +
-      '</a>' +
+      '</button>' +
       /*
-        OUTSIDE THE ANCHOR, not inside it. A button nested in a link is
+        OUTSIDE THE CARD, not inside it. A button nested in a button is
         invalid markup and browsers disagree about which one a click
-        reaches - one of them will open Drive AND archive the document.
+        reaches - one of them will open the reader AND archive the
+        document.
       */
       (admin
         ? '<button class="lrn-archive" type="button" ' +
@@ -2376,6 +2788,73 @@
       search.addEventListener('input', function () {
         LEARN.q = search.value || '';
         renderLearnGrid();
+      });
+    }
+
+    /*
+      ---- THE READER ----
+
+      ONE LISTENER PER CONTAINER rather than one per card, which is
+      App.html's reasoning and worth keeping: the grid and the file list
+      are rewritten on every keystroke and every chip press. Listeners
+      bound to the buttons inside them would have to be rebound each
+      time, and the one that is missed is a card that does nothing when
+      pressed - the kind of fault that appears only after the fourth
+      search and is never reproducible on demand.
+
+      wireLearnCards() re-binds the archive buttons after every render for
+      exactly that reason; these three are bound once, here, because
+      their containers outlive what is inside them.
+    */
+    const grid = byId('lrnGrid');
+    if (grid) {
+      grid.addEventListener('click', function (e) {
+        const card = e.target.closest('.lrn-card');
+        if (!card) return;
+        const doc = learnDocById(card.getAttribute('data-id'));
+        if (doc) showLearnReader(doc);
+      });
+    }
+
+    const back = byId('lrnBack');
+    if (back) back.addEventListener('click', showLearnLibrary);
+
+    const tree = byId('lrnTree');
+    if (tree) {
+      tree.addEventListener('click', function (e) {
+        const node = e.target.closest('.lrn-folder, .lrn-sub');
+        if (!node) return;
+
+        LEARN.pickModule = node.getAttribute('data-module') || '';
+        LEARN.pickBiz = node.getAttribute('data-biz') || '';
+        LEARN.pickType = node.getAttribute('data-type') || '';
+
+        renderLearnTree();
+        renderLearnFiles();
+
+        /*
+          The open document stays open if it is in the folder just
+          chosen, and is cleared if it is not. Keeping it would put a
+          document on screen under a heading that does not contain it.
+        */
+        const open = learnDocById(LEARN.docId);
+        const here = learnInFolder().some(function (d) {
+          return d.id === LEARN.docId;
+        });
+        renderLearnDoc(open && here ? open : null);
+      });
+    }
+
+    const files = byId('lrnFiles');
+    if (files) {
+      files.addEventListener('click', function (e) {
+        const file = e.target.closest('.lrn-file');
+        if (!file) return;
+        const doc = learnDocById(file.getAttribute('data-id'));
+        if (!doc) return;
+        renderLearnDoc(doc);
+        /* Re-drawn so the row just chosen is the lit one. */
+        renderLearnFiles();
       });
     }
   }

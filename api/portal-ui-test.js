@@ -985,16 +985,261 @@ async function main() {
   check('and the shelf starts on the library',
         lrn.library.on && lrn.library.selected === 'true' &&
         !lrn.archived.on);
-  check('A CARD OPENS THE DOCUMENT IN DRIVE, by file id - which survives a ' +
-        'rename, where a path would not',
-        lrn.hrefs.every(function (h) {
-          return /^https:\/\/drive\.google\.com\/file\/d\/[^/]+\/view$/.test(h);
-        }) && lrn.targets.every(function (t) { return t === '_blank'; }),
+  /*
+    A CARD OPENS THE READER, NOT DRIVE.
+
+    This used to assert the opposite, and it was asserting a stopgap. The
+    original opens a reading pane in the same page - the folder the
+    document lives in down the left, its neighbours on the right, the
+    document itself in the middle - and that pane had not been ported. The
+    card was pointed at Drive instead, so pressing one left the system.
+
+    A test written around a shortcut makes the shortcut permanent: this
+    one passed happily for as long as the feature was missing, and would
+    have failed the day it arrived. It asserts the reader now, and Drive
+    is still reachable - from the Open full document button inside it,
+    which is checked where the reader is driven below.
+  */
+  check('A CARD IS A BUTTON, because it opens a pane in this page',
+        await p.evaluate(function () {
+          const cards = document.querySelectorAll('.lrn-card');
+          return cards.length > 0 &&
+                 Array.prototype.every.call(cards, function (c) {
+                   return c.tagName === 'BUTTON' && !c.getAttribute('href');
+                 });
+        }),
         JSON.stringify(lrn.hrefs.slice(0, 2)));
   check('an admin is offered Archive on every card',
         lrn.buttons.length === srv.count &&
         lrn.buttons.every(function (b) { return b === 'Archive'; }),
         JSON.stringify([lrn.buttons.length, srv.count]));
+
+  // =======================================================================
+  console.log('');
+  console.log('  The reader');
+  // =======================================================================
+  /*
+    THE SECOND LEARNINGS SCREEN, which was missing entirely: the library
+    was ported and the reader was not, so a card had nowhere to go but out
+    to Drive. Nothing here had any coverage, which is part of why its
+    absence went unnoticed for so long - every check in this file was
+    about the grid.
+  */
+  const reader = function () {
+    return p.evaluate(function () {
+      const by = function (id) { return document.getElementById(id); };
+      const text = function (id) {
+        const el = by(id);
+        return el ? el.textContent.replace(/\s+/g, ' ').trim() : null;
+      };
+      const frame = document.querySelector('#lrnView iframe');
+      return {
+        open: by('lrnReader') && !by('lrnReader').hidden,
+        libraryShown: by('lrnLibrary') && !by('lrnLibrary').hidden,
+        title: text('lrnDocTitle'),
+        meta: text('lrnDocMeta'),
+        folders: Array.prototype.map.call(
+          document.querySelectorAll('#lrnTree .lrn-folder'),
+          function (b) { return b.textContent.replace(/\s+/g, ' ').trim(); }),
+        lit: (document.querySelector('#lrnTree .lrn-folder.is-on') || {})
+               .textContent,
+        litModule: (document.querySelector('#lrnTree .lrn-folder.is-on') || {})
+                     .getAttribute
+          ? document.querySelector('#lrnTree .lrn-folder.is-on')
+              .getAttribute('data-module')
+          : null,
+        files: document.querySelectorAll('#lrnFiles .lrn-file').length,
+        where: text('lrnFiles') ? text('lrnFiles').split(' ')[0] : null,
+        src: frame ? frame.getAttribute('src') : null,
+        download: (by('lrnDownload') || {}).href || '',
+        downOff: by('lrnDownload') &&
+                 by('lrnDownload').classList.contains('is-off'),
+        openHref: (by('lrnOpen') || {}).href || '',
+        openOff: by('lrnOpen') && by('lrnOpen').classList.contains('is-off')
+      };
+    });
+  };
+
+  const shut = await reader();
+  check('the reader is out of the way until a card is pressed',
+        shut.open === false && shut.libraryShown === true);
+
+  const firstTitle = await p.evaluate(function () {
+    const t = document.querySelector('.lrn-card .lrn-card-title');
+    return t ? t.textContent.trim() : '';
+  });
+  await p.click('.lrn-card');
+  await p.waitForTimeout(400);
+  let r = await reader();
+
+  check('PRESSING A CARD OPENS THE READER IN THIS PAGE',
+        r.open === true && r.libraryShown === false);
+  check('  on the document that was pressed',
+        r.title === firstTitle, r.title + ' / ' + firstTitle);
+  check('the folder tree is drawn beside it',
+        r.folders.length > 0, String(r.folders.length) + ' folders');
+  /*
+    STANDING ON THE DOCUMENT'S OWN FOLDER, and this needs the folder's
+    NAME. Asserting only that something was lit passed just as well when
+    showLearnReader stopped moving the tree at all: "All documents" is a
+    folder and it lights up, so the check could not fail for the reason in
+    its name. The module is read off the server's own payload rather than
+    the screen, so the screen cannot agree with itself and be wrong.
+  */
+  const firstDoc = (srv.docs || []).filter(function (d) {
+    return d.title === firstTitle;
+  })[0];
+  check('and it is standing where that document lives, not on All',
+        Boolean(firstDoc) && Boolean(firstDoc.module) &&
+        r.litModule === firstDoc.module,
+        'lit on "' + r.litModule + '", document is in "' +
+        ((firstDoc || {}).module || '(no module)') + '"');
+  check('the documents beside it are listed',
+        r.files > 0, String(r.files));
+
+  /*
+    THE /preview FORM, AND THIS IS THE ONE THAT MATTERS. Drive refuses to
+    be framed from the ordinary /view address - X-Frame-Options - and the
+    pane renders a grey rectangle with no error anywhere to explain it.
+  */
+  check('THE DOCUMENT IS FRAMED FROM THE /preview ADDRESS, not /view',
+        /^https:\/\/drive\.google\.com\/file\/d\/[^/]+\/preview$/.test(r.src),
+        r.src);
+
+  check('Download and Open are live now, and point at the same file',
+        r.downOff === false && r.openOff === false &&
+        /uc\?export=download&id=/.test(r.download) &&
+        /\/view$/.test(r.openHref),
+        r.download + ' | ' + r.openHref);
+
+  /*
+    THE RULE WHEN THE FOLDER CHANGES, and it is not "always clear".
+
+    App.html: the open document stays open if it is in the folder just
+    chosen, and is cleared if it is not - because keeping it would put a
+    document on screen under a heading that does not contain it. Moving to
+    All documents therefore KEEPS it, which is what caught the first
+    version of this check out: it asserted the pane had emptied, because
+    "changing folder clears it" sounded right.
+
+    So the invariant is driven over every folder in the tree rather than
+    one chosen case: the pane holds a document exactly when that document
+    is in the list beside it.
+  */
+  await p.click('#lrnTree .lrn-folder.is-root');
+  await p.waitForTimeout(300);
+  r = await reader();
+  check('MOVING TO ALL KEEPS THE DOCUMENT, because All contains it',
+        r.title === firstTitle, r.title);
+
+  const fileCount = r.files;
+  check('All documents lists the whole shelf',
+        fileCount === srv.count, fileCount + ' of ' + srv.count);
+
+  const folders = await p.evaluate(function () {
+    return document.querySelectorAll('#lrnTree .lrn-folder').length;
+  });
+  let cleared = 0, broken = [];
+  for (let i = 0; i < folders; i++) {
+    await p.evaluate(function (n) {
+      document.querySelectorAll('#lrnTree .lrn-folder')[n].click();
+    }, i);
+    await p.waitForTimeout(220);
+    const seen = await p.evaluate(function () {
+      const titles = Array.prototype.map.call(
+        document.querySelectorAll('#lrnFiles .lrn-file strong'),
+        function (s) { return s.textContent.trim(); });
+      const shown = document.getElementById('lrnDocTitle').textContent.trim();
+      return { titles: titles, shown: shown };
+    });
+    const open = seen.shown !== 'Nothing open yet';
+    /*
+      ONE DIRECTION, and the other one is not a rule.
+
+      This read `open !== listed` at first and failed on a folder where
+      the document was listed and the pane was empty - which is correct
+      behaviour, not a fault. Clearing is sticky: once a folder that does
+      not contain the document has emptied the pane, walking into a
+      folder that does contain it again does not re-open it. Nothing was
+      chosen, so nothing is shown.
+
+      What must never happen is the other way round: a document on screen
+      under a heading whose list does not hold it, which is the sentence
+      App.html gives for doing any of this.
+    */
+    if (open && seen.titles.indexOf(seen.shown) === -1) {
+      broken.push(String(i) + ': showing ' + seen.shown);
+    }
+    if (!open) cleared++;
+  }
+  check('THE PANE NEVER SHOWS A DOCUMENT THE LIST BESIDE IT DOES NOT HOLD',
+        broken.length === 0, broken.join(', ') || String(folders) + ' folders');
+  check('  and at least one folder really did clear it, so that is tested',
+        cleared > 0, String(cleared) + ' of ' + folders + ' cleared it');
+
+  /*
+    AND THE WAITING STATE IS REAL, not a grey coat of paint. An anchor
+    with no href is not focusable and not clickable; one that merely looks
+    disabled still downloads nothing, loudly.
+  */
+  r = await reader();
+  if (r.title === 'Nothing open yet') {
+    check('WITH NOTHING OPEN THE BUTTONS GO DEAD - no href at all',
+          r.downOff === true && r.openOff === true &&
+          r.download === '' && r.openHref === '',
+          JSON.stringify([r.download, r.openHref]));
+  }
+
+  await p.click('#lrnTree .lrn-folder.is-root');
+  await p.waitForTimeout(250);
+
+  await p.click('#lrnFiles .lrn-file');
+  await p.waitForTimeout(400);
+  r = await reader();
+  check('picking one from the list opens it',
+        r.title !== 'Nothing open yet' && Boolean(r.src), r.title);
+  check('  and that row is the lit one',
+        await p.evaluate(function () {
+          const on = document.querySelector('#lrnFiles .lrn-file.is-on');
+          return Boolean(on) && on.getAttribute('aria-pressed') === 'true';
+        }));
+
+  await p.click('#lrnBack');
+  await p.waitForTimeout(300);
+  r = await reader();
+  check('BACK RETURNS TO THE LIBRARY, without leaving the page',
+        r.open === false && r.libraryShown === true &&
+        (await where(p)).dataPage === 'learnings');
+
+  /*
+    AND COMING BACK TO LEARNINGS OPENS THE LIBRARY, not whatever was last
+    open in the reader.
+
+    The first version of this check tried to switch shelf with the reader
+    open and could not: the shelf tabs live INSIDE #lrnLibrary, which the
+    reader hides. That is worth knowing rather than working around - it
+    means a shelf cannot be switched from the reader at all, and the only
+    way renderLearn() runs while the reader is open is leaving the view
+    and returning. Which is the case to drive.
+
+    Nothing exercised it before, so deleting the line in renderLearn that
+    closes the reader changed no result in this file at all.
+  */
+  await p.click('.lrn-card');
+  await p.waitForTimeout(350);
+  check('  (reader open again, to leave the view underneath it)',
+        (await reader()).open === true);
+
+  await p.click('.portal-tab[data-view="home"]');
+  await p.waitForTimeout(400);
+  await p.click('.portal-tab[data-view="learnings"]');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
+  r = await reader();
+  check('COMING BACK TO LEARNINGS SHOWS THE LIBRARY, not the document left ' +
+        'open in the reader',
+        r.open === false && r.libraryShown === true,
+        JSON.stringify([r.open, r.libraryShown]));
 
   /*
     THE SEARCH AND THE CHIPS WORK OVER WHATEVER SHELF IS OPEN, which is why
