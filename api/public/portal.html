@@ -1120,6 +1120,23 @@
           <button class="lrn-shelf" type="button" data-shelf="archived"
                   role="tab" aria-selected="false">Previous Version<span
                   class="lrn-shelf-n" id="lrnShelfOld"></span></button>
+
+          <!--
+            ADD, FOR ADMINS, and hidden for everybody else. Outside the
+            two tabs but inside the same bar, because it acts on the
+            library rather than choosing which library to look at - and
+            role="tablist" above means a third tab here would be announced
+            as one.
+
+            See db/24-learn-added.sql for why a library that was designed
+            never to be typed into has this at all.
+          -->
+          <button class="lrn-add" id="lrnAdd" type="button" hidden>
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none"
+                 stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                 aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+            New document
+          </button>
         </div>
 
         <!--
@@ -2026,6 +2043,16 @@
     const lib = await get(url);
     LEARN.got[want] = lib;
     LEARN.canArchive = Boolean(lib.canArchive);
+
+    /*
+      NEW DOCUMENT APPEARS WITH THE SAME PERMISSION ARCHIVE DOES, because
+      it is the same decision about the same library, and the server
+      enforces it independently - requireAdmin on /api/learn/add. Hiding a
+      button has never stopped a fetch, and is not what keeps a viewer out.
+    */
+    const add = byId('lrnAdd');
+    if (add) add.hidden = !LEARN.canArchive;
+
     return lib;
   }
 
@@ -2644,6 +2671,27 @@
               ? 'Put this back in the library'
               : 'Replaced? Move it to Previous Version') + '">' +
             (archived ? 'Restore' : 'Archive') +
+          '</button>' +
+          /*
+            AND REMOVE, which is not the same decision as archiving and is
+            drawn so it does not look like it. Archive keeps the document
+            readable on the other shelf; this takes it out of the library
+            altogether.
+
+            Deliberately the quieter of the two: archiving is what should
+            happen to a replaced SOP, and the loud button should be the
+            right one.
+          */
+          '<button class="lrn-remove" type="button" ' +
+            'data-remove="' + escapeHtml(d.id) + '" ' +
+            'data-hand="' + (d.addedBy ? '1' : '') + '" ' +
+            'title="Take this out of the library">' +
+            '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" ' +
+              'stroke="currentColor" stroke-width="1.8" ' +
+              'stroke-linecap="round" aria-hidden="true">' +
+              '<path d="M3 4.5h10M6.5 4.5V3h3v1.5M5 4.5l.6 8.5h4.8l.6-8.5"/>' +
+            '</svg>' +
+            '<span class="sr-only">Remove from the library</span>' +
           '</button>'
         : '') +
       (archived && d.archivedBy
@@ -2667,6 +2715,14 @@
 
 
   function wireLearnCards() {
+    document.querySelectorAll('[data-remove]').forEach(function (button) {
+      button.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        removeDoc(button);
+      });
+    });
+
     document.querySelectorAll('[data-archive]').forEach(function (button) {
       button.addEventListener('click', function (e) {
         e.preventDefault();
@@ -2685,6 +2741,158 @@
    * one back, which is the undo and should not need a second confirmation
    * to reach.
    */
+  // =======================================================================
+  // ADDING AND REMOVING  -  see db/24-learn-added.sql for why these exist
+  // =======================================================================
+  /**
+   * The New document form, built from the server's own lists.
+   *
+   * THE DROPDOWNS ARE NOT TYPED OUT HERE. shelf() carries types, modules
+   * and businesses because the chips above are built from them, and
+   * learn-write.js checks a submitted value against the same lists on the
+   * way in. Three copies of "SOP, User Guideline, Policy, Training" would
+   * be three things to remember when a fifth type is added.
+   */
+  function learnFormHtml(draft) {
+    const d = draft || {};
+    const lib = shelf() || {};
+
+    const options = function (list, chosen, blank) {
+      const items = (list || []).map(function (item) {
+        const name = typeof item === 'string' ? item : item.name;
+        return '<option value="' + escapeHtml(name) + '"' +
+          (name === chosen ? ' selected' : '') + '>' +
+          escapeHtml(name) + '</option>';
+      });
+      return (blank
+        ? '<option value=""' + (chosen ? '' : ' selected') + '>' +
+          escapeHtml(blank) + '</option>'
+        : '') + items.join('');
+    };
+
+    return '<div class="lrn-form">' +
+      '<label>Title' +
+        '<input name="title" type="text" autocomplete="off" ' +
+          'placeholder="SAP S4HANA MM Manual" ' +
+          'value="' + escapeHtml(d.title || '') + '"></label>' +
+      '<label>Drive link' +
+        '<input name="link" type="text" autocomplete="off" ' +
+          'placeholder="https://drive.google.com/file/d/.../view" ' +
+          'value="' + escapeHtml(d.link || '') + '"></label>' +
+      '<div class="lrn-form-two">' +
+        '<label>Type<select name="type">' +
+          options(lib.types, d.type, '') + '</select></label>' +
+        '<label>Module<select name="module">' +
+          options(lib.modules, d.module, '') + '</select></label>' +
+      '</div>' +
+      '<label>Business<select name="business">' +
+        options(lib.businesses, d.business, 'None') + '</select></label>' +
+      '<p class="lrn-form-note">The file stays in Drive and is not copied ' +
+        'here. Press <b>Share</b> on it first and make sure the team can ' +
+        'open it, or the card will be there and the document will not.</p>' +
+    '</div>';
+  }
+
+
+  /**
+   * Adds a document, asking again with what was typed if it is refused.
+   *
+   * RE-ASKED RATHER THAN VALIDATED IN PLACE. The dialog closes when its
+   * button is pressed; keeping it open to show a complaint would need a
+   * place to put the complaint and a way to clear it. Re-opening with the
+   * boxes already filled says the same thing and adds no furniture - and
+   * the sentence comes from the server, so the screen cannot disagree
+   * with what is actually allowed.
+   */
+  async function addDoc() {
+    let draft = {};
+    for (;;) {
+      const got = await easDialog.form({
+        title: 'Add a document to the library',
+        subtitle: 'It appears for everybody straight away',
+        body: learnFormHtml(draft),
+        confirmLabel: 'Add it'
+      });
+      if (!got) return;
+      draft = got;
+
+      let answer;
+      try {
+        answer = await post('/api/learn/add', {
+          title: got.title, link: got.link, type: got.type,
+          module: got.module, business: got.business
+        });
+      } catch (err) {
+        await easDialog.tell({
+          title: 'It was not added',
+          body: '<p>' + escapeHtml(err.message) + '</p>'
+        });
+        continue;
+      }
+
+      LEARN.got.library = null;
+      LEARN.got.archived = null;
+      await openLearnings();
+      await easDialog.tell({
+        title: 'Added',
+        subtitle: answer.title,
+        body: '<p>It is in the library now, and everybody can see it.</p>'
+      });
+      return;
+    }
+  }
+
+
+  /**
+   * Takes a document out of the library.
+   *
+   * THE TWO CASES ARE DIFFERENT AND THE DIALOG SAYS WHICH. A document
+   * added from this screen is only a row, so removing it is the end of
+   * it. One that came from the Drive scan is still in the folder, so the
+   * next import puts it straight back - and somebody who deletes the same
+   * document three times and watches it return deserves to have been told
+   * the first time.
+   */
+  async function removeDoc(button) {
+    const id = button.getAttribute('data-remove');
+    const byHand = button.getAttribute('data-hand') === '1';
+    const title = (button.parentElement.querySelector('.lrn-card-title') || {})
+      .textContent || 'this document';
+
+    const yes = await easDialog.confirm({
+      title: 'Take this out of the library?',
+      subtitle: String(title).trim(),
+      body: '<p>The file in Drive is <b>not</b> deleted. This removes the ' +
+            'card and nothing else.</p>' +
+            (byHand
+              ? '<p>It was added from this screen, so removing it is the ' +
+                'end of it here.</p>'
+              : '<p><b>It came from the Drive folder scan.</b> The next ' +
+                'import will put it back, because the folder still holds ' +
+                'it. To take it out for good, remove it from the folder ' +
+                'too - or use <b>Archive</b>, which keeps it readable ' +
+                'under Previous Version.</p>'),
+      confirmLabel: 'Yes, remove it',
+      tone: 'danger'
+    });
+    if (!yes) return;
+
+    try {
+      await post('/api/learn/delete', { id: id });
+    } catch (err) {
+      await easDialog.tell({
+        title: 'It was not removed',
+        body: '<p>' + escapeHtml(err.message) + '</p>'
+      });
+      return;
+    }
+
+    LEARN.got.library = null;
+    LEARN.got.archived = null;
+    await openLearnings();
+  }
+
+
   async function archiveDoc(button) {
     const id = button.getAttribute('data-archive');
     const restore = button.getAttribute('data-restore') === '1';
@@ -2815,6 +3023,9 @@
         if (doc) showLearnReader(doc);
       });
     }
+
+    const add = byId('lrnAdd');
+    if (add) add.addEventListener('click', function () { addDoc(); });
 
     const back = byId('lrnBack');
     if (back) back.addEventListener('click', showLearnLibrary);

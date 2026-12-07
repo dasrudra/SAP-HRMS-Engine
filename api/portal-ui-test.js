@@ -1014,6 +1014,99 @@ async function main() {
         lrn.buttons.every(function (b) { return b === 'Archive'; }),
         JSON.stringify([lrn.buttons.length, srv.count]));
 
+  /*
+    ---- ADDING AND REMOVING ----
+
+    A library that was designed never to be typed into, with a way to type
+    into it. db/24-learn-added.sql carries the argument; the short version
+    is that the Drive scan which used to be the only way in is Apps Script
+    and is not ported, so without this a new SOP cannot reach the new
+    system from the screen at all.
+  */
+  check('AN ADMIN IS OFFERED A WAY TO ADD A DOCUMENT',
+        await p.isVisible('#lrnAdd'));
+  check('and a way to remove one, on every card',
+        await p.evaluate(function () {
+          return document.querySelectorAll('[data-remove]').length;
+        }) === srv.count);
+  /*
+    THE CARD SAYS WHETHER THE DOCUMENT CAME FROM THE SCAN, because the
+    dialog has to warn that a scanned one returns on the next import and
+    a hand-added one does not.
+  */
+  /*
+    AND THE CARD SAYS WHICH KIND OF DOCUMENT IT IS.
+
+    Asking only whether the attribute EXISTS catches nothing: it is always
+    written, carrying '' for a scanned document and '1' for a hand-added
+    one, so a server that stopped reporting it left every card looking
+    exactly the same and this check at full marks. Proved by setting
+    addedBy to a flat false and watching nothing fail.
+
+    So one document is really added through the API and its own card is
+    read back. The scanned fixtures beside it must say the opposite, or
+    the attribute is just decoration.
+  */
+  const HAND_ID = 'TEST-PRT-HANDADDED';
+  await fetch(BASE + '/api/learn/add', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json',
+               Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') },
+    body: JSON.stringify({
+      title: 'TEST-PRT Added By Hand.pdf',
+      link: 'https://drive.google.com/file/d/' + HAND_ID + '/view',
+      type: 'SOP', module: 'MM', business: 'RMG'
+    })
+  });
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
+
+  const marks = await p.evaluate(function (handId) {
+    const out = { hand: null, scanned: [] };
+    Array.prototype.forEach.call(document.querySelectorAll('[data-remove]'),
+      function (b) {
+        const value = b.getAttribute('data-hand');
+        if (b.getAttribute('data-remove') === handId) out.hand = value;
+        else out.scanned.push(value);
+      });
+    return out;
+  }, HAND_ID);
+
+  check('A DOCUMENT ADDED FROM THE SCREEN SAYS SO ON ITS CARD',
+        marks.hand === '1', JSON.stringify(marks.hand));
+  check('  and the scanned ones say the opposite, so it is not decoration',
+        marks.scanned.length > 0 &&
+        marks.scanned.every(function (v) { return v === ''; }),
+        JSON.stringify(marks.scanned.slice(0, 3)));
+
+  await fetch(BASE + '/api/learn/delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json',
+               Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') },
+    body: JSON.stringify({ id: HAND_ID })
+  });
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
+  lrn = await shelfOf();
+  check('AND REMOVING IT PUTS THE LIBRARY BACK AS IT WAS',
+        lrn.cards.length === srv.count,
+        lrn.cards.length + ' of ' + srv.count);
+
+  /*
+    REMOVE IS NOT INSIDE THE CARD, and that is not decoration. The card is
+    a button now; a button inside a button is invalid markup and browsers
+    disagree about which one a click reaches - one of them opens the
+    reader AND removes the document.
+  */
+  check('REMOVE AND ARCHIVE SIT BESIDE THE CARD, not inside it',
+        await p.evaluate(function () {
+          return Array.prototype.every.call(
+            document.querySelectorAll('[data-remove], [data-archive]'),
+            function (b) { return !b.closest('.lrn-card'); });
+        }));
+
   // =======================================================================
   console.log('');
   console.log('  The reader');
@@ -1395,6 +1488,32 @@ async function main() {
         JSON.stringify(lrn.cards.length));
   check('AND IS OFFERED NO ARCHIVE BUTTON AT ALL',
         lrn.buttons.length === 0, JSON.stringify(lrn.buttons));
+  check('nor a way to add a document',
+        await p.isHidden('#lrnAdd'));
+  check('nor a way to remove one',
+        await p.evaluate(function () {
+          return document.querySelectorAll('[data-remove]').length;
+        }) === 0);
+  /*
+    AND THE SERVER REFUSES THEM INDEPENDENTLY. A hidden button has never
+    stopped a fetch, and the check below is what actually keeps a viewer
+    out of the library's contents.
+  */
+  const viewerAdd = await p.evaluate(async function () {
+    const r = await fetch('/api/learn/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' +
+                   (sessionStorage.getItem('easToken') || '') },
+      body: JSON.stringify({ title: 'Sneaked in.pdf',
+                             link: 'https://drive.google.com/file/d/' +
+                                   'TEST-PRT-SNEAK/view',
+                             type: 'SOP', module: 'MM' })
+    });
+    return r.status;
+  });
+  check('AND THE SERVER REFUSES A VIEWER ADDING ONE ANYWAY',
+        viewerAdd === 403, String(viewerAdd));
   check('but can still open Previous Version, which is the whole reason it ' +
         'exists - the people who follow an SOP need the old one, not the ' +
         'people who replace it',
@@ -3287,7 +3406,8 @@ async function main() {
   ];
   const ON_PURPOSE = [
     '/api/objectives/milestone',   // the seven refusals, Objective section
-    '/api/knowledge'               // the untitled share, Knowledge section
+    '/api/knowledge',              // the untitled share, Knowledge section
+    '/api/learn/add'               // the viewer's refused add, Learnings
   ];
   const unexpected = badRequests.filter(function (r) {
     if (NOT_OURS.some(function (host) { return r.indexOf(host) !== -1; })) {

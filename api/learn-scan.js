@@ -252,7 +252,39 @@ async function loadRows(rows) {
       'SELECT file_id, archived, archived_at, archived_by FROM learn');
     was.rows.forEach(function (r) { kept[r.file_id] = r; });
 
-    await client.query('DELETE FROM learn');
+    /*
+      ROWS ADDED BY HAND SURVIVE THE RELOAD.
+
+      This used to be a bare DELETE, which is right for a table that is a
+      cache of the Drive folder and nothing else. It stopped being the
+      whole truth when the library grew a way to add one document from the
+      screen: that row is not in the export, so a bare DELETE removed it -
+      silently, the document simply gone and nothing saying why.
+
+      Same reasoning as the three archive columns above. These are facts
+      this system owns and the export does not hold, so they are carried
+      across rather than rebuilt.
+
+      AND THE SCAN STILL WINS ON A COLLISION. A document added by hand and
+      later picked up by the scan arrives with the same Drive file id - it
+      is the same file - and the scanned row replaces it. Deleting those
+      first is what makes the INSERT below safe; the folder is the
+      authority and this is a way in, not a second source of truth.
+    */
+    const byHand = await client.query(
+      'SELECT file_id FROM learn WHERE added_by <> \'\'');
+    const handIds = byHand.rows.map(function (r) { return r.file_id; });
+    const incoming = {};
+    rows.forEach(function (r) { incoming[r.file_id] = true; });
+
+    const survivors = handIds.filter(function (id) { return !incoming[id]; });
+
+    if (survivors.length) {
+      await client.query(
+        'DELETE FROM learn WHERE file_id <> ALL($1::text[])', [survivors]);
+    } else {
+      await client.query('DELETE FROM learn');
+    }
 
     let loaded = 0;
     let stillArchived = 0;

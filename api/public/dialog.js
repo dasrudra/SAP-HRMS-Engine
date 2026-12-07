@@ -79,6 +79,20 @@
    *                a sentence the screen did not mean to say.
    *   oneButton    true to drop Cancel, for a dialog that only informs
    */
+  /** Every named field inside the dialog body, as { name: value }. */
+  function readFields() {
+    const out = {};
+    const body = document.getElementById('modalBody');
+    if (!body) return out;
+    Array.prototype.forEach.call(body.querySelectorAll('[name]'),
+      function (el) {
+        out[el.getAttribute('name')] =
+          el.type === 'checkbox' ? el.checked : String(el.value || '').trim();
+      });
+    return out;
+  }
+
+
   function ask(opts) {
     const o = opts || {};
     if (!ensure()) return Promise.resolve(window.confirm(o.title));
@@ -110,6 +124,20 @@
       function close(answer) {
         backdrop.hidden = true;
         /*
+          THE FIELDS ARE READ BEFORE THE BODY IS EMPTIED, and the order is
+          the whole reason this is here rather than in the caller.
+
+          A caller cannot read them after the promise resolves: the next
+          few lines wipe #modalBody, deliberately, so a password shown once
+          is not left sitting in the page. So a dialog that ASKS for
+          something - as opposed to asking whether - has to take its
+          answers on the way out.
+
+          Only with `collect`, so every existing caller keeps resolving a
+          plain boolean and nothing has to change.
+        */
+        const values = o.collect ? readFields() : null;
+        /*
           AND THE BODY IS EMPTIED, which is not tidiness.
 
           Two dialogs in this system show a password exactly once - a reset
@@ -131,7 +159,7 @@
         cancel.removeEventListener('click', onNo);
         backdrop.removeEventListener('mousedown', onOutside);
         document.removeEventListener('keydown', onKey);
-        resolve(answer);
+        resolve(o.collect ? { ok: answer, values: values } : answer);
       }
       function onYes() { close(true); }
       function onNo() { close(false); }
@@ -167,5 +195,30 @@
   }
 
 
-  return { confirm: ask, tell: tell };
+  /**
+   * A dialog that asks FOR something rather than whether.
+   *
+   * The body is markup the caller builds, carrying inputs with `name`
+   * attributes. Resolves with those values as an object, or null if it was
+   * cancelled - so `if (!got) return;` is the whole cancel path.
+   *
+   * It does not validate. The caller knows what the fields mean, and a
+   * dialog that refuses to close while something is wrong needs somewhere
+   * to put the complaint; re-asking with what was typed already in the
+   * boxes says the same thing with no new furniture.
+   */
+  function form(opts) {
+    const o = opts || {};
+    return ask({
+      title: o.title,
+      subtitle: o.subtitle,
+      body: o.body,
+      tone: 'info',
+      confirmLabel: o.confirmLabel || 'Add',
+      collect: true
+    }).then(function (r) { return r && r.ok ? r.values : null; });
+  }
+
+
+  return { confirm: ask, tell: tell, form: form };
 }));

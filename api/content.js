@@ -727,7 +727,7 @@ async function readLearn(options) {
 
   const rows = await db.query(
     `SELECT file_id, title, type, module, business, kind, size, updated,
-            path, archived, archived_at, archived_by
+            path, archived, archived_at, archived_by, added_by
        FROM learn
       WHERE btrim(title) <> '' AND archived = $1`, [archived]);
 
@@ -763,7 +763,16 @@ async function readLearn(options) {
       */
       archivedAt: archived ? shortDate(r.archived_at
         ? new Date(r.archived_at) : null) : '',
-      archivedBy: archived ? String(r.archived_by || '').trim() : ''
+      archivedBy: archived ? String(r.archived_by || '').trim() : '',
+      /*
+        WHETHER THIS ROW CAME FROM THE SCAN OR FROM SOMEBODY'S HANDS.
+
+        Only the fact, not the name: the screen needs it to say what
+        removing the document will actually do - gone for good, or back on
+        the next import because the Drive folder still holds it - and who
+        added it is nobody's business on a library card.
+      */
+      addedBy: Boolean(String(r.added_by || '').trim())
     };
   });
 

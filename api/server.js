@@ -37,6 +37,7 @@ const msgWrite = require('./messenger-write');
 const content = require('./content');
 const portalContent = require('./portal-content');
 const teamDirectory = require('./team-directory');
+const learnWrite = require('./learn-write');
 const kpiRead = require('./kpi-read');
 const backup = require('./backup');
 const uploads = require('./uploads');
@@ -2533,6 +2534,85 @@ app.post('/api/learn/archive', requireAuth, requireAdmin,
       });
     } catch (err) {
       fail(res, err, 'could not change that document');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/learn/add - put one document into the library. ADMINS.
+// ---------------------------------------------------------------------------
+/*
+  THE LIBRARY HAS NEVER BEEN TYPED INTO, and db/24-learn-added.sql carries
+  the argument for why this exists anyway: `learn` is a cache of a Drive
+  folder kept current by an hourly Apps Script scan, and that scan is not
+  ported. Until it is, a new SOP cannot reach this system from the screen
+  at all.
+
+  ADMIN, the same as archiving, because it is the same kind of decision
+  about the same library - and a viewer who could add documents could put
+  anything in front of the whole team.
+*/
+app.post('/api/learn/add', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const done = await learnWrite.add({
+        title: body.title,
+        link: body.link,
+        type: body.type,
+        module: body.module,
+        business: body.business
+      }, req.user.employeeId);
+
+      /*
+        400 AND NOT 500 when it is refused. Nothing went wrong here - the
+        document was not acceptable, and the sentence saying why is the
+        useful part of the answer.
+      */
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+
+      console.log('  Added "' + done.title + '" to Learnings by ' +
+                  req.user.employeeId);
+
+      res.json({ ok: true, id: done.id, title: done.title,
+                 message: 'Added to the library.' });
+    } catch (err) {
+      fail(res, err, 'could not add that document');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/learn/delete - take one out of the library. ADMINS.
+// ---------------------------------------------------------------------------
+/*
+  THE DRIVE FILE IS NOT TOUCHED. This removes the row; the document stays
+  where it is and anybody with the link still has it.
+
+  Which means a document that came from the SCAN comes back on the next
+  import, because the folder still holds it. The screen says so before
+  asking, and learn-write.js's remove() explains why that is told rather
+  than quietly prevented.
+*/
+app.post('/api/learn/delete', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const done = await learnWrite.remove((req.body || {}).id);
+
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+
+      console.log('  Removed "' + done.title + '" from Learnings by ' +
+                  req.user.employeeId);
+
+      res.json({ ok: true, title: done.title,
+                 wasAddedByHand: done.wasAddedByHand,
+                 message: 'Removed from the library.' });
+    } catch (err) {
+      fail(res, err, 'could not remove that document');
     }
   });
 
