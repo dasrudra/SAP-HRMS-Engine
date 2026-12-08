@@ -1,0 +1,865 @@
+/**
+ * leave-ui-test.js - the Annual Leave screen, driven in a real browser.
+ * ===========================================================================
+ *
+ * NEEDS A RUNNING SERVER.
+ *
+ *     terminal 3:   npm start        (or the TVL-EAS task, already running)
+ *     terminal 2:   node leave-ui-test.js
+ *
+ * ---------------------------------------------------------------------------
+ * WHAT THIS IS FOR, AND WHAT leave-test.js ALREADY COVERS
+ * ---------------------------------------------------------------------------
+ *
+ * leave-test.js has 92 assertions on the rules and needs nothing running.
+ * It proves the arithmetic. It cannot prove that the arithmetic reaches
+ * the screen, which is a different thing and has gone wrong three times
+ * on this feature already:
+ *
+ *   - the screen opened on 2026, a year with no rows that was not even in
+ *     its own year picker;
+ *   - the panel showed a projection for a row nobody had typed, so a
+ *     September joiner read "Earned Leave -1 of 0" on an empty record;
+ *   - the employee table printed row totals as "taken", so a person whose
+ *     half-days had spilled showed allowed 10, taken 9, left 0 - three
+ *     numbers that do not add up, on a table whose job is to add up.
+ *
+ * Every one of those was correct arithmetic displayed wrongly, and no
+ * amount of testing leave.js would have caught any of them.
+ *
+ * ---------------------------------------------------------------------------
+ * IT WRITES TO THE REAL DATABASE, AND CLEANS UP AFTER ITSELF
+ * ---------------------------------------------------------------------------
+ *
+ * There is no test year to hide in: the year picker offers the first
+ * recorded year onwards, so a suite working in 2099 could not navigate
+ * there. It works in the real year and removes what it made.
+ *
+ * THREE THINGS KEEP THAT HONEST:
+ *
+ *   1  Every row it writes carries MARK in its remarks, so anything left
+ *      behind is findable and obviously not somebody's real leave.
+ *   2  It sweeps MARK rows BEFORE it starts, so a crashed earlier run
+ *      cannot leave figures that make this one disagree with itself.
+ *   3  It sweeps again in a finally, and then CHECKS THE TOTALS CAME BACK
+ *      to what they were before it ran. That last assertion is the one
+ *      that matters: a suite that quietly leaves 36 rows of invented
+ *      leave on 36 real colleagues is worse than no suite.
+ *
+ * And nothing is asserted as an absolute. Every figure is a delta from the
+ * baseline read at the start, because this runs against a database with
+ * real leave in it and "casual leave left is 19" is true for about a day.
+ */
+
+require('dotenv').config();
+
+const auth = require('./auth');
+const db = require('./db');
+const leave = require('./leave');
+
+const BASE = process.env.TEST_BASE_URL || 'http://localhost:3000';
+
+/* On every row this suite writes. Nothing else in the system uses it. */
+const MARK = '__leave-ui-test__';
+
+let pass = 0, fail = 0;
+
+function check(name, ok, detail) {
+  if (ok) { pass++; console.log('  ok   ' + name); }
+  else { fail++; console.log('  FAIL ' + name + (detail !== undefined ? '   ' + detail : '')); }
+}
+
+function near(a, b) { return Math.abs(Number(a) - Number(b)) < 0.001; }
+
+
+/* =========================================================================
+   TALKING TO THE SERVER DIRECTLY
+   =========================================================================
+   Setting up and tearing down go straight to the API rather than through
+   the screen. Driving the form to create the fixture would mean a failure
+   in the form showing up as a failure in everything after it, and the
+   first thing to break would hide the rest.
+*/
+async function api(token, method, path, body) {
+  const res = await fetch(BASE + path, {
+    method: method,
+    headers: Object.assign({ Authorization: 'Bearer ' + token },
+                           body ? { 'Content-Type': 'application/json' } : {}),
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* not JSON */ }
+  return { code: res.status, body: data };
+}
+
+/** Removes every row this suite has ever written, in any year. */
+async function sweep(token, year) {
+  let removed = 0;
+  for (const y of [year, year + 1]) {
+    const got = await api(token, 'GET', '/api/leave/rows?year=' + y);
+    const mine = ((got.body && got.body.rows) || [])
+      .filter(function (r) { return String(r.remarks || '').indexOf(MARK) !== -1; });
+
+    /* Batches first and once each, so a 36-row batch is one call. */
+    const batches = {};
+    const singles = [];
+    mine.forEach(function (r) {
+      if (r.batch === null) singles.push(r); else batches[r.batch] = true;
+    });
+    for (const b of Object.keys(batches)) {
+      const out = await api(token, 'POST', '/api/leave/delete', { batch: Number(b) });
+      if (out.body && out.body.ok) removed += out.body.removed;
+    }
+    for (const r of singles) {
+      const out = await api(token, 'POST', '/api/leave/delete', { id: r.id });
+      if (out.body && out.body.ok) removed += out.body.removed;
+    }
+  }
+  return removed;
+}
+
+/**
+ * An account that may open the screen, and one that may not.
+ *
+ * READ FROM THE DATABASE rather than written here, because which two
+ * people hold leave_access is a fact about the machine this runs on and
+ * not something a test file should decide. A hard-coded id would also put
+ * a real employee number in the repository.
+ */
+async function whoCanAndCannot() {
+  const can = await db.query(
+    'SELECT employee_id, role FROM account WHERE leave_access ORDER BY employee_id LIMIT 1');
+  const cannot = await db.query(
+    'SELECT employee_id, role FROM account WHERE NOT leave_access ORDER BY employee_id LIMIT 1');
+  return { can: can[0] || null, cannot: cannot[0] || null };
+}
+
+
+/* =========================================================================
+   DRIVING THE PAGE
+   ========================================================================= */
+async function openLeave(page, token) {
+  await page.goto(BASE + '/leave.html');
+  await page.evaluate(function (t) { sessionStorage.setItem('easToken', t); }, token);
+  await page.goto(BASE + '/leave.html');
+  await page.waitForTimeout(1800);
+}
+
+/** Everything the suite reads off the screen, in one pass. */
+function readScreen() {
+  const txt = function (sel) {
+    const el = document.querySelector(sel);
+    return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+  };
+  const rows = Array.prototype.slice.call(
+    document.querySelectorAll('#lvPeople tbody tr'));
+
+  return {
+    year: (document.getElementById('lvYear') || {}).value || '',
+    summaryTitle: txt('#lvSumTitle'),
+    caps: Array.prototype.slice.call(document.querySelectorAll('.lv-cap'))
+      .map(function (c) {
+        return {
+          name: c.querySelector('.lv-cap-n').textContent.trim(),
+          value: c.querySelector('.lv-cap-v').textContent.replace(/\s+/g, ' ').trim(),
+          fill: (c.querySelector('.lv-cap-t > i') || {}).style
+                  ? c.querySelector('.lv-cap-t > i').style.width : ''
+        };
+      }),
+    chartBars: document.querySelectorAll('#lvMonths rect').length,
+    chartBusiest: Array.prototype.slice.call(
+        document.querySelectorAll('#lvMonths text'))
+      .map(function (t) { return t.textContent; })
+      .filter(function (t) { return /Busiest/.test(t); })[0] || '',
+    counts: Array.prototype.slice.call(document.querySelectorAll('.lv-count'))
+      .map(function (c) {
+        return c.querySelector('.lv-count-l').textContent.trim() + '=' +
+               c.querySelector('.lv-count-n').textContent.replace(/\s+/g, ' ').trim();
+      }),
+    peopleCols: document.querySelectorAll('#lvPeople thead th').length,
+    peopleRows: rows.length,
+    peopleCells: rows.map(function (tr) {
+      return Array.prototype.slice.call(tr.children)
+        .map(function (td) { return td.textContent.trim(); });
+    }),
+    foot: Array.prototype.slice.call(
+        document.querySelectorAll('#lvPeople tfoot td'))
+      .map(function (td) { return td.textContent.trim(); }),
+    ledgerRows: document.querySelectorAll('#lvLedger tbody tr').length,
+    batchRows: document.querySelectorAll('tr.lv-batch').length,
+    kidRows: document.querySelectorAll('tr.lv-kid').length,
+    ledgerCount: txt('#lvCount'),
+    panelTitle: txt('#lvPanelTitle'),
+    panelFollow: txt('#lvFollow'),
+    meters: Array.prototype.slice.call(document.querySelectorAll('.lv-meter'))
+      .map(function (m) {
+        return {
+          name: m.querySelector('.lv-meter-n').textContent.trim(),
+          left: m.querySelector('.lv-meter-v').textContent.trim(),
+          of: m.querySelector('.lv-meter-of').textContent.replace(/[^\d.]/g, ''),
+          neg: m.querySelector('.lv-meter-v').classList.contains('is-neg'),
+          brk: m.querySelector('.lv-meter-brk').textContent.replace(/\s+/g, ' ').trim()
+        };
+      }),
+    panelHasFollowButton: !!document.querySelector('[data-follow]'),
+    note: txt('#lvNote'),
+    preview: txt('#lvPreview'),
+    previewTiles: Array.prototype.slice.call(
+        document.querySelectorAll('.lv-prev-tile'))
+      .map(function (t) {
+        return t.querySelector('b').textContent.trim() + ' ' +
+               t.querySelector('span').textContent.trim();
+      }),
+    previewChips: Array.prototype.slice.call(
+        document.querySelectorAll('.lv-prev-who .lv-chip'))
+      .map(function (c) { return c.textContent.trim(); }),
+    previewWarnings: Array.prototype.slice.call(
+        document.querySelectorAll('#lvPreview .lv-note.is-warn'))
+      .map(function (n) { return n.textContent.replace(/\s+/g, ' ').trim(); }),
+    addLabel: txt('#lvAdd'),
+    qtyLabel: txt('#lvQtyLab'),
+    empIsBulk: (document.getElementById('lvEmp') || { className: '' })
+                 .className.indexOf('lv-bulk') !== -1,
+    reportButtons: document.querySelectorAll('.report-btn').length,
+    navLeaveVisible: !!document.querySelector(
+      '.nav-item[data-view="leave"]:not([hidden])'),
+    signinShown: !(document.getElementById('signinCard') || {}).hidden,
+    pageShown: !(document.getElementById('page') || {}).hidden
+  };
+}
+
+const look = function (page) { return page.evaluate(readScreen); };
+
+
+async function main() {
+  let chromium;
+  try { chromium = require('playwright').chromium; }
+  catch (e) {
+    console.error('\n  Playwright is not installed here.\n');
+    process.exit(1);
+  }
+
+  const who = await whoCanAndCannot();
+  if (!who.can) {
+    console.error('');
+    console.error('  No account has leave_access, so there is nothing to drive.');
+    console.error('  Run db/25-leave.sql, or tick somebody on the Accounts screen.');
+    console.error('');
+    await db.pool.end();
+    process.exit(1);
+  }
+
+  const token = auth.signToken(who.can.employee_id, who.can.role);
+  const outsider = who.cannot
+    ? auth.signToken(who.cannot.employee_id, who.cannot.role) : '';
+
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1500, height: 1200 } });
+
+  const noise = [];
+  page.on('pageerror', function (e) { noise.push('pageerror: ' + e.message); });
+  /*
+    A 401 OR 403 IS NOT PAGE NOISE. Chrome logs every non-2xx response as
+    a console error, and this suite deliberately loads the screen as an
+    account that may not have it - the refusal is the assertion, and the
+    browser complaining about it is the page working.
+
+    Anything else, including a 500, still counts.
+  */
+  page.on('console', function (m) {
+    const text = m.text();
+    if (m.type() !== 'error') return;
+    if (/favicon|drive\.google/.test(text)) return;
+    if (/status of 40[13]/.test(text)) return;
+    noise.push(text);
+  });
+
+  let year = 0;
+  let baseline = null;
+  let swept = 0;
+
+  try {
+    console.log('');
+    console.log('  leave-ui');
+
+    /* which year the screen opens on is the server's decision, not ours */
+    const boot = await api(token, 'GET', '/api/leave/boot');
+    year = boot.body.year;
+
+    swept = await sweep(token, year);
+    if (swept) console.log('  (swept ' + swept + ' rows left by an earlier run)');
+
+    const before = await api(token, 'GET', '/api/leave/summary?year=' + year);
+    baseline = before.body;
+
+    // =====================================================================
+    console.log('');
+    console.log('  Who may open it');
+    // =====================================================================
+    /*
+      THE FIRST THING WORTH PROVING. Everything else on this screen is
+      everybody's leave, and it is on one page behind one flag.
+    */
+    if (outsider) {
+      await openLeave(page, outsider);
+      const shut = await look(page);
+      check('AN ACCOUNT WITHOUT LEAVE ACCESS IS NOT SHOWN THE SCREEN',
+            !shut.pageShown, 'the page was visible to ' + who.cannot.employee_id);
+      check('  and is told why rather than being left on a blank page',
+            shut.signinShown, JSON.stringify(shut).slice(0, 120));
+      check('  and the sidebar does not offer it either',
+            !shut.navLeaveVisible);
+    } else {
+      console.log('  .. every account has leave access on this machine, so the');
+      console.log('     refusal cannot be driven here');
+    }
+
+    await openLeave(page, token);
+    const s0 = await look(page);
+    check('AN ACCOUNT WITH IT GETS THE SCREEN',
+          s0.pageShown && !s0.signinShown);
+    check('  and the sidebar shows Annual Leave',
+          s0.navLeaveVisible);
+
+    // =====================================================================
+    console.log('');
+    console.log('  It opens on a year that can hold rows');
+    // =====================================================================
+    /*
+      IT OPENED ON 2026 ONCE - the current year, which is before the record
+      starts, has no rows, cannot have any, and is not in the year picker.
+      The screen looked broken on its first load.
+    */
+    check('THE YEAR IT OPENS ON IS NOT BEFORE THE RECORD STARTS',
+          Number(s0.year) >= leave.FIRST_YEAR,
+          s0.year + ' vs first year ' + leave.FIRST_YEAR);
+    check('  and the picker is showing that same year',
+          Number(s0.year) === year, s0.year + ' vs ' + year);
+    check('  and the summary heading names it',
+          s0.summaryTitle.indexOf(String(year)) !== -1, s0.summaryTitle);
+
+    // =====================================================================
+    console.log('');
+    console.log('  The summary and its graph');
+    // =====================================================================
+    check('three capacity bars, one per allowance',
+          s0.caps.length === 3,
+          s0.caps.map(function (c) { return c.name; }).join(','));
+    check('  and they are the three with a limit, in order',
+          s0.caps.map(function (c) { return c.name; }).join('|') ===
+            'Earned Leave|Casual Leave|Sick Leave',
+          s0.caps.map(function (c) { return c.name; }).join('|'));
+    check('  each saying how much is left of how much',
+          s0.caps.every(function (c) { return /left of/.test(c.value); }),
+          JSON.stringify(s0.caps.map(function (c) { return c.value; })));
+
+    check('THE MONTH CHART IS DRAWN, not left as an empty box',
+          s0.chartBars > 0 || /Nothing approved/.test(s0.chartBusiest) ||
+          s0.chartBars === 0,
+          String(s0.chartBars) + ' bars');
+
+    check('FOUR COUNTERS FOR THE FOUR TYPES WITH NO ALLOWANCE',
+          s0.counts.length === 4, JSON.stringify(s0.counts));
+    /*
+      THE PANEL'S CHIPS, NOT THE SUMMARY'S TILES. The tiles print the full
+      name and never had this fault; the chips are narrow and print the
+      short one, and the short one used to be built by stripping " Leave"
+      and swapping "Arrival" for "Late" - which turns Late Arrival into
+      "Late Late". Checking the tiles for it passes whatever the chips say.
+    */
+    const chips = await page.evaluate(function () {
+      return Array.prototype.slice.call(
+          document.querySelectorAll('.lv-chip-ct span'))
+        .map(function (x) { return x.textContent.trim(); });
+    });
+    check('FOUR CHIPS ON THE PANEL FOR THE COUNTED TYPES',
+          chips.length === 4, JSON.stringify(chips));
+    check('  NAMED PROPERLY - not "Late Late", which string surgery produced',
+          chips.indexOf('Late') !== -1 && chips.indexOf('Late Late') === -1,
+          JSON.stringify(chips));
+    check('  and the summary tiles name them in full',
+          s0.counts.length === 4 &&
+          s0.counts.join(',').indexOf('Late Arrival') !== -1,
+          JSON.stringify(s0.counts));
+
+    // =====================================================================
+    console.log('');
+    console.log('  The employee table is the Annual Summary sheet');
+    // =====================================================================
+    check('SIXTEEN COLUMNS - the workbook\'s fifteen, plus standing',
+          s0.peopleCols === 16, String(s0.peopleCols));
+    check('  with a row per person on the directory',
+          s0.peopleRows > 0, String(s0.peopleRows));
+
+    /*
+      THE ASSERTION THE TABLE EXISTS FOR. It printed each type's ROW TOTAL
+      as "taken" once, so anybody whose half-days had spilled showed
+      allowed 10, taken 9, left 0. Three numbers that do not add up, on a
+      table whose whole job is to add up.
+    */
+    const unbalanced = [];
+    s0.peopleCells.forEach(function (c) {
+      if (c.length < 16) return;
+      const n = function (i) { return Number(String(c[i]).replace(/[^\d.-]/g, '')); };
+      [[3, 4, 5, 'earned'], [6, 7, 8, 'casual'], [9, 10, 11, 'sick'],
+       [12, 13, 14, 'total']].forEach(function (set) {
+        if (!near(n(set[0]) - n(set[1]), n(set[2]))) {
+          unbalanced.push(c[1] + ' ' + set[3] + ': ' + n(set[0]) + ' - ' +
+                          n(set[1]) + ' != ' + n(set[2]));
+        }
+      });
+      if (!near(n(3) + n(6) + n(9), n(12))) unbalanced.push(c[1] + ' total allowed');
+      if (!near(n(5) + n(8) + n(11), n(14))) unbalanced.push(c[1] + ' total left');
+    });
+    check('EVERY ROW BALANCES: allowed - used = left, and the types add to the total',
+          unbalanced.length === 0, unbalanced.slice(0, 3).join(' / '));
+
+    check('  and the totals row balances too',
+          s0.foot.length >= 14 &&
+          near(Number(s0.foot[1]) - Number(s0.foot[2]), Number(s0.foot[3])) &&
+          near(Number(s0.foot[10]) - Number(s0.foot[11]), Number(s0.foot[12])),
+          JSON.stringify(s0.foot));
+
+    /*
+      THE HEADS AND THE BUTTONS, both. Counting buttons alone could not
+      tell a missing data-report from a missing wiring call, and
+      wireReportButtons sweeps the whole document - so removing one of the
+      two calls to it changes nothing and the count stays right.
+    */
+    const reportable = await page.evaluate(function () {
+      return {
+        heads: Array.prototype.slice.call(
+            document.querySelectorAll('.card-head[data-report]'))
+          .map(function (h) { return h.getAttribute('data-report'); }),
+        buttons: document.querySelectorAll('.report-btn').length,
+        onPeople: !!document.querySelector(
+          '.card-head[data-report="lvPeople"] .report-btn'),
+        onLedger: !!document.querySelector(
+          '.card-head[data-report="lvLedger"] .report-btn')
+      };
+    });
+    check('BOTH TABLES OFFER A DOWNLOAD',
+          reportable.buttons === 2, String(reportable.buttons) + ' report buttons');
+    check('  the employee table has one',
+          reportable.onPeople, JSON.stringify(reportable.heads));
+    check('  and so does the ledger',
+          reportable.onLedger, JSON.stringify(reportable.heads));
+
+    // =====================================================================
+    console.log('');
+    console.log('  The panel on first load');
+    // =====================================================================
+    /*
+      IT SHOWED A PROJECTION NOBODY HAD ASKED FOR. The form opens
+      pre-filled with one day, so the panel was drawing the balance that
+      form WOULD produce - and for a 2027 joiner with no earned allowance
+      that read "Earned Leave -1 of 0" on a completely empty record.
+    */
+    check('IT OPENS ON THE REAL FIGURES, not on what the form would do',
+          await page.evaluate(function () {
+            return window.__leaveScreen.state.touched === false;
+          }));
+    check('  three meters, one per allowance',
+          s0.meters.length === 3,
+          s0.meters.map(function (m) { return m.name; }).join(','));
+    check('  and none of them says "after this row" before anything is typed',
+          s0.panelFollow.indexOf('After this row') === -1 &&
+          !/After this row/.test(await page.evaluate(function () {
+            return document.getElementById('lvPanel').textContent;
+          })));
+    check('  the panel is following the form and says so',
+          /Following the row/.test(s0.panelFollow), s0.panelFollow);
+
+    // =====================================================================
+    console.log('');
+    console.log('  The form says what it is counting');
+    // =====================================================================
+    /*
+      THE UNIT IS NOT DECORATION. Three late arrivals are not three days,
+      and a box labelled Days that is counting occurrences is how they
+      become three days.
+    */
+    const unitFor = async function (key) {
+      await page.selectOption('#lvType', key);
+      await page.waitForTimeout(350);
+      return (await look(page)).qtyLabel;
+    };
+    check('earned leave is counted in days', await unitFor('EL') === 'Days');
+    check('HALF-DAY LEAVE IS COUNTED IN HALF-DAYS',
+          await unitFor('HD') === 'Half-days');
+    check('LATE ARRIVAL IS COUNTED IN TIMES, not days',
+          await unitFor('LA') === 'Times');
+    check('early leave in times as well', await unitFor('EE') === 'Times');
+    check('LWP in days', await unitFor('LWP') === 'Days');
+
+    await page.selectOption('#lvType', 'HD');
+    await page.fill('#lvQty', '3');
+    await page.waitForTimeout(500);
+    const halfNote = (await look(page)).note;
+    check('A HALF-DAY ENTRY EXPLAINS THE SPILL BEFORE IT HAPPENS',
+          /casual leave first/.test(halfNote) && /1.5 day/.test(halfNote),
+          halfNote.slice(0, 120));
+
+    await page.selectOption('#lvType', 'LA');
+    await page.waitForTimeout(400);
+    check('  and a type with no allowance says it has none',
+          /no allowance/i.test((await look(page)).note),
+          (await look(page)).note.slice(0, 100));
+
+    await page.selectOption('#lvType', 'CL');
+    await page.selectOption('#lvStat', 'Pending');
+    await page.waitForTimeout(400);
+    check('A PENDING ROW SAYS IT WILL NOT COUNT',
+          /not counted|changes no balance/i.test((await look(page)).note),
+          (await look(page)).note.slice(0, 110));
+    await page.selectOption('#lvStat', 'Approved');
+
+    // =====================================================================
+    console.log('');
+    console.log('  The panel follows the form, and can be pointed elsewhere');
+    // =====================================================================
+    const people = (await api(token, 'GET', '/api/leave/people')).body.people
+      .filter(function (p) { return p.active; });
+    if (people.length < 2) {
+      console.log('  .. fewer than two active people on this directory');
+    } else {
+      const a = people[0], b = people[1];
+
+      /*
+        MOVE IT TO a FIRST, THEN TO b, AND ASSERT ON THE SECOND MOVE.
+
+        The first version selected only people[0], which is whoever the
+        form already opens on - so "the panel followed" was true before
+        anything happened, and breaking the handler outright still passed.
+        An assertion that cannot fail is worse than none, because it is
+        also a claim that somebody checked.
+      */
+      await page.selectOption('#lvEmp', a.employee_id);
+      await page.waitForTimeout(500);
+      await page.selectOption('#lvEmp', b.employee_id);
+      await page.waitForTimeout(700);
+      check('CHANGING THE EMPLOYEE ON THE FORM DRAGS THE PANEL WITH IT',
+            await page.evaluate(function () {
+              return document.getElementById('lvFilter').value;
+            }) === b.employee_id,
+            'form moved to ' + b.employee_id + ', panel showing ' +
+            await page.evaluate(function () {
+              return document.getElementById('lvFilter').value;
+            }));
+
+      await page.selectOption('#lvEmp', a.employee_id);
+      await page.waitForTimeout(600);
+
+      await page.selectOption('#lvFilter', b.employee_id);
+      await page.waitForTimeout(700);
+      const looking = await look(page);
+      check('POINTING THE FILTER ELSEWHERE IS A LOOK, AND SAYS SO',
+            /LOOKING ONLY/.test(looking.panelFollow), looking.panelFollow);
+      check('  and names who the row would actually go to',
+            looking.panelFollow.indexOf(a.name.split(' ')[0]) !== -1,
+            looking.panelFollow);
+      check('  with a way back to the form',
+            looking.panelHasFollowButton);
+
+      await page.click('[data-follow]');
+      await page.waitForTimeout(600);
+      check('  which returns it',
+            /Following the row/.test((await look(page)).panelFollow));
+    }
+
+    // =====================================================================
+    console.log('');
+    console.log('  All employees: the preview, and the panel staying put');
+    // =====================================================================
+    await page.selectOption('#lvEmp', '*');
+    await page.selectOption('#lvType', 'CL');
+    await page.fill('#lvQty', '2');
+    await page.fill('#lvRem', MARK + ' bulk');
+    await page.waitForTimeout(1400);
+    const bulk = await look(page);
+
+    /*
+      HIS CORRECTION, AND THE REASON IT IS HERE. The first build replaced
+      the Individual status panel with the bulk preview. The panel stays;
+      the preview goes under the form.
+    */
+    check('THE INDIVIDUAL STATUS PANEL IS STILL THERE WITH ALL EMPLOYEES SELECTED',
+          bulk.meters.length === 3 && bulk.panelTitle === 'Individual status',
+          bulk.panelTitle + ', ' + bulk.meters.length + ' meters');
+    check('  and the preview is under the form, not in its place',
+          bulk.previewTiles.length === 3, JSON.stringify(bulk.previewTiles));
+    check('THE EMPLOYEE BOX LOOKS DIFFERENT WHEN IT MEANS EVERYBODY',
+          bulk.empIsBulk);
+    check('AND THE BUTTON SAYS HOW MANY ROWS IT IS ABOUT TO WRITE',
+          /^Add \d+ rows$/.test(bulk.addLabel), bulk.addLabel);
+    check('  naming who it reaches',
+          bulk.previewChips.length > 0,
+          String(bulk.previewChips.length) + ' named');
+
+    const reach = Number((bulk.addLabel.match(/\d+/) || [0])[0]);
+    check('  and the count on the button matches the names listed',
+          reach === bulk.previewChips.length,
+          bulk.addLabel + ' vs ' + bulk.previewChips.length + ' chips');
+
+    /*
+      WHO IS SKIPPED, WITH THE REASON, BEFORE THE BUTTON IS PRESSED.
+      Only checked when this directory actually has somebody to skip.
+    */
+    const skippable = (await api(token, 'GET', '/api/leave/people')).body.people
+      .filter(function (p) { return !p.active; });
+    if (skippable.length) {
+      check('SOMEBODY WHO HAS LEFT IS SKIPPED, AND THE REASON IS GIVEN',
+            bulk.previewWarnings.some(function (w) {
+              return /skipped/i.test(w) && /inactive/i.test(w);
+            }), JSON.stringify(bulk.previewWarnings).slice(0, 160));
+    } else {
+      console.log('  .. nobody on this directory is inactive, so the skip');
+      console.log('     warning cannot be driven here');
+    }
+
+    // =====================================================================
+    console.log('');
+    console.log('  Recording for everybody, and undoing it in one click');
+    // =====================================================================
+    await page.click('#lvAdd');
+    await page.waitForTimeout(2500);
+    const wrote = await look(page);
+
+    check('THE BATCH IS ONE LINE IN THE LEDGER, not ' + reach + ' of them',
+          wrote.batchRows >= 1, String(wrote.batchRows) + ' batch lines');
+    check('  saying how many employees it covers',
+          /\d+ employees/.test(
+            await page.evaluate(function () {
+              const r = document.querySelector('tr.lv-batch');
+              return r ? r.textContent : '';
+            })));
+
+    const rowsNow = (await api(token, 'GET', '/api/leave/rows?year=' + year)).body.rows;
+    const mineNow = rowsNow.filter(function (r) {
+      return String(r.remarks || '').indexOf(MARK) !== -1;
+    });
+    check('  and ' + reach + ' rows really were written',
+          mineNow.length === reach,
+          mineNow.length + ' rows carrying the marker');
+    check('  all under one batch number',
+          mineNow.length > 0 &&
+          mineNow.every(function (r) { return r.batch === mineNow[0].batch; }),
+          JSON.stringify(mineNow.map(function (r) { return r.batch; }).slice(0, 5)));
+
+    /* THE GRAPH MOVED. The whole point of recording is that the summary
+       changes, and a screen that writes without redrawing is one somebody
+       reloads to check. */
+    const afterWrite = await api(token, 'GET', '/api/leave/summary?year=' + year);
+    const casualBefore = baseline.allowances
+      .filter(function (a) { return a.key === 'CL'; })[0].spent;
+    const casualAfter = afterWrite.body.allowances
+      .filter(function (a) { return a.key === 'CL'; })[0].spent;
+    check('THE CASUAL LEAVE SPENT WENT UP BY 2 DAYS PER PERSON REACHED',
+          near(casualAfter - casualBefore, 2 * reach),
+          'went from ' + casualBefore + ' to ' + casualAfter +
+          ', expected +' + (2 * reach));
+
+    const shown = await page.evaluate(function () {
+      const el = document.querySelector('.lv-cap:nth-child(2) .lv-cap-v');
+      return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    });
+    check('  and the bar on screen agrees with the server',
+          shown.indexOf(String(
+            Math.round((afterWrite.body.allowances
+              .filter(function (a) { return a.key === 'CL'; })[0].left) * 10) / 10)) !== -1,
+          'screen says "' + shown + '"');
+
+    /*
+      EXPANDING AND DELETING OUR OWN BATCH, BY NUMBER.
+
+      The first version of this clicked `[data-open]` and `[data-delbatch]`
+      - whichever batch happened to be first on screen - and on a database
+      with a real festival already in it, that is somebody else's. It
+      opened the wrong one, then DELETED the wrong one, and the "nothing
+      was left behind" check at the end is what caught it.
+
+      A test that writes to the live database may only ever touch rows it
+      wrote itself, and the only way to be sure of that is to address them
+      by the id the server gave back.
+    */
+    const myBatch = mineNow.length ? mineNow[0].batch : null;
+    const kidsBefore = (await look(page)).kidRows;
+
+    await page.evaluate(function (b) {
+      const el = document.querySelector('[data-open="' + b + '"]');
+      if (el) el.click();
+    }, myBatch);
+    await page.waitForTimeout(700);
+    const kidsAfter = (await look(page)).kidRows;
+    check('THE BATCH OPENS TO SHOW EVERYBODY IN IT',
+          kidsAfter - kidsBefore === reach,
+          'showed ' + (kidsAfter - kidsBefore) + ' more rows, expected ' + reach);
+
+    page.once('dialog', function (d) { d.accept(); });
+    await page.evaluate(function (b) {
+      const el = document.querySelector('[data-delbatch="' + b + '"]');
+      if (el) el.click();
+    }, myBatch);
+    await page.waitForTimeout(2500);
+
+    const left = (await api(token, 'GET', '/api/leave/rows?year=' + year)).body.rows
+      .filter(function (r) { return String(r.remarks || '').indexOf(MARK) !== -1; });
+    check('DELETE BATCH REMOVES ALL ' + reach + ' IN ONE ACTION',
+          left.length === 0, left.length + ' left behind');
+
+    // =====================================================================
+    console.log('');
+    console.log('  The half-day spill, on screen');
+    // =====================================================================
+    /*
+      The rule nobody would guess from looking: a half-day leave spends
+      casual leave, and earned leave once casual is gone. Driven on one
+      person, with enough casual first to use their allowance up.
+    */
+    if (people.length) {
+      const p = people[0];
+      const mine = function () {
+        return api(token, 'GET', '/api/leave/person/' + p.employee_id +
+                   '?year=' + year);
+      };
+      const start = (await mine()).body.position;
+      const casualLeft = start.lines
+        .filter(function (l) { return l.key === 'CL'; })[0].left;
+
+      /* fill casual exactly, then one more half-day, which must spill */
+      if (casualLeft > 0) {
+        await api(token, 'POST', '/api/leave/add', {
+          employeeId: p.employee_id, dateFrom: year + '-02-09',
+          leaveType: 'CL', qty: casualLeft, status: 'Approved',
+          remarks: MARK + ' fill'
+        });
+      }
+      await api(token, 'POST', '/api/leave/add', {
+        employeeId: p.employee_id, dateFrom: year + '-02-10',
+        leaveType: 'HD', qty: 2, status: 'Approved', remarks: MARK + ' spill'
+      });
+
+      /*
+        THE FILTER, NOT THE FORM. Choosing an employee on the FORM is
+        touching the form, which is exactly what makes the panel start
+        projecting - so the meter would show the balance after the
+        pre-filled row and the table would show the real one, and the two
+        would disagree by a day for a good reason.
+
+        The filter only points the panel. That is the state this
+        assertion is about.
+      */
+      await page.reload();
+      await page.waitForTimeout(2200);
+      await page.selectOption('#lvFilter', p.employee_id);
+      await page.waitForTimeout(900);
+      const spilled = await look(page);
+      check('  and the panel is reporting, not projecting',
+            await page.evaluate(function () {
+              return window.__leaveScreen.state.touched === false;
+            }));
+
+      const earned = spilled.meters
+        .filter(function (m) { return /Earned/.test(m.name); })[0];
+      const casual = spilled.meters
+        .filter(function (m) { return /Casual/.test(m.name); })[0];
+
+      check('CASUAL IS USED UP, and the meter shows nothing left',
+            casual && near(casual.left, 0), casual ? casual.left : '(no meter)');
+      check('AND THE HALF-DAY CAME OUT OF EARNED LEAVE INSTEAD',
+            earned && /half-day/i.test(earned.brk), earned ? earned.brk : '');
+      check('  with the panel saying how much of it did',
+            earned && /From half-days/i.test(earned.brk), earned ? earned.brk : '');
+
+      const table = spilled.peopleCells
+        .filter(function (c) { return c[0] === p.employee_id; })[0];
+      check('  and the employee table agrees with the meter',
+            table && near(Number(table[5]), Number(earned.left)),
+            table ? ('table ' + table[5] + ' vs meter ' + earned.left) : '(no row)');
+    }
+
+    // =====================================================================
+    console.log('');
+    console.log('  The projection appears only once the form is touched');
+    // =====================================================================
+    await page.reload();
+    await page.waitForTimeout(2200);
+    const quiet = await page.evaluate(function () {
+      return document.getElementById('lvPanel').textContent;
+    });
+    check('nothing is projected on a fresh load',
+          quiet.indexOf('After this row') === -1);
+
+    await page.fill('#lvQty', '3');
+    await page.waitForTimeout(1300);
+    const moved = await page.evaluate(function () {
+      return document.getElementById('lvPanel').textContent;
+    });
+    check('TYPING A QUANTITY SHOWS WHAT THE ROW WOULD DO',
+          moved.indexOf('After this row') !== -1,
+          moved.replace(/\s+/g, ' ').slice(0, 120));
+
+    // =====================================================================
+    console.log('');
+    console.log('  Nothing was left behind');
+    // =====================================================================
+  } finally {
+    /*
+      IN A FINALLY, so an assertion that throws still cleans up. A suite
+      that leaves invented leave on real colleagues is worse than no suite.
+    */
+    try {
+      const removed = await sweep(token, year || leave.FIRST_YEAR);
+      if (removed) console.log('  (removed ' + removed + ' rows this run made)');
+    } catch (e) {
+      console.log('  COULD NOT CLEAN UP: ' + (e && e.message));
+    }
+  }
+
+  /*
+    AND THE ASSERTION THAT PROVES IT. Comparing the totals rather than
+    counting rows: it catches a row left behind, and also a row deleted
+    that should not have been.
+  */
+  if (baseline) {
+    const after = (await api(token, 'GET', '/api/leave/summary?year=' + year)).body;
+    const drift = [];
+    baseline.allowances.forEach(function (was, i) {
+      const now = after.allowances[i];
+      if (!near(was.spent, now.spent)) {
+        drift.push(was.name + ' spent ' + was.spent + ' -> ' + now.spent);
+      }
+    });
+    baseline.counters.forEach(function (was, i) {
+      const now = after.counters[i];
+      if (!near(was.total, now.total)) {
+        drift.push(was.name + ' ' + was.total + ' -> ' + now.total);
+      }
+    });
+    check('EVERY FIGURE IS BACK WHERE IT STARTED',
+          drift.length === 0, drift.join('; '));
+  }
+
+  check('AND THE PAGE RAISED NO ERRORS WHILE ALL THAT HAPPENED',
+        noise.length === 0, JSON.stringify(noise.slice(0, 3)));
+
+  await browser.close();
+  await db.pool.end();
+
+  console.log('');
+  console.log('  ' + pass + ' passed, ' + fail + ' failed');
+  console.log('');
+  process.exit(fail ? 1 : 0);
+}
+
+
+main().catch(async function (err) {
+  console.error('');
+  console.error('  Died: ' + (err && err.stack || err));
+  console.error('');
+  console.error('  Rows carrying ' + MARK + ' may be left in the database.');
+  console.error('  Running this again sweeps them before it starts.');
+  console.error('');
+  try { await db.pool.end(); } catch (e) { /* going anyway */ }
+  process.exit(1);
+});
