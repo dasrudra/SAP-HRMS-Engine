@@ -224,6 +224,7 @@ function readScreen() {
     navLeaveVisible: !!document.querySelector(
       '.nav-item[data-view="leave"]:not([hidden])'),
     signinShown: !(document.getElementById('signinCard') || {}).hidden,
+    signinWhy: ((document.getElementById('signinWhy') || {}).textContent || '').trim(),
     pageShown: !(document.getElementById('page') || {}).hidden
   };
 }
@@ -239,7 +240,71 @@ async function main() {
     process.exit(1);
   }
 
-  const who = await whoCanAndCannot();
+  /*
+    IS THERE A SERVER AND A DATABASE AT ALL.
+
+    Both of these were a stack trace before: a stopped PostgreSQL came out
+    as ECONNREFUSED from inside pg-pool, and a stopped server as a failed
+    fetch. Neither names the thing to go and start, and this suite needs
+    both running - so it says which one is missing before it does
+    anything else.
+  */
+  let health = null;
+  try {
+    health = await fetch(BASE + '/api/health');
+  } catch (e) {
+    console.error('');
+    console.error('  No server is answering on ' + BASE + '.');
+    console.error('  ' + String(e && e.message || e));
+    console.error('');
+    console.error('  It runs as a scheduled task, not from a terminal:');
+    console.error('');
+    console.error('      schtasks /query /tn "TVL-EAS"     is it there');
+    console.error('      schtasks /run   /tn "TVL-EAS"     start it');
+    console.error('');
+    process.exit(1);
+  }
+
+  /*
+    A 503 FROM /api/health IS THE DATABASE, NOT THE SERVER, and the first
+    version of this said "no server is answering - answered 503", which
+    blames the one thing that is demonstrably working. The server answered;
+    it answered that it cannot reach PostgreSQL.
+  */
+  if (health.status === 503) {
+    console.error('');
+    console.error('  The server is running, but it cannot reach PostgreSQL.');
+    console.error('');
+    console.error('  Start the PostgreSQL service, then try again. Nothing');
+    console.error('  on the dashboard works until it is up, so this is not');
+    console.error('  a fault in the leave screen.');
+    console.error('');
+    process.exit(1);
+  }
+  if (!health.ok) {
+    console.error('');
+    console.error('  ' + BASE + '/api/health answered ' + health.status + '.');
+    console.error('  Something is wrong with the server itself; its log is');
+    console.error('  api/eas.log.');
+    console.error('');
+    process.exit(1);
+  }
+
+  let who;
+  try {
+    who = await whoCanAndCannot();
+  } catch (e) {
+    console.error('');
+    console.error('  The database would not answer.');
+    console.error('  ' + String(e && e.message || e));
+    console.error('');
+    console.error('  Check PGHOST, PGPORT and PGDATABASE in api/.env, and');
+    console.error('  that the PostgreSQL service is running.');
+    console.error('');
+    try { await db.pool.end(); } catch (x) { /* going anyway */ }
+    process.exit(1);
+  }
+
   if (!who.can) {
     console.error('');
     console.error('  No account has leave_access, so there is nothing to drive.');
@@ -252,6 +317,76 @@ async function main() {
   const token = auth.signToken(who.can.employee_id, who.can.role);
   const outsider = who.cannot
     ? auth.signToken(who.cannot.employee_id, who.cannot.role) : '';
+
+  /*
+    =======================================================================
+    PRE-FLIGHT: ASK THE API BEFORE OPENING A BROWSER
+    =======================================================================
+
+    THE FIRST RUN OF THIS SUITE ON ANOTHER MACHINE FAILED AND COULD NOT SAY
+    WHY, and that was a fault in the suite rather than bad luck.
+
+    When the screen does not open, every page in this system does the same
+    thing: it hides #page and shows the sign-in card. Which is EXACTLY what
+    an account correctly refused for having no leave access does. So the
+    refusal assertion passed, the "gets the screen" assertion failed, and
+    the forty assertions after it failed too because there was no screen to
+    read - then selectOption sat on a hidden <select> for thirty seconds
+    and the run died in a stack trace.
+
+    Twenty failures and a hang, for one cause, and none of them named it.
+
+    So: one HTTP call first, with the same token the browser will use. It
+    cannot be ambiguous, every status means something different, and each
+    one has a different fix - which is what gets printed instead of a wall
+    of red.
+  */
+  const flight = await api(token, 'GET', '/api/leave/boot');
+  if (flight.code !== 200) {
+    const why = (flight.body && flight.body.error) || '(no message)';
+    console.error('');
+    console.error('  The account this suite drives cannot open the screen.');
+    console.error('');
+    console.error('    account      ' + who.can.employee_id +
+                  '  (' + who.can.role + ', leave_access is true)');
+    console.error('    GET /api/leave/boot   ' + flight.code);
+    console.error('    the server said       ' + why);
+    console.error('');
+
+    if (flight.code === 401) {
+      console.error('  401 means the server did not accept the token this');
+      console.error('  suite signed, and the usual cause is that the two are');
+      console.error('  not reading the same JWT_SECRET. The running server');
+      console.error('  loaded api/.env when it STARTED - so if .env has been');
+      console.error('  edited since, restart it:');
+      console.error('');
+      console.error('      schtasks /end /tn "TVL-EAS"');
+      console.error('      schtasks /run /tn "TVL-EAS"');
+    } else if (flight.code === 403) {
+      console.error('  403 means the server read account.leave_access as');
+      console.error('  false for this id, while this suite read it as true a');
+      console.error('  moment ago. That is two different databases: check');
+      console.error('  PGDATABASE and PGPORT in api/.env against the one you');
+      console.error('  ran db/25-leave.sql in.');
+    } else if (flight.code === 404) {
+      console.error('  404 means the running server has no /api/leave/boot,');
+      console.error('  so it is running an older api/server.js than the one');
+      console.error('  on disk. It is a scheduled task, not npm start:');
+      console.error('');
+      console.error('      schtasks /end /tn "TVL-EAS"');
+      console.error('      schtasks /run /tn "TVL-EAS"');
+    } else {
+      console.error('  A 500 is the server itself failing. The reason is in');
+      console.error('  its log - api/eas.log - at the end.');
+      console.error('');
+      console.error('  If it mentions a column that does not exist, the');
+      console.error('  migration has not been run: open db/25-leave.sql in');
+      console.error('  pgAdmin as postgres and press F5.');
+    }
+    console.error('');
+    await db.pool.end();
+    process.exit(1);
+  }
 
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1500, height: 1200 } });
@@ -317,9 +452,36 @@ async function main() {
     await openLeave(page, token);
     const s0 = await look(page);
     check('AN ACCOUNT WITH IT GETS THE SCREEN',
-          s0.pageShown && !s0.signinShown);
+          s0.pageShown && !s0.signinShown,
+          s0.signinWhy || 'the page stayed hidden with nothing said');
     check('  and the sidebar shows Annual Leave',
           s0.navLeaveVisible);
+
+    /*
+      AND STOP HERE IF IT DID NOT.
+
+      Every assertion below reads something off a screen that is not
+      there, so carrying on turns one cause into forty failures and then
+      hangs: selectOption on a hidden <select> waits thirty seconds before
+      it gives up, and the run ends in a stack trace rather than a result.
+
+      The pre-flight above makes this nearly unreachable - the API already
+      answered 200 with this very token - so if it does happen the fault
+      is in the page rather than in the server, and the sentence on the
+      sign-in card is the thing worth reading.
+    */
+    if (!s0.pageShown) {
+      console.log('');
+      console.log('  The screen did not open, so the rest was not run.');
+      console.log('  The API answered 200 for this account a moment ago, so');
+      console.log('  this is the page and not the server.');
+      if (s0.signinWhy) console.log('  The card says: ' + s0.signinWhy);
+      if (noise.length) {
+        console.log('  The browser also reported:');
+        noise.slice(0, 4).forEach(function (n) { console.log('    ' + n); });
+      }
+      return;
+    }
 
     // =====================================================================
     console.log('');
