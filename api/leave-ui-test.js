@@ -62,6 +62,10 @@ const BASE = process.env.TEST_BASE_URL || 'http://localhost:3000';
 /* On every row this suite writes. Nothing else in the system uses it. */
 const MARK = '__leave-ui-test__';
 
+/* Thrown to stop early without skipping the cleanup. See where it is
+   thrown for why a plain `return` there hangs the process. */
+const BAIL = '__leave-ui-stop__';
+
 let pass = 0, fail = 0;
 
 function check(name, ok, detail) {
@@ -167,6 +171,7 @@ function readScreen() {
         };
       }),
     chartBars: document.querySelectorAll('#lvMonths rect').length,
+    chartSvg: !!document.querySelector('#lvMonths svg'),
     chartBusiest: Array.prototype.slice.call(
         document.querySelectorAll('#lvMonths text'))
       .map(function (t) { return t.textContent; })
@@ -223,9 +228,20 @@ function readScreen() {
     reportButtons: document.querySelectorAll('.report-btn').length,
     navLeaveVisible: !!document.querySelector(
       '.nav-item[data-view="leave"]:not([hidden])'),
-    signinShown: !(document.getElementById('signinCard') || {}).hidden,
+    /*
+      A MISSING ELEMENT IS NOT A SHOWN ONE.
+
+      These read `!(el || {}).hidden`, and on a page with no #page at all
+      that is !undefined, which is true - so a 404 served instead of
+      leave.html reported the screen as open, and the bail-out below never
+      fired. Absent and visible are different answers.
+    */
+    signinShown: !!document.getElementById('signinCard') &&
+                 !document.getElementById('signinCard').hidden,
     signinWhy: ((document.getElementById('signinWhy') || {}).textContent || '').trim(),
-    pageShown: !(document.getElementById('page') || {}).hidden
+    pageExists: !!document.getElementById('page'),
+    pageShown: !!document.getElementById('page') &&
+               !document.getElementById('page').hidden
   };
 }
 
@@ -391,6 +407,14 @@ async function main() {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1500, height: 1200 } });
 
+  /*
+    TEN SECONDS, NOT THIRTY. Playwright's default meant one hidden <select>
+    held the run for half a minute and then ended it in a stack trace. The
+    bail-out above should make this unreachable; this is what happens when
+    it is not.
+  */
+  page.setDefaultTimeout(10000);
+
   const noise = [];
   page.on('pageerror', function (e) { noise.push('pageerror: ' + e.message); });
   /*
@@ -470,9 +494,13 @@ async function main() {
       is in the page rather than in the server, and the sentence on the
       sign-in card is the thing worth reading.
     */
-    if (!s0.pageShown) {
+    if (!s0.pageShown || !s0.pageExists) {
       console.log('');
       console.log('  The screen did not open, so the rest was not run.');
+      if (!s0.pageExists) {
+        console.log('  There is no #page on it at all, so what came back was');
+        console.log('  not leave.html - check api/public/leave.html is there.');
+      }
       console.log('  The API answered 200 for this account a moment ago, so');
       console.log('  this is the page and not the server.');
       if (s0.signinWhy) console.log('  The card says: ' + s0.signinWhy);
@@ -480,7 +508,21 @@ async function main() {
         console.log('  The browser also reported:');
         noise.slice(0, 4).forEach(function (n) { console.log('    ' + n); });
       }
-      return;
+      /*
+        THROWN, NOT RETURNED, and the difference is a hung process.
+
+        A `return` here runs the finally below and then returns from
+        main() - which skips browser.close(), db.pool.end() and the exit
+        after it. Chromium and the connection pool both stay open, nothing
+        tells node it is finished, and the run that was supposed to stop
+        early instead stops never. It was caught by the bail-out working
+        perfectly and the command not coming back.
+
+        The sentinel is swallowed by the catch below, so the finally
+        sweeps and everything after the block runs as it does on any other
+        path.
+      */
+      throw new Error(BAIL);
     }
 
     // =====================================================================
@@ -511,14 +553,27 @@ async function main() {
           s0.caps.map(function (c) { return c.name; }).join('|') ===
             'Earned Leave|Casual Leave|Sick Leave',
           s0.caps.map(function (c) { return c.name; }).join('|'));
+    /* every() over an empty list is true, so the count has to be part of
+       the claim - otherwise this passes when there are no bars at all. */
     check('  each saying how much is left of how much',
+          s0.caps.length === 3 &&
           s0.caps.every(function (c) { return /left of/.test(c.value); }),
           JSON.stringify(s0.caps.map(function (c) { return c.value; })));
 
+    /*
+      THIS ENDED IN `|| s0.chartBars === 0`, which made it a sentence that
+      is true however many bars there are - including none, on a page that
+      never loaded. It passed on a blank screen, which is the one time it
+      needed to fail.
+
+      What it means: there is an <svg>, and it either has bars or says why
+      it has none.
+    */
     check('THE MONTH CHART IS DRAWN, not left as an empty box',
-          s0.chartBars > 0 || /Nothing approved/.test(s0.chartBusiest) ||
-          s0.chartBars === 0,
-          String(s0.chartBars) + ' bars');
+          s0.chartSvg &&
+          (s0.chartBars > 0 || /Nothing approved/.test(s0.chartBusiest)),
+          'svg ' + s0.chartSvg + ', ' + s0.chartBars + ' bars, "' +
+          s0.chartBusiest + '"');
 
     check('FOUR COUNTERS FOR THE FOUR TYPES WITH NO ALLOWANCE',
           s0.counts.length === 4, JSON.stringify(s0.counts));
@@ -573,8 +628,15 @@ async function main() {
       if (!near(n(3) + n(6) + n(9), n(12))) unbalanced.push(c[1] + ' total allowed');
       if (!near(n(5) + n(8) + n(11), n(14))) unbalanced.push(c[1] + ' total left');
     });
+    /*
+      AND THERE HAVE TO BE ROWS. "None of them is wrong" is true of an
+      empty table, and this is the assertion the whole table exists for -
+      it must not be satisfiable by the table not being drawn.
+    */
     check('EVERY ROW BALANCES: allowed - used = left, and the types add to the total',
-          unbalanced.length === 0, unbalanced.slice(0, 3).join(' / '));
+          s0.peopleRows > 0 && unbalanced.length === 0,
+          s0.peopleRows === 0 ? 'no rows to check'
+                              : unbalanced.slice(0, 3).join(' / '));
 
     check('  and the totals row balances too',
           s0.foot.length >= 14 &&
@@ -965,6 +1027,9 @@ async function main() {
     console.log('');
     console.log('  Nothing was left behind');
     // =====================================================================
+  } catch (err) {
+    /* The early stop above. Anything else is a real failure and goes on. */
+    if (String(err && err.message) !== BAIL) throw err;
   } finally {
     /*
       IN A FINALLY, so an assertion that throws still cleans up. A suite
