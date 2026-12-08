@@ -447,6 +447,70 @@ async function main() {
           return l.indexOf('console.log') === -1;
         }).join(' | '));
 
+  // =======================================================================
+  console.log('');
+  console.log('  A restart has to actually restart');
+  // =======================================================================
+  /*
+    THE BUG THIS CATCHES COST THREE ROUNDS OF "restart the task".
+
+    The task runs run-eas.cmd, which runs node as a CHILD. schtasks /end
+    kills the cmd and does NOT reliably kill the node under it - so the
+    old server keeps the port with the old code in it, the new node dies
+    at once on EADDRINUSE, and the loop retries for ever while the stale
+    one answers every request. New code never appears, and nothing
+    anywhere says why.
+
+    Freeing the port first is what makes a restart mean something.
+  */
+  check('THE LAUNCHER FREES THE PORT BEFORE IT STARTS NODE',
+        /netstat -ano/.test(script) && /taskkill \/f \/pid/.test(script),
+        'run-eas.cmd has no port cleanup in it');
+
+  check('  INSIDE the loop, so a crash-restart is clean too',
+        script.indexOf(':loop') < script.indexOf('netstat -ano'),
+        'the cleanup sits above :loop, so it runs once and never again');
+
+  check('  and BEFORE node rather than after it',
+        script.indexOf('netstat -ano') < script.indexOf('server.js'),
+        'the port is freed after node has already tried to bind it');
+
+  check('  naming the port this install actually uses',
+        script.indexOf(':' + (Number(process.env.PORT) || 3000) + ' ') !== -1,
+        'the cleanup does not mention port ' +
+        (Number(process.env.PORT) || 3000));
+
+  /*
+    AND THE SCRIPT A PERSON RUNS. It has to do the same thing and then say
+    whether it worked: an instruction that cannot report its own failure
+    is how three rounds get wasted.
+  */
+  const RESTART = path.join(__dirname, 'restart-eas.cmd');
+  const restart = fs.existsSync(RESTART)
+    ? fs.readFileSync(RESTART, 'utf8') : '';
+
+  check('THERE IS A restart-eas.cmd TO RUN',
+        restart.length > 0, 'api/restart-eas.cmd is missing');
+
+  check('  it kills what is on the port, not only the task',
+        /schtasks \/end/.test(restart) && /taskkill \/f \/pid/.test(restart),
+        'it does not free the port');
+
+  /*
+    THE COMPARISONS, not the digits. "401" and "404" both appear in this
+    script's own comments, so looking for the numbers anywhere in the text
+    passed with the branches that act on them deleted - which the sweep
+    found. What matters is that it BRANCHES on them.
+  */
+  check('  AND IT CHECKS AFTERWARDS INSTEAD OF HOPING',
+        /api\/leave\/boot/.test(restart) &&
+        /==\s*"401"/.test(restart) && /==\s*"404"/.test(restart),
+        'nothing in it branches on what the server answered');
+
+  check('  telling 401 - the route is there - from 404 - still the old code',
+        restart.indexOf('STILL THE OLD CODE') !== -1,
+        'it does not say what a 404 means');
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');
