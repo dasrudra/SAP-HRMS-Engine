@@ -1,0 +1,289 @@
+/*
+  leave.css - the Annual Leave screen, and only that screen.
+  ===========================================================================
+
+  A SECOND STYLESHEET RATHER THAN AN ADDITION TO app.css, for the reason
+  portal.css gives for existing at all: app.css is Styles.html copied whole,
+  818 rules of hand-tuned layout that every other screen depends on, and the
+  way to lose that is to keep appending to it.
+
+  Nothing here invents a colour. Every value is a variable already declared
+  at the top of app.css and already used by the dashboard, so the leave
+  screen and the KPI screens cannot drift into looking like two products.
+
+  The three new ones are the leave types, and they are new because the
+  screen needs to tell three allowances apart at a glance in a chart. They
+  are NOT status colours: the green/amber/red band pills carry meaning and
+  these carry identity, which is why they sit at the blue end of the wheel
+  and nowhere near the amber.
+*/
+
+:root {
+  --ty-el: #1d4ed8;   /* earned  - the brand blue, the biggest allowance */
+  --ty-cl: #0f766e;   /* casual  - teal, far enough from blue to read */
+  --ty-sl: #7c3aed;   /* sick    - violet */
+  --ty-ct: #64748b;   /* the four counted types, deliberately quiet */
+}
+
+
+/* =========================================================================
+   THE PAGE HEAD
+   ========================================================================= */
+.lv-head {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.lv-head h1 { margin: 0; }
+.lv-head .lv-year {
+  display: flex; align-items: center; gap: 7px; margin-left: auto;
+}
+.lv-head .lv-year label {
+  font-size: 11px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-mut);
+}
+
+
+/* =========================================================================
+   THE SUMMARY GRAPH
+   =========================================================================
+   Two panels side by side: how full each allowance is, and when the days
+   were taken. They answer different questions and neither replaces the
+   other, which is why the card holds both rather than choosing.
+*/
+.lv-graph {
+  display: grid; gap: 18px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  align-items: start;
+}
+@media (max-width: 1040px) {
+  .lv-graph { grid-template-columns: minmax(0, 1fr); }
+}
+
+.lv-sec {
+  font-size: 10px; font-weight: 700; letter-spacing: .09em;
+  text-transform: uppercase; color: var(--text-mut); margin-bottom: 11px;
+}
+
+/* ---- capacity bars ----
+   One shared scale across the three, so the LENGTH of a bar is the size of
+   that allowance and the FILL is how much of it is gone. Two readings from
+   one shape, and both are wanted: earned leave is the biggest pot and the
+   emptiest, which a percentage alone would hide. */
+.lv-cap { margin-bottom: 15px; }
+.lv-cap:last-child { margin-bottom: 0; }
+.lv-cap-h {
+  display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px;
+}
+.lv-cap-n { font-size: 12px; font-weight: 700; color: var(--navy-700); }
+.lv-cap-v {
+  margin-left: auto; font-size: 11.5px; color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.lv-cap-v b { color: var(--text); font-size: 14px; }
+.lv-cap-t {
+  position: relative; height: 22px; border-radius: 5px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  overflow: hidden; min-width: 128px;
+}
+.lv-cap-t > i { display: block; height: 100%; border-radius: 4px 0 0 4px; }
+.lv-cap-t > i.is-over { background: var(--red) !important; }
+.lv-cap-p {
+  position: absolute; top: 0; height: 100%; display: flex; align-items: center;
+  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+  padding: 0 7px; white-space: nowrap;
+}
+.lv-cap-p.is-in { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .32); }
+.lv-cap-p.is-out { color: var(--text-dim); }
+
+.lv-legend {
+  display: flex; gap: 14px; flex-wrap: wrap; margin-top: 13px;
+  font-size: 11px; color: var(--text-dim);
+}
+.lv-legend i {
+  width: 9px; height: 9px; border-radius: 2px; display: inline-block;
+  margin-right: 5px; vertical-align: -1px;
+}
+
+/* ---- the month chart ---- */
+.lv-chart { overflow-x: auto; }
+.lv-chart svg { display: block; }
+
+/* ---- the four counted types ---- */
+.lv-counts {
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(154px, 1fr));
+  margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border);
+}
+.lv-count {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  padding: 10px 12px; min-width: 0;
+}
+.lv-count-n {
+  font-size: 22px; font-weight: 700; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; line-height: 1.1;
+}
+.lv-count-u { font-size: 10px; color: var(--text-mut); margin-left: 4px; }
+.lv-count-l {
+  font-size: 10px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-mut); margin-top: 2px;
+}
+/* A year of months, as twelve bars no taller than a line of text. It is
+   there to answer "when", not "how many" - the number above it does that. */
+.lv-spark {
+  display: flex; align-items: flex-end; gap: 2px; height: 22px; margin-top: 9px;
+}
+.lv-spark span { flex: 1; border-radius: 1px; min-height: 1px; }
+.lv-spark-f { font-size: 9.5px; color: var(--text-mut); margin-top: 4px; }
+
+
+/* =========================================================================
+   RECORD, LEDGER, AND THE PANEL
+   ========================================================================= */
+.lv-split {
+  display: grid; gap: 14px;
+  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
+  align-items: start;
+}
+@media (max-width: 1040px) {
+  .lv-split { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- the entry form ---- */
+.lv-entry {
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  align-items: end;
+}
+.lv-fld { min-width: 0; }
+.lv-fld label {
+  display: block; font-size: 10px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-mut); margin-bottom: 4px;
+}
+.lv-fld label .lv-opt {
+  text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--text-mut);
+}
+.lv-fld select, .lv-fld input { width: 100%; }
+.lv-wide { grid-column: span 2; }
+
+/*
+  ALL EMPLOYEES LOOKS DIFFERENT FROM ONE EMPLOYEE, because the button
+  underneath it is about to write 36 rows instead of one. The select is the
+  only thing on the form that changes what Add does, so it is the only
+  thing that changes colour.
+*/
+select.lv-bulk {
+  border-color: var(--blue-500); background: var(--blue-050);
+  font-weight: 700; color: var(--blue-600);
+}
+
+.lv-note {
+  font-size: 11.5px; color: var(--text-dim); background: var(--blue-050);
+  border: 1px solid #d6e4fb; border-radius: 7px; padding: 9px 11px;
+  margin-top: 12px; line-height: 1.5;
+}
+.lv-note b { color: var(--navy-700); }
+.lv-note.is-warn {
+  background: var(--amber-bg); border-color: #f4dfae; color: #6f4e07;
+}
+.lv-note.is-warn b { color: #533a05; }
+.lv-note + .lv-note { margin-top: 8px; }
+
+/* ---- the bulk preview, UNDER the form and not instead of the panel ---- */
+.lv-prev { margin-top: 12px; }
+.lv-prev-tiles {
+  display: grid; gap: 9px;
+  grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  margin-bottom: 10px;
+}
+.lv-prev-tile {
+  border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface-2); padding: 8px 10px; min-width: 0;
+}
+.lv-prev-tile b {
+  display: block; font-size: 19px; font-weight: 700; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; line-height: 1.15;
+}
+.lv-prev-tile span {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .06em;
+  text-transform: uppercase; color: var(--text-mut);
+}
+.lv-prev-who {
+  display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px;
+}
+.lv-prev-who .lv-chip {
+  font-size: 10.5px; border: 1px solid var(--border-str); border-radius: 11px;
+  padding: 2px 8px; background: var(--surface); white-space: nowrap;
+}
+
+/* ---- the ledger ---- */
+tr.lv-batch > td { background: #f2f7ff; }
+tr.lv-batch:hover > td { background: #e6f0ff; }
+tr.lv-kid > td { background: var(--surface-2); font-size: 11.5px; }
+tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
+.lv-open {
+  appearance: none; cursor: pointer; width: 19px; height: 19px;
+  border: 1px solid var(--border-str); border-radius: 4px;
+  background: var(--surface); color: var(--navy-500);
+  font: inherit; font-size: 12px; font-weight: 700; line-height: 1;
+  padding: 0; display: inline-grid; place-items: center; vertical-align: -4px;
+}
+.lv-open:hover { border-color: var(--blue-500); color: var(--blue-500); }
+.lv-dates { white-space: nowrap; }
+.lv-dates em {
+  display: block; font-style: normal; font-size: 10px; color: var(--text-mut);
+}
+
+/* ---- the individual panel ---- */
+.lv-panel-sel { margin-left: auto; max-width: 184px; }
+
+.lv-meter {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
+  padding: 11px 12px; margin-bottom: 9px; min-width: 0;
+}
+.lv-meter-t { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.lv-meter-n {
+  font-size: 11px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--navy-700);
+}
+.lv-meter-v {
+  margin-left: auto; font-size: 21px; font-weight: 700; letter-spacing: -.025em;
+  font-variant-numeric: tabular-nums; line-height: 1;
+}
+.lv-meter-v.is-neg { color: var(--red-ink); }
+.lv-meter-of { font-size: 11px; font-weight: 600; color: var(--text-mut); }
+.lv-meter-bar {
+  height: 7px; border-radius: 4px; background: #e8eef7; overflow: hidden;
+}
+.lv-meter-bar > i { display: block; height: 100%; border-radius: 4px; }
+.lv-meter-bar > i.is-over { background: var(--red) !important; }
+.lv-meter-brk {
+  display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px;
+  font-size: 10.5px; color: var(--text-dim);
+}
+.lv-meter-brk b { color: var(--text); font-variant-numeric: tabular-nums; }
+.lv-meter-brk .is-spill { color: var(--amber-ink); }
+
+.lv-chips {
+  display: grid; gap: 7px;
+  grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+}
+.lv-chip-ct {
+  border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface-2); padding: 7px 9px; min-width: 0;
+}
+.lv-chip-ct b {
+  display: block; font-size: 17px; font-weight: 700; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; line-height: 1.1;
+}
+.lv-chip-ct span {
+  font-size: 9px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--text-mut);
+}
+
+.lv-follow { margin-bottom: 10px; }
+.lv-rowflex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lv-tiny { font-size: 10.5px; color: var(--text-dim); }
+.lv-muted { color: var(--text-mut); }
+.lv-num { text-align: right; font-variant-numeric: tabular-nums; }
+.lv-neg { color: var(--red-ink); font-weight: 700; }
+.lv-scroll { max-height: 360px; overflow-y: auto; }

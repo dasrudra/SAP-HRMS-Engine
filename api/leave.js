@@ -78,6 +78,17 @@ const LIMIT = { EL: 16, CL: 10, SL: 14 };
 const SERVICE_YEARS_FOR_EARNED = 1;
 
 /*
+  THE RECORD STARTS HERE. "No 2026 data here. Will be maintained from
+  January 2027."
+
+  Which is why there is no carry-over and no opening balance: there is no
+  earlier year to carry anything from. The year picker offers this year
+  onwards, so that nobody records leave into 2024 by mistyping a date and
+  then cannot find it again.
+*/
+const FIRST_YEAR = 2027;
+
+/*
   THE SEVEN TYPES.
 
   `unit` is not decoration: it is what the quantity column means for that
@@ -446,6 +457,7 @@ module.exports = {
   ALLOWANCE_TYPES: ALLOWANCE_TYPES,
   COUNTED_TYPES: COUNTED_TYPES,
   SERVICE_YEARS_FOR_EARNED: SERVICE_YEARS_FOR_EARNED,
+  FIRST_YEAR: FIRST_YEAR,
   round1: round1,
   yearOf: yearOf,
   unitOf: unitOf,

@@ -1,0 +1,1415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Annual Leave - TVL-EAS</title>
+<!--
+  THE ANNUAL LEAVE SCREEN.
+
+  Replaces TVL-EAS_Annual_Leave_Dashboard.xlsx - Dashboard, Employees,
+  Leave Transactions, Annual Summary and Read Me, five sheets and 229
+  formulas on the dashboard alone. db/25-leave.sql has the table and
+  api/leave.js has the rules.
+
+  TWO PEOPLE SEE THIS PAGE. Everybody else gets their own figures from the
+  Leave status card on the portal home, which takes no employee id and so
+  cannot be pointed at anybody. The guard here is account.leave_access,
+  read per request - not a role, for the reason the column comment gives.
+
+  THE ORDER OF THE PAGE IS DELIBERATE AND WAS ASKED FOR: the summary and
+  its graph first, then the entry form. Recording is the frequent job and
+  reading is the important one, and the screen opens on the important one.
+
+  WHAT MOVES WHILE YOU TYPE. The panel on the right shows the balance the
+  form is about to produce BEFORE the row is saved, and it gets that figure
+  from /api/leave/preview rather than working it out here. The half-day rule
+  spends casual leave first and earned leave after, which means this page
+  would need its own copy of it - and the copy is the one that ends up a day
+  out. So the page asks the server what would happen, and the figure it
+  shows before the button is pressed cannot disagree with the figure it
+  shows after.
+-->
+<!-- The tab icon: the same EAS mark the sidebar draws, written into the
+     page rather than kept in a file, because a file is one more thing to
+     put in the right place on every machine this is installed on, and the
+     one time it was a file it did not get there. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232563eb'/%3E%3Ctext x='16' y='21.5' text-anchor='middle' font-family='Segoe UI,Helvetica,Arial,sans-serif' font-size='12.5' font-weight='800' fill='white'%3EEAS%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="leave.css">
+<!-- Download as Report, on both tables. See report.js. -->
+<script src="report.js"></script>
+<script src="shell.js"></script>
+<script src="signin.js"></script>
+<script src="messenger.js"></script>
+<script src="sla.js"></script>
+</head>
+<body>
+
+<section class="card signin" id="signinCard" hidden>
+  <div class="card-head">Sign in</div>
+  <label for="employeeId">Employee ID</label>
+  <input id="employeeId" autocomplete="username" inputmode="numeric">
+  <label for="password">Password</label>
+  <input id="password" type="password" autocomplete="current-password">
+  <p class="why" id="signinWhy"></p>
+  <button class="btn btn-primary" id="signinGo">Sign in</button>
+</section>
+
+
+<div class="page" id="page" hidden>
+  <section class="view" id="view-leave">
+
+    <div class="lv-head">
+      <div>
+        <h1>Annual Leave</h1>
+        <p class="sub">
+          Earned, casual and sick leave with their allowances, and late
+          arrivals, early leaves, half-days and LWP counted beside them.
+        </p>
+      </div>
+      <div class="lv-year">
+        <label for="lvYear">Year</label>
+        <select class="select" id="lvYear"></select>
+      </div>
+    </div>
+
+    <!-- ===================================================================
+         1. THE SUMMARY AND ITS GRAPH
+         =================================================================== -->
+    <div class="card">
+      <div class="card-head">
+        <span id="lvSumTitle">Leave summary</span>
+        <span class="head-note" id="lvSumNote"></span>
+      </div>
+      <div class="card-body">
+        <div id="lvMissing"></div>
+        <div class="lv-graph">
+          <div>
+            <div class="lv-sec">How much of each allowance is gone</div>
+            <div id="lvCaps"></div>
+            <div class="lv-legend">
+              <span><i style="background:var(--ty-el)"></i>Earned</span>
+              <span><i style="background:var(--ty-cl)"></i>Casual</span>
+              <span><i style="background:var(--ty-sl)"></i>Sick</span>
+              <span><i style="background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-str)"></i>Still available</span>
+            </div>
+          </div>
+          <div>
+            <div class="lv-sec">Days taken, month by month</div>
+            <div class="lv-chart" id="lvMonths"></div>
+          </div>
+        </div>
+        <div class="lv-sec" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+          Counted, with no allowance to run out of
+        </div>
+        <div class="lv-counts" id="lvCounts" style="margin-top:0;padding-top:0;border-top:0"></div>
+      </div>
+    </div>
+
+    <!-- ===================================================================
+         2. EVERY EMPLOYEE, WHICH IS THE Annual Summary SHEET
+         ===================================================================
+         The workbook's Annual Summary is 36 rows by 15 columns: id, name,
+         module, then allowance / taken / balance for each of the three
+         types, then the three totals. Same columns, same order, and a
+         download button so it leaves here as the spreadsheet it was.
+    -->
+    <div class="card">
+      <div class="card-head" data-report="lvPeople">
+        Employee-wise balances
+        <span class="head-note" id="lvPeopleNote"></span>
+      </div>
+      <div class="card-body" style="padding:0">
+        <div class="table-wrap lv-scroll">
+          <table id="lvPeople">
+            <thead>
+              <tr>
+                <th>ID</th><th>Employee</th><th>Module</th>
+                <th class="lv-num">Earned<br><span class="lv-muted">allowed</span></th>
+                <th class="lv-num">Earned<br><span class="lv-muted">used</span></th>
+                <th class="lv-num">Earned<br><span class="lv-muted">left</span></th>
+                <th class="lv-num">Casual<br><span class="lv-muted">allowed</span></th>
+                <th class="lv-num">Casual<br><span class="lv-muted">used</span></th>
+                <th class="lv-num">Casual<br><span class="lv-muted">left</span></th>
+                <th class="lv-num">Sick<br><span class="lv-muted">allowed</span></th>
+                <th class="lv-num">Sick<br><span class="lv-muted">used</span></th>
+                <th class="lv-num">Sick<br><span class="lv-muted">left</span></th>
+                <th class="lv-num">Total<br><span class="lv-muted">allowed</span></th>
+                <th class="lv-num">Total<br><span class="lv-muted">used</span></th>
+                <th class="lv-num">Total<br><span class="lv-muted">left</span></th>
+                <th>Standing</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+            <tfoot></tfoot>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================
+         3. RECORDING, THE LEDGER, AND THE PANEL
+         =================================================================== -->
+    <div class="lv-split">
+      <div>
+
+        <div class="card">
+          <div class="card-head">
+            Record a leave
+            <span class="head-note">the form stays open</span>
+          </div>
+          <div class="card-body">
+            <div class="lv-entry">
+              <div class="lv-fld lv-wide">
+                <label for="lvEmp">Employee</label>
+                <select class="select" id="lvEmp"></select>
+              </div>
+              <div class="lv-fld">
+                <label for="lvFrom">Date from</label>
+                <input class="select" id="lvFrom" type="date">
+              </div>
+              <div class="lv-fld">
+                <label for="lvTo">to <span class="lv-opt">(optional)</span></label>
+                <input class="select" id="lvTo" type="date">
+              </div>
+              <div class="lv-fld lv-wide">
+                <label for="lvType">Leave type</label>
+                <select class="select" id="lvType"></select>
+              </div>
+              <div class="lv-fld">
+                <label for="lvQty" id="lvQtyLab">Days</label>
+                <input class="select" id="lvQty" type="number" step="0.5" min="0.5" value="1">
+              </div>
+              <div class="lv-fld">
+                <label for="lvStat">Status</label>
+                <select class="select" id="lvStat">
+                  <option>Approved</option>
+                  <option>Pending</option>
+                  <option>Rejected</option>
+                </select>
+              </div>
+              <div class="lv-fld lv-wide">
+                <label for="lvRem">Remarks</label>
+                <input class="select" id="lvRem" type="text" placeholder="optional">
+              </div>
+              <div>
+                <button class="btn btn-primary" id="lvAdd" style="width:100%">Add row</button>
+              </div>
+            </div>
+            <div id="lvNote"></div>
+            <!--
+              THE BULK PREVIEW GOES HERE, under the form, and NOT in place
+              of the panel on the right. It is about the row being typed, so
+              it belongs beside the row being typed - and the individual
+              status is wanted at the same time, not instead.
+            -->
+            <div id="lvPreview"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head" data-report="lvLedger">
+            Leave transactions
+            <span class="head-note" id="lvCount"></span>
+          </div>
+          <div class="card-body" style="padding:0">
+            <div class="table-wrap lv-scroll">
+              <table id="lvLedger">
+                <thead>
+                  <tr>
+                    <th>Dates</th><th>Employee</th><th>Type</th>
+                    <th class="lv-num">Qty</th><th>Status</th>
+                    <th>Remarks</th><th>Action</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-head">
+            <span id="lvPanelTitle">Individual status</span>
+            <select class="select lv-panel-sel" id="lvFilter"
+                    aria-label="Show the status of"></select>
+          </div>
+          <div class="card-body">
+            <div id="lvFollow"></div>
+            <div id="lvPanel"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const TOKEN_STORE = 'easToken';
+  const ALL = '*';
+
+  const state = {
+    token: '', user: null, boot: null,
+    year: 0,
+    look: '',             /* whose status the panel is showing */
+    openBatches: {},      /* which ledger batches are expanded */
+    preview: null,        /* the last answer from /api/leave/preview */
+    previewSeq: 0,        /* so a slow answer cannot overwrite a fast one */
+
+    /*
+      HAS ANYBODY TOUCHED THE FORM YET.
+
+      The panel shows the balance the form is ABOUT to produce, which is the
+      point of the screen - but the form opens pre-filled with one day of
+      earned leave, so on first load the panel was showing a projection for
+      a row nobody had typed. For a September joiner with no earned
+      allowance that read "Earned Leave -1 of 0" on a completely empty
+      record, which is alarming and wrong-looking even though the
+      arithmetic was right.
+
+      So: current figures until somebody changes something, projection
+      after. The projection is a response to an action, not an opening
+      statement.
+    */
+    touched: false
+  };
+
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+               'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  const HUE = { EL: 'var(--ty-el)', CL: 'var(--ty-cl)', SL: 'var(--ty-sl)',
+                HD: 'var(--ty-ct)', LA: 'var(--ty-ct)', EE: 'var(--ty-ct)',
+                LWP: 'var(--ty-ct)' };
+
+
+  // =======================================================================
+  // TALKING TO THE SERVER
+  // =======================================================================
+
+  async function api(method, path, body) {
+    try {
+      return await request(method, path, body);
+    } catch (err) {
+      if (String(err && err.message) !== 'signed out') easShell.setLive(false);
+      throw err;
+    }
+  }
+
+  async function request(method, path, body) {
+    const opts = { method: method, headers: {} };
+    if (state.token) opts.headers.Authorization = 'Bearer ' + state.token;
+    if (body !== undefined) {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(path, opts);
+    /*
+      NOT THE SIGN-IN CALL. /api/login answers 401 with 'wrong employee ID
+      or password', and catching it here would throw that sentence away and
+      put 'signed out' on the card instead - which tells somebody who
+      mistyped their password nothing. Every OTHER 401 does mean the session
+      has gone. The same note is on all nine pages.
+    */
+    if (res.status === 401 && path !== '/api/login') {
+      signedOut('Your session has ended.');
+      throw new Error('signed out');
+    }
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* not JSON */ }
+    if (!res.ok || !data || data.ok === false) {
+      throw new Error((data && data.error) ||
+                      ('the server answered ' + res.status));
+    }
+    return data;
+  }
+
+  const get = function (path) { return api('GET', path); };
+  const post = function (path, body) { return api('POST', path, body); };
+
+
+  // =======================================================================
+  // SIGNING IN
+  // =======================================================================
+
+  function signedOut(why) {
+    state.token = '';
+    state.user = null;
+    state.boot = null;
+    try { sessionStorage.removeItem(TOKEN_STORE); } catch (e) { /* fine */ }
+    document.getElementById('page').hidden = true;
+    easShell.signedOut();
+    document.getElementById('signinCard').hidden = false;
+    document.getElementById('signinWhy').textContent = why || '';
+  }
+
+  async function signIn() {
+    const button = document.getElementById('signinGo');
+    const why = document.getElementById('signinWhy');
+    why.textContent = '';
+    button.disabled = true;
+    try {
+      const out = await api('POST', '/api/login', {
+        employee_id: document.getElementById('employeeId').value.trim(),
+        password: document.getElementById('password').value
+      });
+      state.token = out.token;
+      state.user = out.user;
+      try { sessionStorage.setItem(TOKEN_STORE, out.token); } catch (e) { /* fine */ }
+      document.getElementById('password').value = '';
+      await start();
+    } catch (err) {
+      why.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function start() {
+    const boot = await get('/api/leave/boot' +
+      (state.year ? '?year=' + state.year : ''));
+    state.boot = boot;
+    state.year = boot.year;
+
+    document.getElementById('signinCard').hidden = true;
+    easShell.signedIn({
+      role: boot.role,
+      username: boot.username ||
+                (state.user ? state.user.employee_id : boot.role),
+      appName: boot.appName,
+      appVersion: boot.appVersion,
+      mustChange: boot.mustChange,
+      token: state.token
+    });
+    document.getElementById('page').hidden = false;
+
+    fillControls();
+    renderAll();
+    askPreview();
+  }
+
+
+  // =======================================================================
+  // THE CONTROLS
+  // =======================================================================
+
+  function fillControls() {
+    const boot = state.boot;
+
+    /*
+      THE YEARS ON OFFER START AT 2027, because the record does: "No 2026
+      data here. Will be maintained from January 2027." Next year is
+      offered too, so leave booked in advance has somewhere to go.
+    */
+    const first = boot.firstYear;
+    const last = Math.max(first, Number(String(boot.today).slice(0, 4)) + 1);
+    const years = [];
+    for (let y = first; y <= last; y++) years.push(y);
+    const yearSel = document.getElementById('lvYear');
+    yearSel.innerHTML = years.map(function (y) {
+      return '<option value="' + y + '"' +
+             (y === state.year ? ' selected' : '') + '>' + y + '</option>';
+    }).join('');
+
+    const typeSel = document.getElementById('lvType');
+    typeSel.innerHTML = boot.types.map(function (t) {
+      return '<option value="' + t.key + '">' + escapeHtml(t.name) + '</option>';
+    }).join('');
+
+    fillPeople();
+
+    /*
+      THE DATE DEFAULTS TO TODAY when today is inside the year being
+      looked at, and to the first of January when it is not. An empty date
+      box is one more thing to fill in; a date in the wrong year is a row
+      that lands somewhere nobody is looking.
+    */
+    const from = document.getElementById('lvFrom');
+    if (!from.value) {
+      from.value = Number(String(state.boot.today).slice(0, 4)) === state.year
+        ? state.boot.today
+        : state.year + '-01-01';
+    }
+    from.min = state.year + '-01-01';
+    from.max = state.year + '-12-31';
+  }
+
+  function fillPeople() {
+    const roster = (state.boot.people || []).filter(function (p) {
+      return !p.joined || Number(String(p.joined).slice(0, 4)) <= state.year;
+    });
+
+    const emp = document.getElementById('lvEmp');
+    const keepEmp = emp.value;
+    emp.innerHTML =
+      '<option value="' + ALL + '">All employees</option>' +
+      roster.map(function (p) {
+        return '<option value="' + escapeHtml(p.employee_id) + '">' +
+               escapeHtml(p.name) + '  (' + escapeHtml(p.employee_id) + ')' +
+               (p.active ? '' : '  - inactive') + '</option>';
+      }).join('');
+    /*
+      OPENS ON A PERSON, NOT ON "All employees". Recording for one person is
+      the ordinary job and recording for everybody is the exception, and
+      with All employees selected the panel beside it has nobody to show -
+      so the screen opened on three empty meters.
+    */
+    if (keepEmp) emp.value = keepEmp;
+    else if (roster.length) emp.value = roster[0].employee_id;
+
+    /*
+      THE PANEL HAS ITS OWN PICKER, so anybody's whole-year position can be
+      looked up without disturbing the row being entered. Both write the
+      same variable: changing the employee on the FORM drags the panel with
+      it, which is what is wanted almost always, and pointing the picker
+      somewhere else is a look and says so.
+    */
+    const filt = document.getElementById('lvFilter');
+    filt.innerHTML = roster.map(function (p) {
+      return '<option value="' + escapeHtml(p.employee_id) + '">' +
+             escapeHtml(p.name) + '</option>';
+    }).join('');
+
+    if (!state.look || !roster.some(function (p) {
+      return p.employee_id === state.look;
+    })) {
+      state.look = emp.value !== ALL ? emp.value
+                 : (roster[0] ? roster[0].employee_id : '');
+    }
+    if (state.look) filt.value = state.look;
+  }
+
+  function form() {
+    const emp = val('lvEmp');
+    return {
+      employeeId: emp,
+      everybody: emp === ALL,
+      dateFrom: val('lvFrom'),
+      dateTo: val('lvTo'),
+      leaveType: val('lvType') || 'EL',
+      qty: Number(val('lvQty')) || 0,
+      status: val('lvStat') || 'Approved',
+      remarks: val('lvRem')
+    };
+  }
+
+  function typeOf(key) {
+    let found = null;
+    (state.boot.types || []).forEach(function (t) {
+      if (t.key === key) found = t;
+    });
+    return found || { key: key, name: key, unit: 'days', limit: null };
+  }
+
+
+  // =======================================================================
+  // THE SUMMARY AND ITS GRAPH
+  // =======================================================================
+
+  function renderGraph() {
+    const s = state.boot.summary;
+
+    document.getElementById('lvSumTitle').textContent =
+      'Leave summary ' + state.year;
+    document.getElementById('lvSumNote').textContent =
+      s.headcount + ' active employee' + (s.headcount === 1 ? '' : 's') +
+      (s.inactive ? ', ' + s.inactive + ' left out as inactive' : '');
+
+    /*
+      A MISSING JOINING DATE IS SAID OUT LOUD. Earned leave depends entirely
+      on length of service, so a directory row without one shows 0 of 16 -
+      which looks exactly like somebody who correctly has none. Thirty-six
+      zeroes because a column was never filled in is a figure that gets
+      believed.
+    */
+    const missing = s.missingJoiningDate || [];
+    document.getElementById('lvMissing').innerHTML = missing.length
+      ? '<div class="lv-note is-warn"><b>' + missing.length +
+        ' without a joining date on the directory: ' +
+        missing.map(function (m) { return escapeHtml(m.name); }).join(', ') +
+        '.</b> Earned leave cannot be worked out for them until that is ' +
+        'filled in, so they show none. Casual and sick leave are unaffected.</div>'
+      : '';
+
+    /* ---- capacity bars, on one shared scale ---- */
+    const scale = Math.max.apply(null, s.allowances.map(function (a) {
+      return Math.max(a.allowed, a.spent);
+    })) || 1;
+
+    document.getElementById('lvCaps').innerHTML =
+      s.allowances.map(function (a) {
+        const width = Math.max(6, (a.allowed / scale) * 100);
+        const fill = a.allowed > 0 ? Math.min(100, (a.spent / a.allowed) * 100) : 0;
+        const pct = a.allowed > 0 ? Math.round((a.spent / a.allowed) * 100) : 0;
+        const over = a.spent > a.allowed;
+        const inside = fill > 28;
+        return '<div class="lv-cap">' +
+          '<div class="lv-cap-h"><span class="lv-cap-n">' +
+            escapeHtml(a.name) + '</span>' +
+            '<span class="lv-cap-v"><b>' + num(a.left) + '</b> left of ' +
+            num(a.allowed) + '</span></div>' +
+          '<div class="lv-cap-t" style="width:' + width.toFixed(1) + '%">' +
+            '<i class="' + (over ? 'is-over' : '') + '" style="width:' +
+              fill.toFixed(1) + '%;background:' + HUE[a.key] + '"></i>' +
+            '<span class="lv-cap-p ' + (inside ? 'is-in' : 'is-out') +
+              '" style="left:' + (inside ? '0' : fill.toFixed(1) + '%') + '">' +
+              pct + '% used</span>' +
+          '</div></div>';
+      }).join('');
+
+    drawMonths(s.months);
+
+    /* ---- the four counted types ---- */
+    const perMonth = {};
+    (state.boot.countedTypes || []).forEach(function (k) {
+      perMonth[k] = [0,0,0,0,0,0,0,0,0,0,0,0];
+    });
+    (state.boot.rows || []).forEach(function (r) {
+      if (r.status !== 'Approved') return;
+      if (!perMonth[r.leave_type]) return;
+      const mi = Number(String(r.date_from).slice(5, 7)) - 1;
+      if (mi >= 0 && mi <= 11) perMonth[r.leave_type][mi] += r.qty;
+    });
+
+    document.getElementById('lvCounts').innerHTML =
+      s.counters.map(function (c) {
+        const months = perMonth[c.key] || [];
+        const top = Math.max.apply(null, months.concat([0])) || 1;
+        const spark = months.map(function (v, i) {
+          const h = v > 0 ? Math.max(2, (v / top) * 22) : 1;
+          return '<span title="' + MON[i] + ': ' + num(v) + '" style="height:' +
+            h.toFixed(1) + 'px;background:' +
+            (v > 0 ? 'var(--navy-500)' : 'var(--border-str)') + '"></span>';
+        }).join('');
+        return '<div class="lv-count">' +
+          '<div class="lv-count-n">' + num(c.total) +
+            '<span class="lv-count-u">' + escapeHtml(c.unit) + '</span></div>' +
+          '<div class="lv-count-l">' + escapeHtml(c.name) + '</div>' +
+          '<div class="lv-spark">' + spark + '</div>' +
+          '<div class="lv-spark-f">Jan to Dec</div>' +
+        '</div>';
+      }).join('');
+  }
+
+  /**
+   * Stacked columns, one scale, the busiest month called out.
+   *
+   * A SPILLED HALF-DAY IS DRAWN AS EARNED LEAVE, in the month it was taken,
+   * because that is the allowance it actually came out of. The server works
+   * out the split - see the note in leave-store.js - so the chart and the
+   * balances cannot show different totals.
+   */
+  function drawMonths(months) {
+    const W = 580, H = 220, L = 32, R = 10, T = 26, B = 28;
+    const totals = months.map(function (m) { return m.total; });
+    const max = Math.max.apply(null, totals.concat([0]));
+    const step = max <= 10 ? 2 : (max <= 25 ? 5 : (max <= 60 ? 10 :
+                 (max <= 120 ? 25 : (max <= 300 ? 50 : 100))));
+    const top = Math.max(step, Math.ceil(max / step) * step);
+    const peak = totals.indexOf(max);
+
+    const pw = (W - L - R) / 12;
+    const bw = Math.min(28, pw - 10);
+    const y = function (v) { return T + (H - T - B) * (1 - v / top); };
+
+    let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" ' +
+      'style="max-width:100%;height:auto;min-width:440px" role="img" ' +
+      'aria-label="Leave days taken each month in ' + state.year +
+      ', stacked by leave type">';
+
+    for (let g = 0; g <= top; g += step) {
+      s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(g).toFixed(1) +
+        '" y2="' + y(g).toFixed(1) + '" stroke="#eaeff7" stroke-width="1"/>' +
+        '<text x="' + (L - 6) + '" y="' + (y(g) + 3.4).toFixed(1) +
+        '" text-anchor="end" font-size="9" fill="#8496a8" ' +
+        'font-family="system-ui, sans-serif">' + g + '</text>';
+    }
+
+    months.forEach(function (m, i) {
+      const x = L + pw * i + (pw - bw) / 2;
+      let acc = 0;
+      /* sick at the bottom, earned on top: the order the legend reads */
+      [['SL', 'var(--ty-sl)'], ['CL', 'var(--ty-cl)'], ['EL', 'var(--ty-el)']]
+        .forEach(function (pair, j) {
+          const v = m[pair[0]];
+          if (v <= 0) return;
+          const hh = (H - T - B) * v / top;
+          const isTop = (pair[0] === 'EL') ||
+                        (m.EL <= 0 && pair[0] === 'CL') ||
+                        (m.EL <= 0 && m.CL <= 0);
+          s += '<rect x="' + x.toFixed(1) + '" y="' + (y(acc) - hh).toFixed(1) +
+            '" width="' + bw.toFixed(1) + '" height="' +
+            Math.max(1.2, hh).toFixed(1) + '" fill="' + pair[1] + '" rx="' +
+            (isTop ? '2.5' : '0') + '"><title>' + MON[i] + ' ' +
+            escapeHtml(typeOf(pair[0]).name) + ': ' + num(v) +
+            ' days</title></rect>';
+          acc += v;
+        });
+
+      if (m.total > 0) {
+        s += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' +
+          (y(m.total) - 5).toFixed(1) + '" text-anchor="middle" font-size="9" ' +
+          'font-weight="' + (i === peak ? '700' : '600') + '" fill="' +
+          (i === peak ? '#14202e' : '#5a6b7d') +
+          '" font-family="system-ui, sans-serif">' + num(m.total) + '</text>';
+      }
+      s += '<text x="' + (L + pw * i + pw / 2).toFixed(1) + '" y="' +
+        (H - B + 15) + '" text-anchor="middle" font-size="9.5" fill="' +
+        (i === peak && max > 0 ? '#14202e' : '#5a6b7d') + '" font-weight="' +
+        (i === peak && max > 0 ? '700' : '400') +
+        '" font-family="system-ui, sans-serif">' + MON[i] + '</text>';
+    });
+
+    s += max > 0
+      ? '<text x="' + L + '" y="13" font-size="9.5" fill="#8496a8" ' +
+        'font-family="system-ui, sans-serif">Busiest month: ' +
+        '<tspan font-weight="700" fill="#14202e">' + MON[peak] + ', ' +
+        num(max) + ' days</tspan></text>'
+      : '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" ' +
+        'font-size="11" fill="#8496a8" font-family="system-ui, sans-serif">' +
+        'Nothing approved yet in ' + state.year + '</text>';
+
+    s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + (H - B) + '" y2="' +
+      (H - B) + '" stroke="#cfdae8" stroke-width="1"/></svg>';
+
+    document.getElementById('lvMonths').innerHTML = s;
+  }
+
+
+  // =======================================================================
+  // EVERY EMPLOYEE - the Annual Summary sheet
+  // =======================================================================
+
+  /**
+   * STANDING, not a band. The dashboard's green/amber/red pills elsewhere
+   * score a KPI against a target; nothing here is a target. This says one
+   * of three plain things: somebody is overdrawn, somebody has nearly
+   * nothing left, or they are fine.
+   */
+  function standing(p) {
+    const over = (p.lines || []).some(function (l) { return l.negative; });
+    if (over) return '<span class="pill r">OVERDRAWN</span>';
+    if (p.totals.allowed > 0 && p.totals.left / p.totals.allowed < 0.2) {
+      return '<span class="pill a">LITTLE LEFT</span>';
+    }
+    return '<span class="pill g">OK</span>';
+  }
+
+  function renderPeople() {
+    const people = state.boot.summary.people || [];
+
+    /*
+      INACTIVE PEOPLE STAY ON THE TABLE and are greyed, because their
+      history is real and somebody will ask about it. They are left out of
+      the totals row, where counting a leaver's unused allowance as
+      available to the team would be a figure meaning nothing.
+    */
+    document.querySelector('#lvPeople tbody').innerHTML =
+      people.map(function (p) {
+        const by = {};
+        (p.lines || []).forEach(function (l) { by[l.key] = l; });
+        /*
+          USED, NOT TAKEN, and the distinction is the whole reason this
+          comment exists.
+
+          `taken` is what the rows of that type add up to. `spent` is what
+          the allowance actually cost, which for casual and earned leave
+          also includes half-days. Printing `taken` here gave rows like
+          "allowed 10, taken 9, left 0" - three numbers that do not add up,
+          on a table whose entire job is to be added up. Somebody checking
+          it would conclude the screen is broken, and they would be right
+          to.
+
+          Where the extra came from is the Individual status panel's job;
+          this table has to balance.
+        */
+        const cells = ['EL', 'CL', 'SL'].map(function (k) {
+          const l = by[k] || { allowed: 0, spent: 0, left: 0, negative: false };
+          return '<td class="lv-num">' + num(l.allowed) + '</td>' +
+                 '<td class="lv-num">' + num(l.spent) + '</td>' +
+                 '<td class="lv-num' + (l.negative ? ' lv-neg' : '') + '">' +
+                   num(l.left) + '</td>';
+        }).join('');
+        return '<tr' + (p.active ? '' : ' style="opacity:.6"') + '>' +
+          '<td class="id">' + escapeHtml(p.employeeId) + '</td>' +
+          '<td class="name">' + escapeHtml(p.name) +
+            (p.active ? '' : ' <span class="pill pill-user">LEFT</span>') +
+            (p.joiningDateMissing
+              ? ' <span class="pill a" title="Earned leave needs a joining date">NO JOIN DATE</span>'
+              : '') + '</td>' +
+          '<td>' + escapeHtml(p.module) + '</td>' + cells +
+          '<td class="lv-num">' + num(p.totals.allowed) + '</td>' +
+          '<td class="lv-num">' + num(p.totals.spent) + '</td>' +
+          '<td class="lv-num"><b>' + num(p.totals.left) + '</b></td>' +
+          '<td>' + standing(p) + '</td>' +
+        '</tr>';
+      }).join('') ||
+      '<tr><td colspan="16"><p class="empty">Nobody on the directory for ' +
+      state.year + '.</p></td></tr>';
+
+    const active = people.filter(function (p) { return p.active; });
+    const sum = function (pick) {
+      return num(active.reduce(function (s, p) { return s + pick(p); }, 0));
+    };
+    const perType = function (key, field) {
+      return sum(function (p) {
+        let v = 0;
+        (p.lines || []).forEach(function (l) { if (l.key === key) v = l[field]; });
+        return v;
+      });
+    };
+
+    document.querySelector('#lvPeople tfoot').innerHTML = active.length
+      ? '<tr><td colspan="3"><b>' + active.length + ' active</b></td>' +
+        ['EL', 'CL', 'SL'].map(function (k) {
+          return '<td class="lv-num">' + perType(k, 'allowed') + '</td>' +
+                 '<td class="lv-num">' + perType(k, 'spent') + '</td>' +
+                 '<td class="lv-num">' + perType(k, 'left') + '</td>';
+        }).join('') +
+        '<td class="lv-num">' + sum(function (p) { return p.totals.allowed; }) + '</td>' +
+        '<td class="lv-num">' + sum(function (p) { return p.totals.spent; }) + '</td>' +
+        '<td class="lv-num"><b>' + sum(function (p) { return p.totals.left; }) + '</b></td>' +
+        '<td></td></tr>'
+      : '';
+
+    document.getElementById('lvPeopleNote').textContent =
+      people.length + ' on the directory' +
+      (people.length === active.length ? ''
+        : ', ' + (people.length - active.length) + ' no longer here');
+
+    if (window.wireReportButtons) window.wireReportButtons();
+  }
+
+
+  // =======================================================================
+  // THE FORM, AND WHAT IT SAYS WHILE IT IS BEING FILLED IN
+  // =======================================================================
+
+  function renderForm() {
+    const f = form();
+    const t = typeOf(f.leaveType);
+
+    /* the quantity box says what it is counting */
+    document.getElementById('lvQtyLab').textContent =
+      t.unit.charAt(0).toUpperCase() + t.unit.slice(1);
+    const qty = document.getElementById('lvQty');
+    /* occurrences and half-days come in whole ones; days can be halves */
+    qty.step = (f.leaveType === 'LA' || f.leaveType === 'EE' ||
+                f.leaveType === 'HD') ? '1' : '0.5';
+
+    document.getElementById('lvEmp').className =
+      'select' + (f.everybody ? ' lv-bulk' : '');
+
+    const add = document.getElementById('lvAdd');
+    const hit = state.preview && state.preview.forEverybody
+      ? state.preview.targets.length : 0;
+    add.textContent = f.everybody
+      ? (hit ? 'Add ' + hit + ' rows' : 'Add rows')
+      : 'Add row';
+
+    /* ---- the note ---- */
+    const bits = [];
+
+    if (f.dateTo && f.leaveType !== 'LA' && f.leaveType !== 'EE') {
+      const span = spanDays(f.dateFrom, f.dateTo);
+      if (span > 0) {
+        let line = fmtDate(f.dateFrom) + ' to ' + fmtDate(f.dateTo) +
+                   ' is <b>' + span + ' calendar days</b>';
+        if (f.leaveType === 'HD') {
+          line += '.';
+        } else if (span === f.qty) {
+          line += ', which matches.';
+        } else {
+          line += ', but ' + t.unit + ' says <b>' + num(f.qty) +
+                  '</b>. The figure saved is ' + num(f.qty) + '.';
+        }
+        bits.push(line);
+      } else {
+        bits.push('<b>That range ends before it starts.</b>');
+      }
+    }
+
+    if (f.leaveType === 'HD' && f.qty > 0) {
+      bits.push('<b>' + num(f.qty) + ' half-day' + (f.qty === 1 ? '' : 's') +
+        ' = ' + num(f.qty * 0.5) + ' day' + (f.qty * 0.5 === 1 ? '' : 's') +
+        '</b>, taken from casual leave first and from earned leave once ' +
+        'casual has run out.');
+    }
+
+    if (t.limit === null && f.leaveType !== 'HD') {
+      bits.push('<b>' + escapeHtml(t.name) + ' has no allowance.</b> It is ' +
+        'counted, and no balance is spent.');
+    }
+
+    if (f.status !== 'Approved') {
+      bits.push('Status <b>' + escapeHtml(f.status) + '</b> is recorded and ' +
+        'listed, and changes no balance. Only Approved counts.');
+    }
+
+    document.getElementById('lvNote').innerHTML = bits.length
+      ? '<div class="lv-note">' + bits.join('<br>') + '</div>'
+      : '<div class="lv-note">Pick a person, a date and a quantity. Half ' +
+        'days are allowed, and <b>All employees</b> records one row each.</div>';
+
+    renderPreview();
+  }
+
+  /**
+   * What an All employees entry is about to do - under the form, never
+   * instead of the panel.
+   */
+  function renderPreview() {
+    const f = form();
+    const box = document.getElementById('lvPreview');
+    const p = state.preview;
+
+    if (!f.everybody || !p || !p.forEverybody) { box.innerHTML = ''; return; }
+
+    let html = '<div class="lv-prev">' +
+      '<div class="lv-prev-tiles">' +
+        '<div class="lv-prev-tile"><b>' + p.targets.length +
+          '</b><span>Employees</span></div>' +
+        '<div class="lv-prev-tile"><b>' + num(p.qtyEach) +
+          '</b><span>' + escapeHtml(p.unit) + ' each</span></div>' +
+        '<div class="lv-prev-tile"><b>' + num(p.qtyTotal) +
+          '</b><span>' + escapeHtml(p.unit) + ' in total</span></div>' +
+      '</div>';
+
+    if (p.targets.length) {
+      html += '<div class="lv-tiny lv-muted">Will be recorded for</div>' +
+        '<div class="lv-prev-who">' + p.targets.map(function (x) {
+          return '<span class="lv-chip">' + escapeHtml(x.name) + '</span>';
+        }).join('') + '</div>';
+    }
+
+    /*
+      WHO IS SKIPPED, WITH THE REASON, BEFORE THE BUTTON IS PRESSED.
+      Afterwards it is 36 rows to inspect, and the usual way somebody finds
+      out is the person asking why their casual leave is already gone.
+    */
+    if (p.skipped.length) {
+      html += '<div class="lv-note is-warn"><b>' + p.skipped.length +
+        ' skipped.</b><br>' + p.skipped.map(function (x) {
+          return escapeHtml(x.name) + ' &#x2014; ' + escapeHtml(x.why);
+        }).join('<br>') + '</div>';
+    }
+
+    if (p.spills.length) {
+      html += '<div class="lv-note is-warn"><b>' + p.spills.length +
+        ' would take this out of earned leave</b> because casual leave is ' +
+        'already used up: ' + p.spills.map(function (x) {
+          return escapeHtml(x.name);
+        }).join(', ') + '.</div>';
+    }
+
+    if (p.negatives.length) {
+      html += '<div class="lv-note is-warn"><b>' + p.negatives.length +
+        ' would go past zero:</b> ' + p.negatives.map(function (x) {
+          return escapeHtml(x.name);
+        }).join(', ') + '. Allowed - it will show in red.</div>';
+    }
+
+    box.innerHTML = html + '</div>';
+  }
+
+  /**
+   * Asks the server what the form would do.
+   *
+   * SEQUENCED, so a slow answer cannot land after a fast one and show the
+   * figures for a row that is no longer in the boxes. Debounced, because
+   * this fires on every keystroke in the quantity box.
+   */
+  let previewTimer = 0;
+  function askPreview() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(function () {
+      const f = form();
+      if (!f.dateFrom) { state.preview = null; renderForm(); renderPanel(); return; }
+      const mine = ++state.previewSeq;
+      post('/api/leave/preview', {
+        employeeId: f.employeeId, dateFrom: f.dateFrom, dateTo: f.dateTo,
+        leaveType: f.leaveType, qty: f.qty, status: f.status
+      }).then(function (out) {
+        if (mine !== state.previewSeq) return;     /* a newer one is in flight */
+        state.preview = out.preview;
+        renderForm();
+        renderPanel();
+      }).catch(function () {
+        if (mine !== state.previewSeq) return;
+        state.preview = null;
+      });
+    }, 180);
+  }
+
+
+  // =======================================================================
+  // THE PANEL
+  // =======================================================================
+
+  function personIn(summary, id) {
+    let found = null;
+    (summary.people || []).forEach(function (p) {
+      if (p.employeeId === id) found = p;
+    });
+    return found;
+  }
+
+  function renderPanel() {
+    const f = form();
+    const who = personIn(state.boot.summary, state.look);
+    const filt = document.getElementById('lvFilter');
+    if (filt && state.look) filt.value = state.look;
+
+    if (!who) {
+      document.getElementById('lvFollow').innerHTML = '';
+      document.getElementById('lvPanel').innerHTML =
+        '<p class="empty">Pick somebody to see their position.</p>';
+      return;
+    }
+
+    /*
+      THE PANEL FOLLOWS THE FORM unless the picker has been pointed
+      somewhere else, and says which it is doing. Without that line the
+      figures look like they belong to the row being typed when they do not.
+    */
+    const onForm = !f.everybody && f.employeeId === state.look;
+    const formPerson = f.everybody ? null : personIn(state.boot.summary, f.employeeId);
+
+    document.getElementById('lvFollow').innerHTML = onForm
+      ? '<div class="lv-follow lv-tiny">Following the row you are entering.</div>'
+      : '<div class="lv-follow lv-rowflex">' +
+          '<span class="pill a">LOOKING ONLY</span>' +
+          '<span class="lv-tiny">' + (f.everybody
+            ? 'The entry above is for all employees.'
+            : 'The row goes to ' + escapeHtml(formPerson ? formPerson.name
+                                                         : f.employeeId) + '.') +
+          '</span>' +
+          (f.everybody ? ''
+            : '<button class="btn btn-sm" data-follow="1">Follow the form</button>') +
+        '</div>';
+
+    /* the resulting figures, when the form is about to touch this person */
+    const after = (state.preview && !state.preview.forEverybody &&
+                   state.preview.after && state.preview.after[state.look])
+      ? state.preview.after[state.look] : null;
+    const show = (state.touched && onForm && after && f.qty > 0 &&
+                  f.status === 'Approved') ? after : who;
+
+    let html = '';
+
+    if (who.joiningDateMissing) {
+      html += '<div class="lv-note is-warn"><b>No joining date on the ' +
+        'directory row.</b> Earned leave needs a year of service to be ' +
+        'worked out, so it shows none until that is filled in.</div>';
+    } else if (who.earnedNotYet) {
+      html += '<div class="lv-note is-warn"><b>No earned leave yet.</b> ' +
+        'Joined ' + fmtDate(who.joined) + ', and a year of service is ' +
+        'needed first. Casual and sick leave are the full allowance.</div>';
+    }
+
+    html += (show.lines || []).map(function (l) {
+      const over = l.spent > l.allowed;
+      const fill = l.allowed > 0 ? Math.min(100, (l.spent / l.allowed) * 100)
+                                 : (l.spent > 0 ? 100 : 0);
+      const brk = [];
+      brk.push('<span>Allowance <b>' + num(l.allowed) + '</b></span>');
+      brk.push('<span>Taken <b>' + num(l.taken) + '</b></span>');
+      if (l.key === 'CL' && l.fromHalfDays > 0) {
+        brk.push('<span>Half-days <b>' + num(l.fromHalfDays) + '</b></span>');
+      }
+      if (l.key === 'EL' && l.fromHalfDays > 0) {
+        brk.push('<span class="is-spill">From half-days <b>' +
+                 num(l.fromHalfDays) + '</b></span>');
+      }
+      return '<div class="lv-meter">' +
+        '<div class="lv-meter-t"><span class="lv-meter-n">' +
+          escapeHtml(l.name) + '</span>' +
+          '<span class="lv-meter-v' + (l.negative ? ' is-neg' : '') + '">' +
+            num(l.left) + '</span>' +
+          '<span class="lv-meter-of">/ ' + num(l.allowed) + '</span></div>' +
+        '<div class="lv-meter-bar"><i class="' + (over ? 'is-over' : '') +
+          '" style="width:' + fill.toFixed(1) + '%;background:' +
+          HUE[l.key] + '"></i></div>' +
+        '<div class="lv-meter-brk">' + brk.join('') + '</div>' +
+      '</div>';
+    }).join('');
+
+    /* what the row in the boxes would change */
+    if (show === after) {
+      const moves = [];
+      (after.lines || []).forEach(function (l, i) {
+        const was = who.lines[i];
+        if (was && l.left !== was.left) {
+          moves.push(escapeHtml(l.name) + ' <b>' + num(was.left) +
+                     ' &#x2192; ' + num(l.left) + '</b>');
+        }
+      });
+      (after.counted || []).forEach(function (c, i) {
+        const was = who.counted[i];
+        if (was && c.total !== was.total) {
+          moves.push(escapeHtml(c.name) + ' <b>' + num(was.total) +
+                     ' &#x2192; ' + num(c.total) + '</b>');
+        }
+      });
+      if (moves.length) {
+        html += '<div class="lv-note"><b>After this row:</b> ' +
+                moves.join(' &#xb7; ') + '</div>';
+      }
+    }
+
+    html += '<div class="lv-sec" style="margin-top:13px">Counted, no allowance</div>' +
+      '<div class="lv-chips">' + (show.counted || []).map(function (c) {
+        return '<div class="lv-chip-ct"><b>' + num(c.total) + '</b><span>' +
+          escapeHtml(c.name.replace(' Leave', '')) + '</span></div>';
+      }).join('') + '</div>';
+
+    html += '<div class="table-wrap" style="margin-top:13px">' +
+      '<table><thead><tr><th>' + escapeHtml(who.name) + ' in ' + state.year +
+      '</th><th class="lv-num">Days</th></tr></thead><tbody>' +
+      '<tr><td>Allowance</td><td class="lv-num">' +
+        num(show.totals.allowed) + '</td></tr>' +
+      '<tr><td>Used</td><td class="lv-num">' + num(show.totals.spent) + '</td></tr>' +
+      '<tr><td><b>Balance</b></td><td class="lv-num"><b>' +
+        num(show.totals.left) + '</b></td></tr>' +
+      '</tbody></table></div>';
+
+    document.getElementById('lvPanel').innerHTML = html;
+  }
+
+
+  // =======================================================================
+  // THE LEDGER
+  // =======================================================================
+
+  function renderLedger() {
+    const rows = state.boot.rows || [];
+
+    /*
+      A BATCH IS ONE LINE. Thirty-six near-identical rows is not a ledger
+      anybody can read, and the one action that matters for them - undo the
+      whole festival - needs one button, not thirty-six.
+    */
+    const groups = [];
+    const seen = {};
+    rows.forEach(function (r) {
+      if (r.batch === null) { groups.push({ single: r, sort: r.date_from, id: r.id }); return; }
+      if (seen[r.batch]) return;
+      seen[r.batch] = true;
+      groups.push({
+        batch: r.batch,
+        kids: rows.filter(function (x) { return x.batch === r.batch; }),
+        sort: r.date_from, id: r.id
+      });
+    });
+    groups.sort(function (a, b) {
+      return a.sort < b.sort ? 1 : (a.sort > b.sort ? -1 : b.id - a.id);
+    });
+
+    const body = groups.map(function (g) {
+      if (g.single) return singleRow(g.single);
+      const first = g.kids[0];
+      const open = !!state.openBatches[g.batch];
+      const total = g.kids.reduce(function (s, x) { return s + x.qty; }, 0);
+      return '<tr class="lv-batch">' +
+        '<td class="lv-dates">' + dateCell(first) + '</td>' +
+        '<td><button class="lv-open" type="button" data-open="' + g.batch +
+          '" title="' + (open ? 'Collapse' : 'Show everybody in this batch') +
+          '">' + (open ? '&#x2212;' : '+') + '</button> <b>' +
+          g.kids.length + ' employees</b></td>' +
+        '<td>' + escapeHtml(first.typeName) + '</td>' +
+        '<td class="lv-num">' + num(first.qty) + ' each' +
+          '<br><span class="lv-muted" style="font-size:10px">' + num(total) +
+          ' in total</span></td>' +
+        '<td>' + statPill(first.status) + '</td>' +
+        '<td>' + escapeHtml(first.remarks) +
+          ' <span class="pill pill-admin">BATCH</span></td>' +
+        '<td><button class="btn btn-sm" data-delbatch="' + g.batch +
+          '">Delete batch</button></td>' +
+      '</tr>' +
+      (open ? g.kids.map(function (k) {
+        return '<tr class="lv-kid"><td></td>' +
+          '<td style="padding-left:22px">' + escapeHtml(k.name) + '</td>' +
+          '<td class="lv-muted">' + escapeHtml(k.typeName) + '</td>' +
+          '<td class="lv-num">' + num(k.qty) + '</td><td></td><td></td>' +
+          '<td><button class="btn btn-sm" data-del="' + k.id +
+            '">Delete</button></td></tr>';
+      }).join('') : '');
+    }).join('');
+
+    document.querySelector('#lvLedger tbody').innerHTML = body ||
+      '<tr><td colspan="7"><p class="empty">No leave recorded in ' +
+      state.year + ' yet.</p></td></tr>';
+
+    document.getElementById('lvCount').textContent =
+      rows.length + ' row' + (rows.length === 1 ? '' : 's') + ', ' +
+      groups.length + ' entr' + (groups.length === 1 ? 'y' : 'ies');
+
+    /* report.js puts the download button on, and must be told again after
+       a re-render because the card head was replaced underneath it. */
+    if (window.wireReportButtons) window.wireReportButtons();
+  }
+
+  function singleRow(r) {
+    return '<tr>' +
+      '<td class="lv-dates">' + dateCell(r) + '</td>' +
+      '<td class="name">' + escapeHtml(r.name) + '</td>' +
+      '<td>' + escapeHtml(r.typeName) + '</td>' +
+      '<td class="lv-num">' + num(r.qty) + ' <span class="lv-muted" ' +
+        'style="font-size:10px">' + escapeHtml(oneOf(r.unit)) + '</span></td>' +
+      '<td>' + statPill(r.status) + '</td>' +
+      '<td>' + escapeHtml(r.remarks) + '</td>' +
+      '<td><button class="btn btn-sm" data-del="' + r.id + '">Delete</button></td>' +
+    '</tr>';
+  }
+
+  function dateCell(r) {
+    return r.date_to && r.date_to !== r.date_from
+      ? fmtDate(r.date_from) + '<em>to ' + fmtDate(r.date_to) + '</em>'
+      : fmtDate(r.date_from);
+  }
+
+  /** 'days' for three of them, 'day' for one. */
+  function oneOf(unit) {
+    return String(unit).replace(/s$/, '');
+  }
+
+  function statPill(s) {
+    const cls = s === 'Approved' ? 'g' : (s === 'Pending' ? 'a' : 'r');
+    return '<span class="pill ' + cls + '">' + escapeHtml(s.toUpperCase()) +
+           '</span>';
+  }
+
+
+  // =======================================================================
+  // DOING THINGS
+  // =======================================================================
+
+  function renderAll() {
+    renderGraph();
+    renderPeople();
+    renderForm();
+    renderLedger();
+    renderPanel();
+  }
+
+  /** Re-reads everything after a write. One call, so the graph, the ledger
+      and the panel cannot be showing three different moments. */
+  async function refresh() {
+    const boot = await get('/api/leave/boot?year=' + state.year);
+    state.boot = boot;
+    state.year = boot.year;
+    /*
+      BACK TO THE REAL FIGURES after a write. The form still holds what was
+      just saved, so leaving the projection on would show the balance after
+      saving it a SECOND time - which looks like the first save took twice.
+    */
+    state.touched = false;
+    fillPeople();
+    renderAll();
+    askPreview();
+  }
+
+  async function addRow() {
+    const button = document.getElementById('lvAdd');
+    const f = form();
+    button.disabled = true;
+    try {
+      const out = await post('/api/leave/add', {
+        employeeId: f.employeeId, dateFrom: f.dateFrom, dateTo: f.dateTo,
+        leaveType: f.leaveType, qty: f.qty, status: f.status,
+        remarks: f.remarks
+      });
+      document.getElementById('lvRem').value = '';
+      await refresh();
+      easShell.say(out.message +
+        (out.skipped && out.skipped.length
+          ? ' ' + out.skipped.length + ' skipped.' : ''));
+    } catch (err) {
+      document.getElementById('lvNote').innerHTML =
+        '<div class="lv-note is-warn"><b>Not recorded.</b> ' +
+        escapeHtml(err.message) + '</div>';
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function removeOne(body, confirmWith) {
+    if (confirmWith && !window.confirm(confirmWith)) return;
+    try {
+      const out = await post('/api/leave/delete', body);
+      await refresh();
+      easShell.say(out.message);
+    } catch (err) {
+      easShell.say(err.message);
+    }
+  }
+
+
+  // =======================================================================
+  // SMALL THINGS
+  // =======================================================================
+
+  function val(id) {
+    const el = document.getElementById(id);
+    return el ? el.value : '';
+  }
+
+  function num(n) {
+    const v = Math.round((Number(n) || 0) * 10) / 10;
+    return (v % 1 === 0) ? String(v) : String(v);
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return '';
+    const m = String(iso).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return escapeHtml(String(iso));
+    return m[3] + '-' + MON[Number(m[2]) - 1] + '-' + m[1];
+  }
+
+  function spanDays(from, to) {
+    if (!to || to === from) return 1;
+    const a = Date.parse(from + 'T00:00:00Z');
+    const b = Date.parse(to + 'T00:00:00Z');
+    if (isNaN(a) || isNaN(b) || b < a) return 0;
+    return Math.round((b - a) / 86400000) + 1;
+  }
+
+  function escapeHtml(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+
+  // =======================================================================
+  // WIRING
+  // =======================================================================
+
+  document.getElementById('signinGo').addEventListener('click', signIn);
+  document.getElementById('password').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') signIn();
+  });
+
+  document.getElementById('lvYear').addEventListener('change', async function (e) {
+    state.year = Number(e.target.value);
+    const from = document.getElementById('lvFrom');
+    if (from.value) from.value = state.year + from.value.slice(4);
+    const to = document.getElementById('lvTo');
+    if (to.value) to.value = state.year + to.value.slice(4);
+    state.look = '';
+    await refresh();
+    fillControls();
+  });
+
+  /*
+    THE FORM'S EMPLOYEE DRAGS THE PANEL WITH IT. Changing who the row is
+    for and then reading somebody else's figures is how a row gets entered
+    against the wrong person.
+  */
+  document.getElementById('lvEmp').addEventListener('change', function (e) {
+    state.touched = true;
+    if (e.target.value !== ALL) state.look = e.target.value;
+    renderForm();
+    renderPanel();
+    askPreview();
+  });
+
+  ['lvType', 'lvQty', 'lvStat', 'lvFrom', 'lvTo'].forEach(function (id) {
+    const el = document.getElementById(id);
+    const moved = function () {
+      state.touched = true;
+      renderForm();
+      askPreview();
+    };
+    el.addEventListener('change', moved);
+    el.addEventListener('input', moved);
+  });
+
+  document.getElementById('lvFilter').addEventListener('change', function (e) {
+    state.look = e.target.value;
+    renderPanel();
+  });
+
+  document.getElementById('lvFollow').addEventListener('click', function (e) {
+    if (!e.target.closest('[data-follow]')) return;
+    state.look = val('lvEmp');
+    renderPanel();
+  });
+
+  document.getElementById('lvAdd').addEventListener('click', addRow);
+
+  document.getElementById('lvLedger').addEventListener('click', function (e) {
+    const one = e.target.closest('[data-del]');
+    if (one) {
+      removeOne({ id: Number(one.getAttribute('data-del')) });
+      return;
+    }
+    const many = e.target.closest('[data-delbatch]');
+    if (many) {
+      const batch = Number(many.getAttribute('data-delbatch'));
+      const kids = (state.boot.rows || []).filter(function (r) {
+        return r.batch === batch;
+      });
+      removeOne({ batch: batch },
+        'Remove this entry for all ' + kids.length + ' employees?');
+      return;
+    }
+    const open = e.target.closest('[data-open]');
+    if (open) {
+      const b = Number(open.getAttribute('data-open'));
+      state.openBatches[b] = !state.openBatches[b];
+      renderLedger();
+    }
+  });
+
+
+  // =======================================================================
+  // GO
+  // =======================================================================
+
+  easShell.mount({ view: 'leave' });
+
+  (async function () {
+    let stored = '';
+    try { stored = sessionStorage.getItem(TOKEN_STORE) || ''; } catch (e) { /* fine */ }
+    if (!stored) { signedOut(''); return; }
+    state.token = stored;
+    try {
+      await start();
+    } catch (err) {
+      /*
+        A STORED TOKEN THAT IS NO LONGER ANY GOOD lands here, and so does an
+        account whose leave access has been taken away since it signed in.
+        The second one is not a session problem and must not say it is: the
+        403 message is the true one.
+      */
+      if (String(err && err.message) !== 'signed out') {
+        signedOut(err.message);
+      }
+    }
+  }());
+
+
+  /* For the browser suite, which drives this page against the real server. */
+  window.__leaveScreen = {
+    state: state,
+    form: form,
+    typeOf: typeOf,
+    num: num,
+    fmtDate: fmtDate,
+    spanDays: spanDays,
+    oneOf: oneOf,
+    renderAll: renderAll,
+    refresh: refresh
+  };
+}());
+</script>
+</body>
+</html>

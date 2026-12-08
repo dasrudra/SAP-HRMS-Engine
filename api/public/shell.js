@@ -59,6 +59,8 @@
     compare: '<path d="M2.5 3h4v10h-4zM9.5 3h4v7h-4z"/>',
     uploads: '<path d="M8 10.5V2M5 5l3-3 3 3M2.5 11v1.5A1.5 1.5 0 0 0 4 14h8a1.5 1.5 0 0 0 1.5-1.5V11"/>',
     settings:'<circle cx="8" cy="8" r="2.4"/><path d="M8 1.2v1.6M8 13.2v1.6M14.8 8h-1.6M2.8 8H1.2M12.8 3.2l-1.1 1.1M4.3 11.7l-1.1 1.1M12.8 12.8l-1.1-1.1M4.3 4.3L3.2 3.2"/>',
+    /* A calendar with a day marked: the leave register is a year of dates. */
+    leave:   '<rect x="2" y="3.2" width="12" height="11" rx="1.6"/><path d="M2 6.6h12M5.2 1.8v2.4M10.8 1.8v2.4"/><path d="M6.1 10.3l1.3 1.4 2.5-2.9"/>',
     help:    '<circle cx="8" cy="8" r="6.3"/><path d="M6.1 6.1a1.95 1.95 0 0 1 3.8.6c0 1.3-1.9 1.6-1.9 2.9"/><path d="M8 12.1h.01"/>',
     master:  '<circle cx="6" cy="5.5" r="2.6"/><path d="M1.6 13.6c0-2.4 2-4 4.4-4s4.4 1.6 4.4 4"/><path d="M11.4 4.2a2.2 2.2 0 0 1 0 4.2"/><path d="M12.8 13.6c0-1.5-.5-2.7-1.4-3.5"/>'
   };
@@ -116,6 +118,18 @@
     */
     { view: 'help', label: 'Help & FAQ', href: 'help.html', needs: 'ADMIN',
       badge: 'helpBadge' },
+
+    /*
+      ANNUAL LEAVE IS GATED ON A FLAG, NOT A ROLE, which is why `needs` says
+      LEAVE and not MASTER. db/25-leave.sql has the long note; the short
+      version is that an ADMIN who should see leave would otherwise have to
+      be promoted past every other guard in the system to get it.
+
+      It sits in its own group rather than under Data, because it is the one
+      screen here that is about people instead of tickets.
+    */
+    { group: 'People', needs: 'LEAVE' },
+    { view: 'leave', label: 'Annual Leave', href: 'leave.html', needs: 'LEAVE' },
 
     { group: 'Administration', needs: 'MASTER' },
     { view: 'master', label: 'Accounts', href: 'master.html', needs: 'MASTER' }
@@ -203,6 +217,27 @@
   }
 
 
+  /**
+   * Unhides Annual Leave in the sidebar, if this account may open it.
+   *
+   * Deliberately quiet about failure. Leaving the item hidden when the
+   * answer does not arrive costs somebody one click on Home to get back to
+   * it; showing it when the answer is no costs them a 403 and a worry about
+   * what else is broken.
+   */
+  function leaveGate(app, token) {
+    const items = app.querySelectorAll('.sidebar [data-leave-only]');
+    if (!items.length || !token) return;
+    fetch('/api/leave/can', { headers: { Authorization: 'Bearer ' + token } })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        if (!data || !data.leaveAccess) return;
+        items.forEach(function (el) { el.hidden = false; });
+      })
+      .catch(function () { /* stays hidden */ });
+  }
+
+
   function sidebarHtml(o) {
     let items = '';
 
@@ -215,6 +250,7 @@
       */
       const gate = entry.needs === 'MASTER' ? ' data-master-only hidden'
                  : entry.needs === 'ADMIN'  ? ' data-admin-only hidden'
+                 : entry.needs === 'LEAVE'  ? ' data-leave-only hidden'
                  : '';
 
       if (entry.group) {
@@ -563,6 +599,18 @@
     sidebar.querySelectorAll('[data-master-only]').forEach(function (el) {
       el.hidden = !isMaster;
     });
+
+    /*
+      ANNUAL LEAVE IS NOT A ROLE, so it cannot be worked out from the badge
+      like the other two. The shell asks, for the same reason it fetches the
+      Help badge itself rather than making nine boot endpoints each answer
+      the same question: it owns the nav, so it owns finding out what goes
+      in it. One call, once, on the page that needs the answer.
+
+      The item stays hidden if the call fails. A nav entry that leads to a
+      403 is worse than one that is not there.
+    */
+    leaveGate(app, b.token || tokenFromStore());
 
     app.hidden = false;
 

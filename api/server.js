@@ -2671,12 +2671,101 @@ async function requireLeave(req, res, next) {
   }
 }
 
-/** The year a request is asking about, defaulting to the one we are in. */
+/**
+ * The year a request is asking about.
+ *
+ * DEFAULTS TO NOW, BUT NEVER BEFORE THE RECORD STARTS. "The screens should
+ * open now, but it will be recorded from January 2027" - and today is still
+ * 2026, so opening on the current year opened the screen on a year that has
+ * no rows, cannot have any, and is not even offered in the year picker. The
+ * screen looked broken on its first load.
+ *
+ * From January 2027 onwards this is simply the current year.
+ */
 function askedYear(req) {
   const asked = Number(req.query.year);
   if (asked >= 2000 && asked <= 2100) return Math.trunc(asked);
-  return new Date().getFullYear();
+  return Math.max(leave.FIRST_YEAR, new Date().getFullYear());
 }
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/can - may I open the screen? EVERY SIGNED-IN ACCOUNT.
+// ---------------------------------------------------------------------------
+/*
+  The smallest possible answer, because the SHELL asks it on every page.
+
+  shell.js owns the sidebar, so it finds out for itself what belongs in it -
+  the same reasoning it already uses for the Help badge. The alternative was
+  adding leaveAccess to all nine /boot endpoints, which is nine places for
+  one of them to be forgotten, and the forgotten one is a page where the
+  Annual Leave item silently is not there.
+
+  requireAuth and not requireLeave: the whole point is to answer `false`
+  without it being an error.
+*/
+app.get('/api/leave/can', requireAuth, async function (req, res) {
+  try {
+    res.json({ ok: true,
+               leaveAccess: await leaveStore.hasAccess(req.user.employeeId) });
+  } catch (err) {
+    fail(res, err, 'could not check leave access');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/boot - everything leave.html opens with. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+/*
+  ONE CALL FOR THE WHOLE SCREEN. The graph, the ledger, the roster the form
+  picks from and the sign-in details, together, because the screen is
+  useless until all four have arrived and four round trips would draw it
+  four times.
+*/
+app.get('/api/leave/boot', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const year = askedYear(req);
+      const [summary, rows, people, mustChange] = await Promise.all([
+        leaveStore.summary(year),
+        leaveStore.rows(year),
+        leaveStore.people(),
+        accounts.mustChangeFor(req.user.employeeId)
+      ]);
+
+      res.json({
+        ok: true,
+        role: req.user.role,
+        canAdmin: rankOf(req.user.role) >= ROLE_RANK.ADMIN,
+        username: req.user.employeeId,
+        appName: APP_NAME,
+        appVersion: APP_VERSION,
+        mustChange: mustChange,
+
+        /*
+          THE YEAR THE SCREEN OPENS ON is this one, and the record starts at
+          January 2027. Both are sent rather than assumed, because a page
+          that works out "now" for itself and a server that works it out
+          again is two clocks.
+        */
+        year: year,
+        today: new Date().toISOString().slice(0, 10),
+        firstYear: leave.FIRST_YEAR,
+
+        limits: leave.LIMIT,
+        types: leave.TYPES,
+        allowanceTypes: leave.ALLOWANCE_TYPES,
+        countedTypes: leave.COUNTED_TYPES,
+
+        summary: summary,
+        rows: rows,
+        people: people
+      });
+    } catch (err) {
+      fail(res, err, 'could not open the leave screen');
+    }
+  });
 
 
 // ---------------------------------------------------------------------------
@@ -2799,6 +2888,7 @@ app.post('/api/leave/preview', requireAuth, requireLeave,
     try {
       const body = req.body || {};
       res.json({ ok: true, preview: await leaveStore.preview({
+        employeeId: body.employeeId,
         dateFrom: body.dateFrom, dateTo: body.dateTo,
         leaveType: body.leaveType, qty: body.qty, status: body.status
       }) });

@@ -317,12 +317,28 @@ async function preview(entry) {
   const year = Number(String(entry.dateFrom || '').slice(0, 4));
   const roster = await people();
 
-  const targets = leave.bulkTargets(roster, entry.dateFrom, year);
-  const skipped = leave.bulkSkipped(roster, entry.dateFrom, year);
+  /*
+    ONE PERSON GOES THROUGH THE SAME FUNCTION, which is the point of it.
+    The panel's "after this row" figure and the bulk preview's warnings are
+    the same arithmetic over a list of one or a list of 36 - so the page
+    never needs its own copy of the half-day rule to say what is about to
+    happen, and the figure shown before the button is pressed cannot
+    disagree with the figure shown after it.
+  */
+  const everybody = String(entry.employeeId || '*') === '*';
+  const targets = everybody
+    ? leave.bulkTargets(roster, entry.dateFrom, year)
+    : roster.filter(function (p) {
+        return String(p.employee_id) === String(entry.employeeId);
+      });
+  const skipped = everybody
+    ? leave.bulkSkipped(roster, entry.dateFrom, year)
+    : [];
 
   const qty = Number(entry.qty) || 0;
   const key = String(entry.leaveType || '');
   const approved = String(entry.status) === 'Approved';
+  const after = {};
 
   /* who this pushes into earned leave, or past zero */
   const all = await rows(year);
@@ -335,16 +351,31 @@ async function preview(entry) {
   if (approved && qty > 0) {
     targets.forEach(function (p) {
       const mine = byPerson[p.employee_id] || [];
-      const before = leave.position(p, mine, year);
-      const after = leave.position(p, mine, year, {
+      const was = leave.position(p, mine, year);
+      const will = leave.position(p, mine, year, {
         employee_id: p.employee_id, date_from: entry.dateFrom,
         leave_type: key, qty: qty, status: 'Approved'
       });
-      if (after.usage.halfFromEarned > before.usage.halfFromEarned) {
-        spills.push({ employeeId: p.employee_id, name: p.name });
+
+      /*
+        Kept for one person, dropped for 36. The panel wants the resulting
+        figures; the bulk preview wants the two warnings and would be
+        shipping thirty-six copies of a position nothing draws.
+      */
+      if (!everybody) {
+        after[p.employee_id] = {
+          lines: will.lines, counted: will.counted, totals: will.totals,
+          usage: will.usage
+        };
       }
-      const wentUnder = after.lines.some(function (l, i) {
-        return l.negative && !before.lines[i].negative;
+
+      if (will.usage.halfFromEarned > was.usage.halfFromEarned) {
+        spills.push({ employeeId: p.employee_id, name: p.name,
+                      days: leave.round1(will.usage.halfFromEarned -
+                                         was.usage.halfFromEarned) });
+      }
+      const wentUnder = will.lines.some(function (l, i) {
+        return l.negative && !was.lines[i].negative;
       });
       if (wentUnder) negatives.push({ employeeId: p.employee_id, name: p.name });
     });
@@ -364,7 +395,11 @@ async function preview(entry) {
                name: s.person.name || s.person.employee_id, why: s.why };
     }),
     spills: spills,
-    negatives: negatives
+    negatives: negatives,
+
+    /* Keyed by employee id, and only ever holding one. See the note above. */
+    after: after,
+    forEverybody: everybody
   };
 }
 
