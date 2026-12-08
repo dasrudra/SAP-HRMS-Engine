@@ -95,6 +95,149 @@
   /* The same treatment for anything else that is not here yet. */
   .kn-portal.is-soon { opacity: .5; cursor: not-allowed; }
   .kn-portal.is-soon:hover { transform: none; box-shadow: none; }
+
+  /* =====================================================================
+     LEAVE STATUS - the card behind the last nav tab
+     =====================================================================
+     Cream, not white, and not the dashboard's surfaces: this sits on the
+     portal's dark sky, where --portal-card is what a card is made of. The
+     note at the top of portal.css says why that colour exists, and a white
+     card here would be the one thing on the page that came from somewhere
+     else.
+
+     The scrim and the radius follow .kn-sheet, which is the portal's own
+     dialog, so there are not two ideas of what a dialog looks like.
+  */
+  .lvs-sheet {
+    position: fixed; inset: 0; z-index: 90;
+    display: grid; place-items: center; padding: 24px 16px;
+    background: rgba(2, 8, 24, .66);
+    -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+    overflow-y: auto;
+  }
+  .lvs-card {
+    width: min(420px, 100%); max-height: calc(100vh - 48px);
+    display: flex; flex-direction: column;
+    background: var(--portal-card);
+    border: 1px solid var(--portal-card-edge);
+    border-radius: 16px; overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, .55);
+  }
+  .lvs-head {
+    flex: 0 0 auto; display: flex; gap: 12px; align-items: center;
+    padding: 14px 16px; color: #fff;
+    background: linear-gradient(135deg, #0b2a5e 0%, #16233c 100%);
+  }
+  .lvs-av {
+    width: 40px; height: 40px; flex: 0 0 40px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 13px; font-weight: 700;
+    background: rgba(255, 255, 255, .16);
+    border: 1px solid rgba(255, 255, 255, .26);
+    background-size: cover; background-position: center;
+  }
+  .lvs-who { min-width: 0; }
+  .lvs-who b {
+    display: block; font-size: 15px; font-weight: 700;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .lvs-who span { font-size: 10.5px; color: #b7cdea; }
+  .lvs-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+  .lvs-year {
+    font-size: 10px; font-weight: 700; letter-spacing: .07em;
+    padding: 3px 9px; border-radius: 999px;
+    background: rgba(255, 255, 255, .16);
+    border: 1px solid rgba(255, 255, 255, .26);
+  }
+  .lvs-x {
+    appearance: none; cursor: pointer; font: inherit; font-size: 15px;
+    line-height: 1; width: 27px; height: 27px; border-radius: 8px; color: #fff;
+    border: 1px solid rgba(255, 255, 255, .28);
+    background: rgba(255, 255, 255, .1);
+  }
+  .lvs-x:hover { background: rgba(255, 255, 255, .24); }
+  .lvs-x:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+  .lvs-body { overflow-y: auto; }
+  .lvs-big {
+    display: flex; align-items: flex-end; gap: 12px; padding: 16px;
+    border-bottom: 1px solid var(--portal-card-rule);
+  }
+  .lvs-lab {
+    font-size: 9.5px; font-weight: 700; letter-spacing: .09em;
+    text-transform: uppercase; color: #8a7c66; margin-bottom: 3px;
+  }
+  .lvs-n {
+    font-size: 42px; font-weight: 800; letter-spacing: -.035em; line-height: .9;
+    font-variant-numeric: tabular-nums; color: #1a2130;
+  }
+  .lvs-of { margin-left: auto; text-align: right; }
+  .lvs-of b { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .lvs-rows { padding: 4px 16px 12px; }
+  .lvs-row { padding: 11px 0; border-bottom: 1px solid var(--portal-card-rule); }
+  .lvs-row:last-child { border-bottom: 0; }
+  .lvs-row-t { display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+  .lvs-row-n {
+    font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
+    text-transform: uppercase; color: #1e3a5f;
+  }
+  .lvs-row-v {
+    margin-left: auto; font-size: 18px; font-weight: 700;
+    letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+  }
+  .lvs-row-v.is-neg { color: #a01f1f; }
+  .lvs-row-of { font-size: 10.5px; font-weight: 600; color: #8a7c66; }
+  .lvs-bar { height: 7px; border-radius: 4px; background: #ece2d2; overflow: hidden; }
+  .lvs-bar > i { display: block; height: 100%; border-radius: 4px; }
+  .lvs-brk { font-size: 9.5px; color: #7a6c58; margin-top: 7px; }
+  .lvs-brk b { color: #1a2130; font-variant-numeric: tabular-nums; }
+
+  .lvs-cts {
+    padding: 0 16px 14px; display: grid; gap: 7px;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .lvs-ct {
+    background: #f6efe3; border: 1px solid var(--portal-card-rule);
+    border-radius: 8px; padding: 7px 6px; text-align: center;
+  }
+  .lvs-ct b {
+    display: block; font-size: 16px; font-weight: 700; line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+  .lvs-ct span {
+    display: block; font-size: 8px; font-weight: 700; letter-spacing: .04em;
+    text-transform: uppercase; color: #8a7c66; margin-top: 2px;
+  }
+
+  .lvs-list { padding: 0 16px 14px; }
+  .lvs-list-h {
+    font-size: 9.5px; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; color: #8a7c66; margin-bottom: 3px;
+  }
+  .lvs-list ul { margin: 0; padding: 0; list-style: none; }
+  .lvs-list li {
+    display: flex; gap: 9px; align-items: center; font-size: 11px;
+    padding: 6px 0; border-top: 1px solid var(--portal-card-rule); color: #1a2130;
+  }
+  .lvs-list li .lvs-d { flex: 0 0 72px; color: #7a6c58; }
+  .lvs-list li .lvs-ty { flex: 1; min-width: 0; }
+  .lvs-list li .lvs-q { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .lvs-tag {
+    font-size: 8.5px; font-weight: 700; letter-spacing: .04em;
+    padding: 1px 6px; border-radius: 9px; border: 1px solid;
+  }
+  .lvs-tag.g { background: #e4f7e4; color: #046804; border-color: #bde6bd; }
+  .lvs-tag.a { background: #fef4dc; color: #8a5d00; border-color: #f4dfae; }
+  .lvs-tag.r { background: #fdeaea; color: #a01f1f; border-color: #f2c3c3; }
+
+  .lvs-foot {
+    flex: 0 0 auto; background: #f6efe3; padding: 11px 16px;
+    border-top: 1px solid var(--portal-card-rule);
+    font-size: 10px; color: #7a6c58; line-height: 1.5;
+  }
+  @media (max-width: 420px) {
+    .lvs-cts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
 </style>
 </head>
 <body>
@@ -199,6 +342,24 @@
       <button class="portal-tab" data-view="projects">Projects</button>
       <button class="portal-tab" data-view="objective">Objective</button>
       <button class="portal-tab" data-view="links">Links</button>
+      <!--
+        LEAVE STATUS IS A CARD, NOT A PAGE, and that is why it carries no
+        data-view. Every other tab here navigates: showView swaps the
+        section, rewrites the address and lights the tab. This one opens
+        over whatever you were reading and closes again, because "how many
+        days do I have left" is a question you ask in passing and then
+        carry on - not somewhere you go.
+
+        No data-view also means showView's "light the tab you are on" loop
+        never lights it, which is right: you are not on it.
+
+        EVERYBODY GETS THIS TAB, including the two people who can open the
+        Annual Leave screen itself. It shows the signed-in account's own
+        figures and takes no employee id, so there is nothing in it to
+        point at somebody else.
+      -->
+      <button class="portal-tab" id="leaveTab" type="button"
+              title="Your own leave, this year">Leave status</button>
     </nav>
     </div>
 
@@ -1241,6 +1402,34 @@
     <span>Enterprise Application Services &#xB7; Tekvision (BD) Ltd</span>
     <span class="portal-foot-dim">Youngone Holdings</span>
   </footer>
+</div>
+
+<!--
+  LEAVE STATUS. Outside .portal, because it is fixed to the window and
+  covers whatever is behind it - inside, it would inherit the portal's
+  stacking and sit under the sky on the pages that raise it.
+
+  Everything in it is filled in by JavaScript from /api/leave/me, which
+  takes no employee id and answers only for whoever is signed in.
+-->
+<div class="lvs-sheet" id="leaveSheet" hidden>
+  <div class="lvs-card" role="dialog" aria-modal="true"
+       aria-labelledby="lvsName">
+    <div class="lvs-head">
+      <span class="lvs-av" id="lvsAv"></span>
+      <span class="lvs-who">
+        <b id="lvsName">&mdash;</b>
+        <span id="lvsMeta"></span>
+      </span>
+      <span class="lvs-right">
+        <span class="lvs-year" id="lvsYear"></span>
+        <button class="lvs-x" id="lvsClose" type="button"
+                aria-label="Close">&times;</button>
+      </span>
+    </div>
+    <div class="lvs-body" id="lvsBody"></div>
+    <div class="lvs-foot" id="lvsFoot"></div>
+  </div>
 </div>
 
 <script>
@@ -7278,10 +7467,217 @@
   });
 
 
+  // =======================================================================
+  // LEAVE STATUS - the card behind the last nav tab
+  // =======================================================================
+  /*
+    EVERYBODY'S OWN LEAVE, AND ONLY THEIR OWN.
+
+    /api/leave/me takes no employee id - not in the path, not in the query,
+    not in a body - so there is nothing in this request that could ask for
+    somebody else's figures. The two people who can open the Annual Leave
+    screen get this card as well, because it answers a different question:
+    not "where is the team" but "where am I".
+
+    FETCHED WHEN IT IS OPENED, not at sign-in. It is a tab most people
+    press rarely, and a portal that loads everybody's leave on the way to
+    the Customers page is paying for something nobody asked for.
+  */
+  const LEAVE_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+                     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const LEAVE_HUE = { EL: '#1d4ed8', CL: '#0f766e', SL: '#7c3aed' };
+
+  function leaveDate(iso) {
+    const m = String(iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? m[3] + '-' + LEAVE_MON[Number(m[2]) - 1] + '-' + m[1] : '';
+  }
+
+  function leaveNum(n) {
+    const v = Math.round((Number(n) || 0) * 10) / 10;
+    return String(v);
+  }
+
+  function leaveInitials(name) {
+    const bits = String(name || '').replace(/\./g, ' ').split(/\s+/)
+      .filter(Boolean);
+    if (!bits.length) return '?';
+    return ((bits[0][0] || '') + (bits.length > 1
+      ? (bits[bits.length - 1][0] || '') : '')).toUpperCase();
+  }
+
+  function leaveSheet() { return document.getElementById('leaveSheet'); }
+
+  function closeLeave() {
+    const sheet = leaveSheet();
+    if (sheet) sheet.hidden = true;
+  }
+
+  async function openLeave() {
+    const sheet = leaveSheet();
+    if (!sheet) return;
+    sheet.hidden = false;
+
+    document.getElementById('lvsName').textContent = 'Loading';
+    document.getElementById('lvsMeta').textContent = '';
+    document.getElementById('lvsAv').textContent = '';
+    document.getElementById('lvsYear').textContent = '';
+    document.getElementById('lvsBody').innerHTML =
+      '<div class="lvs-big"><span class="lvs-lab">Reading your leave</span></div>';
+    document.getElementById('lvsFoot').textContent = '';
+    const x = document.getElementById('lvsClose');
+    if (x) x.focus();
+
+    let out;
+    try {
+      out = await get('/api/leave/me');
+    } catch (err) {
+      if (String(err && err.message) === 'signed out') return;
+      document.getElementById('lvsName').textContent = 'Leave status';
+      document.getElementById('lvsBody').innerHTML =
+        '<div class="lvs-big"><div><div class="lvs-lab">Not available</div>' +
+        '<div style="font-size:13px;color:#7a6c58;padding-top:6px">' +
+        escapeHtml(err && err.message ? err.message : String(err)) +
+        '</div></div></div>';
+      return;
+    }
+
+    /*
+      AN ACCOUNT WITH NO DIRECTORY ROW gets a sentence, not a broken card.
+      It is an HR gap rather than their mistake, and they are signed in, so
+      the card has to say something.
+    */
+    if (!out.known) {
+      document.getElementById('lvsName').textContent = 'Leave status';
+      document.getElementById('lvsYear').textContent = out.year;
+      document.getElementById('lvsBody').innerHTML =
+        '<div class="lvs-big"><div><div class="lvs-lab">Nothing to show</div>' +
+        '<div style="font-size:13px;color:#7a6c58;padding-top:6px">' +
+        escapeHtml(out.message || '') + '</div></div></div>';
+      document.getElementById('lvsFoot').textContent =
+        'Ask the EAS team to add you to the directory.';
+      return;
+    }
+
+    const who = out.person;
+    const pos = out.position;
+
+    document.getElementById('lvsName').textContent = who.name;
+    document.getElementById('lvsMeta').textContent =
+      who.employeeId + (who.module ? ' · ' + who.module : '') +
+      (who.designation ? ' · ' + who.designation : '');
+    document.getElementById('lvsYear').textContent = out.year;
+
+    /*
+      The directory photo if there is one, initials if there is not. Same
+      Drive address the team page draws from, so a photo that shows there
+      shows here.
+    */
+    const av = document.getElementById('lvsAv');
+    if (who.photoFileId) {
+      av.textContent = '';
+      av.style.backgroundImage =
+        'url("https://drive.google.com/thumbnail?id=' +
+        encodeURIComponent(who.photoFileId) + '&sz=w120")';
+    } else {
+      av.style.backgroundImage = '';
+      av.textContent = leaveInitials(who.name);
+    }
+
+    let html =
+      '<div class="lvs-big">' +
+        '<div><div class="lvs-lab">Days left</div>' +
+          '<div class="lvs-n">' + leaveNum(pos.totals.left) + '</div></div>' +
+        '<div class="lvs-of"><div class="lvs-lab">Of an allowance of</div>' +
+          '<b>' + leaveNum(pos.totals.allowed) + '</b></div>' +
+      '</div>';
+
+    html += '<div class="lvs-rows">' + pos.lines.map(function (l) {
+      const pct = l.allowed > 0
+        ? Math.min(100, (l.spent / l.allowed) * 100)
+        : (l.spent > 0 ? 100 : 0);
+      const over = l.spent > l.allowed;
+      let brk = 'allowance <b>' + leaveNum(l.allowed) + '</b> &#x2212; taken <b>' +
+                leaveNum(l.taken) + '</b>';
+      if (l.fromHalfDays > 0) {
+        brk += ' &#x2212; half-days <b>' + leaveNum(l.fromHalfDays) + '</b>';
+      }
+      return '<div class="lvs-row">' +
+        '<div class="lvs-row-t"><span class="lvs-row-n">' +
+          escapeHtml(l.name) + '</span>' +
+          '<span class="lvs-row-v' + (l.negative ? ' is-neg' : '') + '">' +
+            leaveNum(l.left) + '</span>' +
+          '<span class="lvs-row-of">/ ' + leaveNum(l.allowed) + '</span></div>' +
+        '<div class="lvs-bar"><i style="width:' + pct.toFixed(1) +
+          '%;background:' + (over ? '#d03b3b' : (LEAVE_HUE[l.key] || '#2563eb')) +
+          '"></i></div>' +
+        '<div class="lvs-brk">' + brk + '</div>' +
+      '</div>';
+    }).join('') + '</div>';
+
+    /*
+      THE FOUR COUNTED TYPES ARE COUNTS, NOT BALANCES, so they are drawn as
+      plain figures with no bar behind them. A bar implies something to run
+      out of, and none of these has one.
+    */
+    html += '<div class="lvs-cts">' + pos.counted.map(function (c) {
+      return '<div class="lvs-ct"><b>' + leaveNum(c.total) + '</b><span>' +
+        escapeHtml(c.short || c.name) +
+      '</span></div>';
+    }).join('') + '</div>';
+
+    const recent = (out.rows || []).slice().sort(function (a, b) {
+      return a.date_from < b.date_from ? 1 : -1;
+    }).slice(0, 4);
+
+    html += '<div class="lvs-list"><div class="lvs-list-h">Most recent</div>' +
+      (recent.length
+        ? '<ul>' + recent.map(function (r) {
+            const cls = r.status === 'Approved' ? 'g'
+                      : (r.status === 'Pending' ? 'a' : 'r');
+            return '<li><span class="lvs-d">' + leaveDate(r.date_from) +
+              '</span><span class="lvs-ty">' + escapeHtml(r.typeName) +
+              '</span><span class="lvs-q">' + leaveNum(r.qty) + '</span>' +
+              '<span class="lvs-tag ' + cls + '">' +
+              escapeHtml(String(r.status).toUpperCase()) + '</span></li>';
+          }).join('') + '</ul>'
+        : '<div style="font-size:11px;color:#7a6c58;padding-top:6px">' +
+          'Nothing recorded in ' + out.year + '.</div>') +
+      '</div>';
+
+    document.getElementById('lvsBody').innerHTML = html;
+    document.getElementById('lvsFoot').innerHTML =
+      'A half-day leave takes half a day from casual leave, or from earned ' +
+      'leave once casual is finished. Late arrivals, early leaves and LWP ' +
+      'are counted and have no limit. <b>Recorded by the EAS team</b> - for ' +
+      'a correction, speak to whoever records leave.';
+  }
+
+  (function wireLeaveStatus() {
+    const tab = document.getElementById('leaveTab');
+    if (tab) {
+      tab.addEventListener('click', function () { openLeave(); });
+    }
+    const sheet = leaveSheet();
+    if (sheet) {
+      sheet.addEventListener('click', function (e) {
+        /* the dark area, or the cross - not the card itself */
+        if (e.target === sheet || e.target.closest('#lvsClose')) closeLeave();
+      });
+    }
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && sheet && !sheet.hidden) closeLeave();
+    });
+  }());
+
+
   // For the browser suite, which drives this page against the real server.
   window.__portalScreen = {
     PAGES: PAGES,
     showView: showView,
+    openLeave: openLeave,
+    closeLeave: closeLeave,
+    leaveDate: leaveDate,
+    leaveInitials: leaveInitials,
     goBack: goBack,
     viewFromUrl: viewFromUrl,
     renderAbout: renderAbout,

@@ -233,8 +233,8 @@ async function summary(year) {
       const c = e.position.counted.filter(function (x) { return x.key === key; })[0];
       total += c.total;
     });
-    return { key: key, name: leave.nameOf(key), unit: leave.unitOf(key),
-             total: leave.round1(total) };
+    return { key: key, name: leave.nameOf(key), short: leave.shortOf(key),
+             unit: leave.unitOf(key), total: leave.round1(total) };
   });
 
   /*
@@ -282,9 +282,6 @@ async function summary(year) {
     allowances: allowances,
     counters: counters,
     months: months,
-    missingJoiningDate: everyone
-      .filter(function (e) { return e.position.joiningDateMissing; })
-      .map(function (e) { return { employeeId: e.person.employee_id, name: e.person.name }; }),
     people: everyone.map(function (e) {
       return {
         employeeId: e.person.employee_id,
@@ -294,9 +291,7 @@ async function summary(year) {
         joined: e.person.joined,
         lines: e.position.lines,
         counted: e.position.counted,
-        totals: e.position.totals,
-        earnedNotYet: e.position.earnedNotYet,
-        joiningDateMissing: e.position.joiningDateMissing
+        totals: e.position.totals
       };
     })
   };

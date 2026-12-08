@@ -83,7 +83,6 @@
         <span class="head-note" id="lvSumNote"></span>
       </div>
       <div class="card-body">
-        <div id="lvMissing"></div>
         <div class="lv-graph">
           <div>
             <div class="lv-sec">How much of each allowance is gone</div>
@@ -522,22 +521,6 @@
       s.headcount + ' active employee' + (s.headcount === 1 ? '' : 's') +
       (s.inactive ? ', ' + s.inactive + ' left out as inactive' : '');
 
-    /*
-      A MISSING JOINING DATE IS SAID OUT LOUD. Earned leave depends entirely
-      on length of service, so a directory row without one shows 0 of 16 -
-      which looks exactly like somebody who correctly has none. Thirty-six
-      zeroes because a column was never filled in is a figure that gets
-      believed.
-    */
-    const missing = s.missingJoiningDate || [];
-    document.getElementById('lvMissing').innerHTML = missing.length
-      ? '<div class="lv-note is-warn"><b>' + missing.length +
-        ' without a joining date on the directory: ' +
-        missing.map(function (m) { return escapeHtml(m.name); }).join(', ') +
-        '.</b> Earned leave cannot be worked out for them until that is ' +
-        'filled in, so they show none. Casual and sick leave are unaffected.</div>'
-      : '';
-
     /* ---- capacity bars, on one shared scale ---- */
     const scale = Math.max.apply(null, s.allowances.map(function (a) {
       return Math.max(a.allowed, a.spent);
@@ -740,10 +723,7 @@
         return '<tr' + (p.active ? '' : ' style="opacity:.6"') + '>' +
           '<td class="id">' + escapeHtml(p.employeeId) + '</td>' +
           '<td class="name">' + escapeHtml(p.name) +
-            (p.active ? '' : ' <span class="pill pill-user">LEFT</span>') +
-            (p.joiningDateMissing
-              ? ' <span class="pill a" title="Earned leave needs a joining date">NO JOIN DATE</span>'
-              : '') + '</td>' +
+            (p.active ? '' : ' <span class="pill pill-user">LEFT</span>') + '</td>' +
           '<td>' + escapeHtml(p.module) + '</td>' + cells +
           '<td class="lv-num">' + num(p.totals.allowed) + '</td>' +
           '<td class="lv-num">' + num(p.totals.spent) + '</td>' +
@@ -1004,16 +984,6 @@
 
     let html = '';
 
-    if (who.joiningDateMissing) {
-      html += '<div class="lv-note is-warn"><b>No joining date on the ' +
-        'directory row.</b> Earned leave needs a year of service to be ' +
-        'worked out, so it shows none until that is filled in.</div>';
-    } else if (who.earnedNotYet) {
-      html += '<div class="lv-note is-warn"><b>No earned leave yet.</b> ' +
-        'Joined ' + fmtDate(who.joined) + ', and a year of service is ' +
-        'needed first. Casual and sick leave are the full allowance.</div>';
-    }
-
     html += (show.lines || []).map(function (l) {
       const over = l.spent > l.allowed;
       const fill = l.allowed > 0 ? Math.min(100, (l.spent / l.allowed) * 100)
@@ -1067,7 +1037,7 @@
     html += '<div class="lv-sec" style="margin-top:13px">Counted, no allowance</div>' +
       '<div class="lv-chips">' + (show.counted || []).map(function (c) {
         return '<div class="lv-chip-ct"><b>' + num(c.total) + '</b><span>' +
-          escapeHtml(c.name.replace(' Leave', '')) + '</span></div>';
+          escapeHtml(c.short || c.name) + '</span></div>';
       }).join('') + '</div>';
 
     html += '<div class="table-wrap" style="margin-top:13px">' +

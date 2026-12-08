@@ -73,66 +73,33 @@ console.log('  leave');
 
 // ===========================================================================
 console.log('');
-console.log('  Earned leave arrives after a year of service, not before');
+console.log('  Everybody gets all three allowances, in full');
 // ===========================================================================
 /*
-  THE ONE RULE THAT IS A DECISION. "Earned leave is calculated after 1 year
-  of joining" is read as: the full 16 in the first calendar year in which
-  the year of service completes. These cases are what that sentence means
-  in numbers, and they are the cases to re-read if the policy is restated.
-*/
-check('somebody who joined years ago has the full 16',
-      leave.earnedEntitlement(person('1', '2019-03-11'), 2027) === 16,
-      leave.earnedEntitlement(person('1', '2019-03-11'), 2027));
+  NOTHING IS PRO-RATED AND NOTHING IS EARNED OVER TIME. "We all have earned
+  leave from 2027." The workbook hard-codes 16 / 10 / 14 on all 36 rows
+  with no formula behind them, which looked like an oversight and turned
+  out to be the policy.
 
-check('AN APRIL 2027 JOINER HAS NONE IN 2027 - a year is not up',
-      leave.earnedEntitlement(person('1', '2027-04-15'), 2027) === 0,
-      leave.earnedEntitlement(person('1', '2027-04-15'), 2027));
-
-check('  and has the full 16 in 2028',
-      leave.earnedEntitlement(person('1', '2027-04-15'), 2028) === 16,
-      leave.earnedEntitlement(person('1', '2027-04-15'), 2028));
-
-check('a September 2027 joiner has none in 2027 either',
-      leave.earnedEntitlement(person('1', '2027-09-01'), 2027) === 0);
-
-check('  and the full 16 in 2028',
-      leave.earnedEntitlement(person('1', '2027-09-01'), 2028) === 16);
-
-/*
-  THE BOUNDARY, BOTH SIDES OF IT. One day either way of 31 December is
-  where an off-by-one in the comparison shows up, and nowhere else.
-*/
-check('JOINED 31 DEC 2026 - a year is up inside 2027, so 16',
-      leave.earnedEntitlement(person('1', '2026-12-31'), 2027) === 16,
-      leave.earnedEntitlement(person('1', '2026-12-31'), 2027));
-
-check('JOINED 1 JAN 2027 - the year is not up until 2028, so 0',
-      leave.earnedEntitlement(person('1', '2027-01-01'), 2027) === 0,
-      leave.earnedEntitlement(person('1', '2027-01-01'), 2027));
-
-check('a row with no joining date gets nothing rather than everything',
-      leave.earnedEntitlement(person('1', ''), 2027) === 0);
-
-check('and neither does a joining date that is not a date',
-      leave.earnedEntitlement(person('1', 'last March'), 2027) === 0);
-
-/* The directory stores joining_date as a Date in some shapes. */
-check('A Date object is read as well as a string',
-      leave.earnedEntitlement({ joining_date: new Date('2019-03-11T00:00:00Z') }, 2027) === 16);
-
-// ===========================================================================
-console.log('');
-console.log('  Casual and sick are NOT pro-rated');
-// ===========================================================================
-/*
-  The workbook hard-codes 16 / 10 / 14 on all 36 rows with no formula
-  behind them, which looked like an oversight. It is the policy: a
-  September joiner gets the whole year's casual and sick allowance.
+  An earlier draft gated earned leave on a year of service. These cases are
+  what that rule's removal means in numbers.
 */
 const sept = person('20990006', '2027-09-01');
+const oldHand = person('20990001', '2019-03-11');
 
-check('A SEPTEMBER JOINER GETS ALL 10 CASUAL DAYS, not four months of them',
+check('somebody who joined years ago has 16 earned, 10 casual, 14 sick',
+      leave.entitlement(oldHand, 'EL', 2027) === 16 &&
+      leave.entitlement(oldHand, 'CL', 2027) === 10 &&
+      leave.entitlement(oldHand, 'SL', 2027) === 14,
+      [leave.entitlement(oldHand, 'EL', 2027),
+       leave.entitlement(oldHand, 'CL', 2027),
+       leave.entitlement(oldHand, 'SL', 2027)].join('/'));
+
+check('A SEPTEMBER 2027 JOINER HAS THE SAME 16 EARNED IN 2027 - no service test',
+      leave.entitlement(sept, 'EL', 2027) === 16,
+      leave.entitlement(sept, 'EL', 2027));
+
+check('  and all 10 casual days, not four months of them',
       leave.entitlement(sept, 'CL', 2027) === 10,
       leave.entitlement(sept, 'CL', 2027));
 
@@ -140,16 +107,50 @@ check('  and all 14 sick days',
       leave.entitlement(sept, 'SL', 2027) === 14,
       leave.entitlement(sept, 'SL', 2027));
 
-check('  while still getting no earned leave',
-      leave.entitlement(sept, 'EL', 2027) === 0);
+check('somebody joining on 31 December gets the whole year as well',
+      leave.entitlement(person('1', '2027-12-31'), 'EL', 2027) === 16);
 
-check('somebody who has not joined yet has no allowance at all',
+/*
+  THE ONE THING A JOINING DATE STILL TAKES AWAY. Somebody who starts in
+  2028 has no 2027 leave to show, and the year is the only part of the date
+  that matters for it.
+*/
+check('A KNOWN JOINING DATE IN A LATER YEAR MEANS NO ALLOWANCE THAT YEAR',
+      leave.entitlement(person('1', '2028-02-01'), 'EL', 2027) === 0 &&
       leave.entitlement(person('1', '2028-02-01'), 'CL', 2027) === 0 &&
       leave.entitlement(person('1', '2028-02-01'), 'SL', 2027) === 0);
 
+check('  and the full allowance once that year arrives',
+      leave.entitlement(person('1', '2028-02-01'), 'EL', 2028) === 16);
+
+/*
+  AND A BLANK JOINING DATE IS NOT A LATER ONE.
+
+  team has carried no joining dates at all until now. Reading blank as "not
+  employed" would show every one of the 36 a screen full of zeroes, which
+  is the single most likely way this whole feature could look broken on the
+  day it is switched on.
+*/
+check('A ROW WITH NO JOINING DATE GETS THE FULL ALLOWANCE, not zero',
+      leave.entitlement(person('1', ''), 'EL', 2027) === 16 &&
+      leave.entitlement(person('1', ''), 'CL', 2027) === 10,
+      leave.entitlement(person('1', ''), 'EL', 2027));
+
+check('  and so does one whose joining date is not a date',
+      leave.entitlement(person('1', 'last March'), 'EL', 2027) === 16);
+
+check('  and so does a directory row with no joining field at all',
+      leave.entitlement({ employee_id: '9' }, 'SL', 2027) === 14);
+
+/* The directory stores joining_date as a Date in some shapes. */
+check('a Date object is read as well as a string',
+      leave.entitlement({ joining_date: new Date('2028-02-01T00:00:00Z') },
+                        'EL', 2027) === 0);
+
 check('the counted types have no allowance to be entitled to',
       leave.entitlement(sept, 'LA', 2027) === 0 &&
-      leave.entitlement(sept, 'LWP', 2027) === 0);
+      leave.entitlement(sept, 'LWP', 2027) === 0 &&
+      leave.entitlement(sept, 'HD', 2027) === 0);
 
 // ===========================================================================
 console.log('');
@@ -286,8 +287,8 @@ u = leave.usage(joinerRows, 2027, '20990003');
 check('9 casual + 4 half-days: 1 day fits, 1 day spills',
       u.halfFromCasual === 1 && u.halfFromEarned === 1,
       JSON.stringify({ casual: u.halfFromCasual, earned: u.halfFromEarned }));
-check('AND EARNED GOES TO MINUS ONE, because the allowance is zero',
-      left(joiner, joinerRows, 2027, 'EL') === -1,
+check('and the spill comes off a 2027 joiner\'s FULL 16, not off nothing',
+      left(joiner, joinerRows, 2027, 'EL') === 15,
       left(joiner, joinerRows, 2027, 'EL'));
 
 // ===========================================================================
@@ -435,35 +436,28 @@ check('a line knows when it is negative, so the screen need not work it out',
       leave.position(p1, [row('20990001', '2027-05-16', 'CL', 12)], 2027)
         .lines.filter(function (l) { return l.key === 'CL'; })[0].negative === true);
 
-check('THE SCREEN IS TOLD WHEN EARNED LEAVE IS NOT YET EARNED',
-      leave.position(joiner, [], 2027).earnedNotYet === true &&
-      leave.position(p1, [], 2027).earnedNotYet === false);
-
-check('  and somebody not yet employed is not reported as not-yet-earned',
-      leave.position(person('1', '2028-01-01'), [], 2027).earnedNotYet === false);
-
 /*
-  A MISSING JOINING DATE MUST NOT PRINT AS A FINISHED ZERO.
+  A DIRECTORY ROW WITH NO JOINING DATE IS A WHOLE, ORDINARY POSITION.
 
   team has carried no joining_date column until now, so this is not a
-  hypothetical: until the column is filled in, every row looks like
-  somebody with no service and therefore no earned leave. Thirty-six people
-  showing 0 of 16 is a figure that would be believed.
+  hypothetical: on the day the screen is switched on, most rows will have
+  none. Every figure must come out exactly as it does for somebody whose
+  date is known.
 */
 const undated = { employee_id: '20990009', full_name: 'no date' };
-check('A ROW WITH NO JOINING DATE SAYS SO, rather than printing 0 of 16',
-      leave.position(undated, [], 2027).joiningDateMissing === true,
-      JSON.stringify(leave.position(undated, [], 2027).joiningDateMissing));
+const undatedPos = leave.position(undated, [], 2027);
+check('A ROW WITH NO JOINING DATE SHOWS THE FULL 40 DAYS, not zeroes',
+      undatedPos.totals.allowed === 40 && undatedPos.totals.left === 40,
+      JSON.stringify(undatedPos.totals));
 
-check('  and a row that has one does not claim it is missing',
-      leave.position(p1, [], 2027).joiningDateMissing === false);
+check('  with all three allowances in place',
+      undatedPos.lines.map(function (l) { return l.allowed; }).join('/') === '16/10/14',
+      undatedPos.lines.map(function (l) { return l.allowed; }).join('/'));
 
-check('  AND IT IS NOT ALSO REPORTED AS not-yet-earned, which is a different fault',
-      leave.position(undated, [], 2027).earnedNotYet === false,
-      leave.position(undated, [], 2027).earnedNotYet);
-
-check('a joining date that is not a date counts as missing',
-      leave.position(person('1', 'last March'), [], 2027).joiningDateMissing === true);
+check('  and a known joining date gives exactly the same figures',
+      JSON.stringify(leave.position(p1, [], 2027).totals) ===
+      JSON.stringify(undatedPos.totals),
+      JSON.stringify(leave.position(p1, [], 2027).totals));
 
 // ===========================================================================
 console.log('');
@@ -535,16 +529,43 @@ check('  and is_active is read as well as active',
                            is_active: true }], '2027-05-16', 2027).length === 1);
 
 /*
-  Read through a local that may be undefined rather than off the end of the
-  array directly: when this rule breaks, the list comes back empty, and
-  `[0].why` would throw a TypeError that ends the run instead of failing
-  one assertion. A suite that dies on its fifth-from-last check reports
-  nothing about the twenty after it.
+  A DATELESS ROW IS REACHED, NOT SKIPPED.
+
+  This is the reverse of what it used to be, and the reverse is right. A
+  joining date is a reason to EXCLUDE somebody from an entry dated before
+  they arrived; not having one is not a reason to exclude them from
+  anything. With the old behaviour and an empty joining_date column - which
+  is the state the directory is actually in - every bulk entry would have
+  reached nobody at all, and looked exactly like a working screen that
+  saved nothing.
 */
-const dateless = leave.bulkSkipped([{ employee_id: '20990013' }], '2027-05-16', 2027)[0];
-check('  and a row with no joining date is skipped, with the reason saying so',
-      !!dateless && String(dateless.why).indexOf('joining date') !== -1,
-      dateless ? dateless.why : 'not reported at all');
+check('A ROW WITH NO JOINING DATE IS REACHED BY A BULK ENTRY',
+      leave.bulkTargets([{ employee_id: '20990013' }], '2027-05-16', 2027)
+        .length === 1,
+      leave.bulkTargets([{ employee_id: '20990013' }], '2027-05-16', 2027).length);
+
+check('  and is not also reported as skipped',
+      leave.bulkSkipped([{ employee_id: '20990013' }], '2027-05-16', 2027)
+        .length === 0,
+      JSON.stringify(leave.bulkSkipped([{ employee_id: '20990013' }],
+                                       '2027-05-16', 2027)));
+
+/*
+  The year check in bulkTargets looks redundant beside the date comparison
+  under it - '2028-03-01' is already greater than any 2027 date - and it is
+  not: with no start date given, the date comparison has nothing to compare
+  against and only the year stands between a 2027 entry and somebody who
+  starts in 2028.
+*/
+check('with no start date at all, a 2028 joiner is still left out of 2027',
+      leave.bulkTargets([person('1', '2028-03-01')], '', 2027).length === 0,
+      leave.bulkTargets([person('1', '2028-03-01')], '', 2027).length);
+
+check('AN EMPTY joining_date COLUMN STILL REACHES THE WHOLE TEAM',
+      leave.bulkTargets([{ employee_id: '1' }, { employee_id: '2' },
+                         { employee_id: '3' }], '2027-05-16', 2027).length === 3,
+      leave.bulkTargets([{ employee_id: '1' }, { employee_id: '2' },
+                         { employee_id: '3' }], '2027-05-16', 2027).length);
 
 /*
   THE TWO FUNCTIONS MUST AGREE, which is a stronger claim than either of
@@ -565,8 +586,9 @@ const ragged = [
 const rHit = leave.bulkTargets(ragged, '2027-05-16', 2027);
 const rMiss = leave.bulkSkipped(ragged, '2027-05-16', 2027);
 
-check('A DATELESS ROW IS NOT RECORDED AGAINST, not only reported as skipped',
-      rHit.every(function (p) { return p.employee_id !== '20990013'; }),
+check('a dateless row and a flagless row are both reached',
+      rHit.some(function (p) { return p.employee_id === '20990013'; }) &&
+      rHit.some(function (p) { return p.employee_id === '20990014'; }),
       rHit.map(function (p) { return p.employee_id; }).join(','));
 
 check('EVERY PERSON IS IN EXACTLY ONE OF THE TWO LISTS',

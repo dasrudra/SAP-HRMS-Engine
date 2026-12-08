@@ -63,19 +63,23 @@
 const LIMIT = { EL: 16, CL: 10, SL: 14 };
 
 /*
-  EARNED LEAVE IS NOT GIVEN ON DAY ONE. A person must complete a year of
-  service first, so somebody joining in 2027 has none in 2027.
+  EVERYBODY GETS ALL THREE ALLOWANCES, FROM THE YEAR THEY ARE EMPLOYED IN.
 
-  THE READING, which is a decision and not a fact: they get the FULL 16 in
-  the first calendar year in which that year of service completes. Joining
-  15 April 2027 means 0 in 2027 and 16 in 2028 - not a part-year from the
-  anniversary. Changing to the stricter reading is changing the comparison
-  below from the year's last day to its first.
+  An earlier draft gated earned leave on a year of service, so a 2027
+  joiner had none in 2027. That is gone, by instruction: "We all have
+  earned leave from 2027." There is no service test, no pro-rata and no
+  carry-over - 16, 10 and 14, for anybody on the books in that year.
 
-  It makes no difference to 2027, where every current member of the team
-  joined years ago and has the full 16.
+  WHICH MEANS NO BALANCE DEPENDS ON A JOINING DATE any more, and that is
+  the point of the change: the directory does not have to carry 36 accurate
+  joining dates before the screen can show a correct figure.
+
+  team.joining_date is still read, in one place only - deciding who a bulk
+  entry reaches, where a date that IS known stops seven May days landing on
+  somebody who started in September. A date that is not known is not
+  evidence of anything, so it is treated as "was here", and the screen
+  works exactly the same without it.
 */
-const SERVICE_YEARS_FOR_EARNED = 1;
 
 /*
   THE RECORD STARTS HERE. "No 2026 data here. Will be maintained from
@@ -101,14 +105,20 @@ const FIRST_YEAR = 2027;
   a number with no limit behind it is not a balance and should not be drawn
   like one.
 */
+/*
+  `short` is for the small tiles, where the full name does not fit. It is a
+  field and not a string operation, because the obvious operation -
+  stripping " Leave" and shortening what is left - turned "Late Arrival"
+  into "Late Late" on the portal card. A name is data.
+*/
 const TYPES = [
-  { key: 'EL',  name: 'Earned Leave',   unit: 'days',      limit: LIMIT.EL },
-  { key: 'CL',  name: 'Casual Leave',   unit: 'days',      limit: LIMIT.CL },
-  { key: 'SL',  name: 'Sick Leave',     unit: 'days',      limit: LIMIT.SL },
-  { key: 'HD',  name: 'Half-day Leave', unit: 'half-days', limit: null },
-  { key: 'LA',  name: 'Late Arrival',   unit: 'times',     limit: null },
-  { key: 'EE',  name: 'Early Leave',    unit: 'times',     limit: null },
-  { key: 'LWP', name: 'LWP',            unit: 'days',      limit: null }
+  { key: 'EL',  name: 'Earned Leave',   short: 'Earned',   unit: 'days',      limit: LIMIT.EL },
+  { key: 'CL',  name: 'Casual Leave',   short: 'Casual',   unit: 'days',      limit: LIMIT.CL },
+  { key: 'SL',  name: 'Sick Leave',     short: 'Sick',     unit: 'days',      limit: LIMIT.SL },
+  { key: 'HD',  name: 'Half-day Leave', short: 'Half-day', unit: 'half-days', limit: null },
+  { key: 'LA',  name: 'Late Arrival',   short: 'Late',     unit: 'times',     limit: null },
+  { key: 'EE',  name: 'Early Leave',    short: 'Early',    unit: 'times',     limit: null },
+  { key: 'LWP', name: 'LWP',            short: 'LWP',      unit: 'days',      limit: null }
 ];
 
 /** The three with an allowance, in the order every screen shows them. */
@@ -153,6 +163,11 @@ function nameOf(key) {
   return BY_KEY[key] ? BY_KEY[key].name : String(key || '');
 }
 
+/** The same name cut down for a tile that cannot hold the full one. */
+function shortOf(key) {
+  return BY_KEY[key] ? BY_KEY[key].short : String(key || '');
+}
+
 /** True for the four that have no allowance behind them. */
 function isCounted(key) {
   return COUNTED_TYPES.indexOf(key) !== -1;
@@ -175,42 +190,26 @@ function joinDate(person) {
 
 
 /**
- * How much earned leave this person has in this year: all of it, or none.
- *
- * Compared as strings, which is safe for yyyy-mm-dd and avoids a timezone
- * ever shifting a joining date across a year boundary - the bug that cost
- * five importers a month of wrong dates earlier in this project.
- */
-function earnedEntitlement(person, year) {
-  const j = joinDate(person);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(j)) return 0;
-
-  const anniversary =
-    (Number(j.slice(0, 4)) + SERVICE_YEARS_FOR_EARNED) + j.slice(4);
-
-  // "by the last day of the year", which is the generous reading. See the
-  // note on SERVICE_YEARS_FOR_EARNED.
-  return anniversary <= (year + '-12-31') ? LIMIT.EL : 0;
-}
-
-
-/**
  * This person's allowance of one type in one year.
  *
- * CASUAL AND SICK ARE NOT PRO-RATED. Whoever joins gets the whole year's
- * allowance from their first day - 10 casual and 14 sick, in September as
- * much as in January. The workbook does the same thing by hard-coding
- * them, which looked like an oversight until it turned out to be the
- * policy.
+ * NOTHING IS PRO-RATED AND NOTHING IS EARNED OVER TIME. 16, 10 and 14, in
+ * full, for anybody employed in that year - in September as much as in
+ * January. The workbook hard-codes the same three figures on all 36 rows
+ * with no formula behind them, which looked like an oversight until it
+ * turned out to be the policy.
+ *
+ * A KNOWN JOINING DATE IN A LATER YEAR is the one thing that takes an
+ * allowance away, because somebody who starts in 2028 has no 2027 leave to
+ * show. An UNKNOWN joining date is not evidence of anything and must not
+ * be read as one: the directory has carried no joining dates at all until
+ * now, and treating blank as "not employed" would show every one of the 36
+ * a screen full of zeroes.
  */
 function entitlement(person, key, year) {
-  const j = joinDate(person);
-  const joinYear = Number(j.slice(0, 4));
+  const joinYear = Number(joinDate(person).slice(0, 4));
+  if (joinYear && joinYear > year) return 0;
 
-  // Not employed yet: no allowance of anything.
-  if (!joinYear || joinYear > year) return 0;
-
-  if (key === 'EL') return earnedEntitlement(person, year);
+  if (key === 'EL') return LIMIT.EL;
   if (key === 'CL') return LIMIT.CL;
   if (key === 'SL') return LIMIT.SL;
 
@@ -323,26 +322,18 @@ function position(person, rows, year, extra) {
     year: year,
     lines: lines,
     counted: COUNTED_TYPES.map(function (key) {
-      return { key: key, name: nameOf(key), unit: unitOf(key), total: use.counted[key] };
+      return { key: key, name: nameOf(key), short: shortOf(key),
+               unit: unitOf(key), total: use.counted[key] };
     }),
     totals: { allowed: allowed, spent: spent, left: round1(allowed - spent) },
-    earnedNotYet: entitlement(person, 'EL', year) === 0 &&
-                  Number(joinDate(person).slice(0, 4)) <= year &&
-                  hasJoinDate(person),
 
     /*
-      A MISSING JOINING DATE MUST NOT LOOK LIKE A FINISHED CALCULATION.
-
-      Earned leave depends entirely on length of service, so a directory
-      row with no joining date produces 0 earned days - which is
-      indistinguishable, on screen, from somebody who correctly has none.
-      Thirty-six people showing 0 earned leave because a column was never
-      filled in is the kind of wrong figure that gets believed.
-
-      So it is reported separately, and the screen says "joining date
-      missing" instead of printing a zero and hoping.
+      No earnedNotYet and no joiningDateMissing. Both existed to explain a
+      zero that a missing or recent joining date had caused, and no
+      allowance depends on a joining date any more - so there is no zero
+      left to explain, and a warning about a blank column would be telling
+      somebody about a problem they do not have.
     */
-    joiningDateMissing: !hasJoinDate(person),
     usage: use
   };
 }
@@ -378,9 +369,18 @@ function isActive(person) {
 function bulkTargets(people, fromDate, year) {
   const from = String(fromDate || '').slice(0, 10);
   return (people || []).filter(function (p) {
-    const j = joinDate(p);
-    if (!j) return false;
     if (!isActive(p)) return false;
+
+    /*
+      NO JOINING DATE MEANS INCLUDED. The directory has carried none at all
+      until now, so reading blank as "was not here" would make every bulk
+      entry quietly reach nobody - which looks exactly like a working
+      screen that saved nothing. A date is a reason to EXCLUDE somebody;
+      its absence is not a reason to.
+    */
+    const j = joinDate(p);
+    if (!j) return true;
+
     if (Number(j.slice(0, 4)) > year) return false;
     return !from || j <= from;
   });
@@ -393,12 +393,11 @@ function bulkSkipped(people, fromDate, year) {
   const from = String(fromDate || '').slice(0, 10);
   const out = [];
   (people || []).forEach(function (p) {
-    const j = joinDate(p);
-    if (!j) { out.push({ person: p, why: 'no joining date on the directory row' }); return; }
     if (!isActive(p)) { out.push({ person: p, why: 'marked inactive' }); return; }
+    const j = joinDate(p);
+    if (!j) return;                 /* included above, so not skipped here */
     if (Number(j.slice(0, 4)) > year || (from && j > from)) {
       out.push({ person: p, why: 'had not joined on ' + from + ' (joined ' + j + ')' });
-      return;
     }
   });
   return out;
@@ -456,17 +455,16 @@ module.exports = {
   TYPES: TYPES,
   ALLOWANCE_TYPES: ALLOWANCE_TYPES,
   COUNTED_TYPES: COUNTED_TYPES,
-  SERVICE_YEARS_FOR_EARNED: SERVICE_YEARS_FOR_EARNED,
   FIRST_YEAR: FIRST_YEAR,
   round1: round1,
   yearOf: yearOf,
   unitOf: unitOf,
   nameOf: nameOf,
+  shortOf: shortOf,
   isCounted: isCounted,
   joinDate: joinDate,
   hasJoinDate: hasJoinDate,
   isActive: isActive,
-  earnedEntitlement: earnedEntitlement,
   entitlement: entitlement,
   usage: usage,
   position: position,

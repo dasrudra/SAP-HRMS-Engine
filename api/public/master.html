@@ -55,6 +55,24 @@
 <script src="sla.js"></script>
 <style>
   body { background: var(--bg); }
+
+  /*
+    THE LEAVE TICK on the grant form. It takes a whole row of its own
+    rather than sitting beside the role dropdown, because it carries a
+    sentence - "can open the Annual Leave screen and record leave for
+    anybody" is the part that matters, and a bare checkbox labelled
+    "Annual Leave" would be ticked by somebody who thought it meant the
+    opposite.
+  */
+  .grant-leave { flex-basis: 100%; }
+  .grant-check {
+    display: flex; gap: 9px; align-items: flex-start;
+    border: 1px solid var(--border-str); border-radius: 8px;
+    background: var(--blue-050); padding: 9px 11px; cursor: pointer;
+    font-size: 12px; color: var(--text-dim); line-height: 1.45;
+  }
+  .grant-check input { margin: 2px 0 0; flex: 0 0 auto; }
+  .grant-check:hover { border-color: var(--blue-500); }
   /* Only while the shell is not around it - see uploads.html. */
   body > .page { max-width: 1320px; margin: 0 auto; padding: 28px 20px 60px; }
   .signin { max-width: 400px; margin: 60px auto; }
@@ -116,6 +134,20 @@
             <option value="MASTER">Master &#x2014; can also manage accounts</option>
           </select>
         </label>
+        <!--
+          THE SAME GRANT, ON THE WAY IN. The column in the table below can
+          turn it on for somebody who already has a login; this is for
+          somebody being written down for the first time, so that giving
+          one person access is one action rather than two screens apart.
+        -->
+        <label class="grant-field grant-leave">
+          <span>Annual Leave</span>
+          <span class="grant-check">
+            <input type="checkbox" id="grantLeave">
+            <span>Can open the Annual Leave screen and record leave for
+                  anybody. Without it they see only their own.</span>
+          </span>
+        </label>
         <button class="btn btn-primary" id="grantGo">Give access</button>
         <span class="filter-count" id="grantNote"></span>
 
@@ -170,6 +202,14 @@
               <th>Employee ID</th>
               <th>Name</th>
               <th>Role</th>
+              <!--
+                NOT A ROLE, WHICH IS WHY IT IS ITS OWN COLUMN. Leave is not
+                more privileged than account management, and an ADMIN who
+                should see it would otherwise have to be promoted past
+                every other guard to get there. db/25-leave.sql has the
+                long version.
+              -->
+              <th>Annual Leave</th>
               <th>Status</th>
               <!--
                 Where a new query is emailed. Only admins and masters are
@@ -237,7 +277,7 @@
 
   const TOKEN_STORE = 'easToken';
 
-  const state = { token: '', user: null, boot: null,
+  const state = { token: '', user: null, boot: null, leaveAccess: {},
                   accounts: [], log: [],
                   /*
                     null until /api/signups has answered. renderSignupBox
@@ -377,7 +417,7 @@
    * enough that waiting for both costs nothing a person can feel.
    */
   async function loadMaster() {
-    const [accounts, log, signups] = await Promise.all([
+    const [accounts, log, signups, leave] = await Promise.all([
       get('/api/master/accounts'),
       get('/api/master/log?limit=300'),
       /*
@@ -385,11 +425,27 @@
         row on a one-row table, and waiting for the accounts list before
         asking would leave the switch blank for as long as the log takes.
       */
-      get('/api/signups')
+      get('/api/signups'),
+      /*
+        WHO MAY OPEN THE ANNUAL LEAVE SCREEN, asked here rather than added
+        to /api/master/boot, so that the leave feature stays one set of
+        routes somebody can read end to end instead of a column bolted
+        onto an endpoint that knows nothing about it.
+
+        A failure is not fatal: the column falls back to "own only" for
+        everybody, which is the safe reading and is visibly wrong rather
+        than quietly wrong.
+      */
+      get('/api/leave/access').catch(function () { return { accounts: [] }; })
     ]);
     state.accounts = accounts.accounts || [];
     state.log = log.log || [];
     state.signupsOpen = Boolean(signups.open);
+
+    state.leaveAccess = {};
+    (leave.accounts || []).forEach(function (a) {
+      if (a.leaveAccess) state.leaveAccess[a.employeeId] = true;
+    });
 
     renderMasterAccounts();
     renderMasterLog();
@@ -581,7 +637,7 @@
       : rows.length + ' of ' + all.length + ' accounts');
 
     if (!ordered.length) {
-      return emptyTable('#masterTable tbody', 7, 'No accounts match.');
+      return emptyTable('#masterTable tbody', 8, 'No accounts match.');
     }
 
     fillRows('#masterTable tbody', ordered, function (a) {
@@ -627,9 +683,24 @@
         ? '<span class="cell-note">stored - viewers are not emailed</span>'
         : '';
 
+      /*
+        Granting a sight of everybody's leave is the same kind of act as
+        changing a role, so it asks first and says what it does - and the
+        cell says which state it is in, because "who can see leave" is a
+        question somebody comes to this screen to answer.
+      */
+      const hasLeave = !!state.leaveAccess[a.username];
+      const leaveCell =
+        (hasLeave
+          ? '<span class="pill pill-admin">Full screen</span> '
+          : '<span class="pill pill-user">Own only</span> ') +
+        make(hasLeave ? 'leave-off' : 'leave-on',
+             hasLeave ? 'Take away' : 'Give');
+
       return '<td class="name">' + id + '</td>' +
              '<td>' + cell('name', a.fullName, 'not given') + '</td>' +
              '<td>' + rolePill(a.role) + '</td>' +
+             '<td class="master-actions">' + leaveCell + '</td>' +
              '<td>' + status + '</td>' +
              '<td>' + cell('email', a.email,
                            alerted ? 'add one to be emailed'
@@ -729,6 +800,21 @@
           'They will not be able to sign in. The sign-in log keeps every ' +
           'row about them, including this one.',
           'Remove the login', 'danger');
+
+        if (what === 'leave-on') return masterDo(
+          '/api/leave/access', { employeeId: id, on: true },
+          'Let ' + id + ' open the Annual Leave screen?',
+          'They will see every employee\'s leave and be able to record it ' +
+          'for anybody. Without this they see only their own, through the ' +
+          'Leave status card on the portal home.',
+          'Give leave access', 'info');
+
+        if (what === 'leave-off') return masterDo(
+          '/api/leave/access', { employeeId: id, on: false },
+          'Take the Annual Leave screen away from ' + id + '?',
+          'They keep their login and still see their own leave. The tab ' +
+          'goes on their next page load.',
+          'Take it away', 'info');
 
         if (what === 'reset') return resetPassword(id);
       });
@@ -895,11 +981,43 @@
       go.disabled = true;
       say('Saving\u2026');
 
+      /*
+        THE LEAVE TICK IS A SECOND CALL, not a field on /api/master/grant.
+
+        Granting a role and granting a sight of everybody's leave are two
+        different permissions on two different tables, and the leave one
+        must not become a parameter that every caller of the role endpoint
+        has to know about. Sequential rather than parallel, because the
+        account has to exist before a flag can be set on it.
+
+        If the second call fails the first still stands - which is the
+        right way round, and is said out loud rather than left for
+        somebody to discover from an empty column.
+      */
+      const wantsLeave = !!(document.getElementById('grantLeave') || {}).checked;
+
       post('/api/master/grant', { employee_id: id, role: role })
+        .then(function (result) {
+          if (!wantsLeave) return result;
+          return post('/api/leave/access', { employeeId: id, on: true })
+            .then(function () { return result; })
+            .catch(function (err) {
+              if (err.message === 'signed out') throw err;
+              result.leaveFailed = err.message;
+              return result;
+            });
+        })
         .then(function (result) {
           go.disabled = false;
           setValue('grantId', '');
+          const leaveEl = document.getElementById('grantLeave');
+          if (leaveEl) leaveEl.checked = false;
+          if (result.leaveFailed) {
+            say('Access given, but leave access could not be set: ' +
+                result.leaveFailed, true);
+          }
           return loadMaster().then(function () {
+            if (result.leaveFailed) return;
             if (!result.invited) {
               say(id + ' is now ' + (role === 'USER' ? 'a viewer' :
                                      role === 'ADMIN' ? 'an admin' : 'a master') + '.');
