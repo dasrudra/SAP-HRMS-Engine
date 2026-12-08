@@ -38,6 +38,8 @@ const content = require('./content');
 const portalContent = require('./portal-content');
 const teamDirectory = require('./team-directory');
 const learnWrite = require('./learn-write');
+const leave = require('./leave');
+const leaveStore = require('./leave-store');
 const kpiRead = require('./kpi-read');
 const backup = require('./backup');
 const uploads = require('./uploads');
@@ -2613,6 +2615,304 @@ app.post('/api/learn/delete', requireAuth, requireAdmin,
                  message: 'Removed from the library.' });
     } catch (err) {
       fail(res, err, 'could not remove that document');
+    }
+  });
+
+
+// ===========================================================================
+// ANNUAL LEAVE
+// ===========================================================================
+/*
+  Replaces TVL-EAS_Annual_Leave_Dashboard.xlsx. db/25-leave.sql has the
+  table and why it is shaped that way; api/leave.js has the rules and the
+  one decision inside them.
+
+  TWO AUDIENCES, AND THE SPLIT MATTERS MORE HERE THAN ANYWHERE ELSE IN THIS
+  SYSTEM:
+
+    /api/leave/*     two people. Everybody's figures, and the ability to
+                     record against anybody.
+    /api/leave/me    every signed-in account. Their own figures, and
+                     nothing that can be pointed at somebody else.
+
+  There is no employee id in /api/leave/me, no query parameter that selects
+  a person and no body to send. It reads req.user.employeeId, which came
+  from a token this server signed. That is the whole guard, and it is the
+  reason the route exists separately instead of /api/leave/person/:id
+  growing an "unless it is you" branch - a branch somebody edits later.
+*/
+
+/**
+ * Express middleware: the Annual Leave screen. Always after requireAuth.
+ *
+ * NOT A ROLE, and not read from the token. The long note is on the column
+ * in db/25-leave.sql; the short version is that leave carries names, dates
+ * and sickness, so revoking a sight of it should take effect on the next
+ * page load rather than whenever a token happens to expire.
+ *
+ * Which means a database query per request. Two people use this screen.
+ */
+async function requireLeave(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ ok: false, error: 'sign in first' });
+    }
+    if (await leaveStore.hasAccess(req.user.employeeId)) return next();
+    /*
+      403 AND NOT 404. "You may not" is the truth, and pretending the
+      screen does not exist would mean the one person who needs access
+      granted cannot tell the difference between a missing feature and a
+      missing tick.
+    */
+    return res.status(403).json({ ok: false,
+      error: 'the Annual Leave screen is not open to this account' });
+  } catch (err) {
+    return fail(res, err, 'could not check leave access');
+  }
+}
+
+/** The year a request is asking about, defaulting to the one we are in. */
+function askedYear(req) {
+  const asked = Number(req.query.year);
+  if (asked >= 2000 && asked <= 2100) return Math.trunc(asked);
+  return new Date().getFullYear();
+}
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/me - my own leave. EVERY SIGNED-IN ACCOUNT.
+// ---------------------------------------------------------------------------
+/*
+  What the Leave status card on the portal home is drawn from.
+
+  IT TAKES NO EMPLOYEE ID. Not in the path, not in the query, not in a
+  body. Somebody who edits the URL gets their own figures back, because
+  there is nothing in the request that could ask for anybody else's.
+*/
+app.get('/api/leave/me', requireAuth, async function (req, res) {
+  try {
+    const year = askedYear(req);
+    const mine = await leaveStore.position(req.user.employeeId, year);
+
+    if (!mine) {
+      /*
+        An account whose directory row has gone. Answered rather than
+        crashed, because the person is signed in and the card has to say
+        something: the fix is an HR one, not theirs.
+      */
+      return res.json({ ok: true, year: year, known: false,
+        message: 'There is no directory entry for this account yet, so ' +
+                 'there is no leave record to show.' });
+    }
+
+    res.json({ ok: true, year: year, known: true,
+               person: mine.person, position: mine.position, rows: mine.rows,
+               limits: leave.LIMIT, types: leave.TYPES });
+  } catch (err) {
+    fail(res, err, 'could not read your leave');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/summary - the whole team in a year. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+app.get('/api/leave/summary', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const year = askedYear(req);
+      const out = await leaveStore.summary(year);
+      out.ok = true;
+      out.limits = leave.LIMIT;
+      out.types = leave.TYPES;
+      res.json(out);
+    } catch (err) {
+      fail(res, err, 'could not read the leave summary');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/rows - the ledger. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+app.get('/api/leave/rows', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const year = askedYear(req);
+      res.json({ ok: true, year: year, rows: await leaveStore.rows(year) });
+    } catch (err) {
+      fail(res, err, 'could not read the leave rows');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/person/:id - one person, in full. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+app.get('/api/leave/person/:id', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const year = askedYear(req);
+      const one = await leaveStore.position(String(req.params.id), year);
+      if (!one) {
+        return res.status(404).json({ ok: false,
+          error: 'nobody in the directory has that employee id' });
+      }
+      res.json({ ok: true, year: year, person: one.person,
+                 position: one.position, rows: one.rows });
+    } catch (err) {
+      fail(res, err, 'could not read that person\'s leave');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/people - the roster the form picks from. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+app.get('/api/leave/people', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      res.json({ ok: true, people: await leaveStore.people() });
+    } catch (err) {
+      fail(res, err, 'could not read the directory');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/leave/preview - what an All employees entry would do.
+// ---------------------------------------------------------------------------
+/*
+  A POST THAT CHANGES NOTHING, which is worth the explanation it usually
+  gets wrong. It is a POST because it carries the whole form - a date, a
+  type, a quantity, a status - and because a GET with six query parameters
+  ends up in a browser history and a server log, where a leave entry
+  somebody was thinking about does not belong.
+
+  The screen calls it as the form is filled in. It answers who the entry
+  reaches, who it skips and why, and who it would push into earned leave or
+  past zero, BEFORE the button is pressed. Afterwards it is 36 rows to
+  inspect.
+*/
+app.post('/api/leave/preview', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      res.json({ ok: true, preview: await leaveStore.preview({
+        dateFrom: body.dateFrom, dateTo: body.dateTo,
+        leaveType: body.leaveType, qty: body.qty, status: body.status
+      }) });
+    } catch (err) {
+      fail(res, err, 'could not work out what that would do');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/leave/add - record it. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+/*
+  employeeId '*' means every employee who was on the books on dateFrom and
+  has not left. One row each, one batch, one transaction: all of them or
+  none of them.
+*/
+app.post('/api/leave/add', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const done = await leaveStore.add({
+        employeeId: body.employeeId,
+        dateFrom: body.dateFrom,
+        dateTo: body.dateTo,
+        leaveType: body.leaveType,
+        qty: body.qty,
+        status: body.status,
+        remarks: body.remarks
+      }, req.user.employeeId);
+
+      /*
+        400, not 500. Nothing went wrong - the entry was not acceptable,
+        and the sentence saying why is the useful part of the answer. Same
+        reasoning as /api/learn/add.
+      */
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+
+      console.log('  Recorded ' + done.written + ' leave row' +
+                  (done.written === 1 ? '' : 's') +
+                  (done.batch ? ' as batch ' + done.batch : '') +
+                  ' by ' + req.user.employeeId);
+
+      res.json({ ok: true, written: done.written, ids: done.ids,
+                 batch: done.batch, skipped: done.skipped,
+                 message: done.written === 1
+                   ? 'Recorded.'
+                   : 'Recorded for ' + done.written + ' employees.' });
+    } catch (err) {
+      fail(res, err, 'could not record that leave');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/leave/delete - one row, or a whole batch. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+app.post('/api/leave/delete', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const done = await leaveStore.remove(
+        { id: body.id, batch: body.batch }, req.user.employeeId);
+
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+
+      res.json({ ok: true, removed: done.removed, batch: done.batch,
+                 message: done.removed === 1
+                   ? 'Removed.'
+                   : 'Removed ' + done.removed + ' rows.' });
+    } catch (err) {
+      fail(res, err, 'could not remove that');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// Leave access, from the Accounts screen. MASTER.
+// ---------------------------------------------------------------------------
+/*
+  requireMaster, matching every other permission change in this system:
+  granting a sight of everybody's leave is the same kind of act as changing
+  a role, and Auth.gs guards those with MASTER.
+*/
+app.get('/api/leave/access', requireAuth, requireMaster,
+  async function (req, res) {
+    try {
+      res.json({ ok: true, accounts: await leaveStore.accessList() });
+    } catch (err) {
+      fail(res, err, 'could not read who has leave access');
+    }
+  });
+
+app.post('/api/leave/access', requireAuth, requireMaster,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const done = await leaveStore.setAccess(body.employeeId, body.on);
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+      console.log('  Leave access ' + (done.leaveAccess ? 'granted to ' : 'taken from ') +
+                  done.employeeId + ' by ' + req.user.employeeId);
+      res.json({ ok: true, employeeId: done.employeeId,
+                 leaveAccess: done.leaveAccess,
+                 message: done.leaveAccess
+                   ? 'They can now open the Annual Leave screen.'
+                   : 'They can no longer open the Annual Leave screen.' });
+    } catch (err) {
+      fail(res, err, 'could not change leave access');
     }
   });
 
