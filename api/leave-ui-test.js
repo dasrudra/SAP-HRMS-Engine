@@ -385,12 +385,45 @@ async function main() {
       console.error('  PGDATABASE and PGPORT in api/.env against the one you');
       console.error('  ran db/25-leave.sql in.');
     } else if (flight.code === 404) {
-      console.error('  404 means the running server has no /api/leave/boot,');
-      console.error('  so it is running an older api/server.js than the one');
-      console.error('  on disk. It is a scheduled task, not npm start:');
+      /*
+        TWO DIFFERENT CAUSES WEAR THE SAME 404, and telling somebody to
+        restart when the file on disk is the old one sends them round the
+        loop a second time. The file is right here; read it and say which.
+      */
+      let onDisk = null;
+      try {
+        onDisk = require('fs')
+          .readFileSync(require('path').join(__dirname, 'server.js'), 'utf8')
+          .indexOf("'/api/leave/boot'") !== -1;
+      } catch (e) { /* cannot read it; fall through to saying both */ }
+
+      console.error('  404 means the running server has no /api/leave/boot.');
       console.error('');
-      console.error('      schtasks /end /tn "TVL-EAS"');
-      console.error('      schtasks /run /tn "TVL-EAS"');
+      if (onDisk === true) {
+        console.error('  api/server.js ON DISK DOES have the route, so the');
+        console.error('  file is current and the RUNNING PROCESS is old. It');
+        console.error('  is a scheduled task, not npm start, and it holds');
+        console.error('  whatever it loaded when it started:');
+        console.error('');
+        console.error('      schtasks /end /tn "TVL-EAS"');
+        console.error('      schtasks /run /tn "TVL-EAS"');
+        console.error('');
+        console.error('  If it still says 404 after that, something else is');
+        console.error('  answering on this port - check the task actually');
+        console.error('  points at ' + __dirname);
+      } else if (onDisk === false) {
+        console.error('  AND NEITHER DOES api/server.js ON DISK, so restarting');
+        console.error('  will change nothing. The file itself is an older');
+        console.error('  copy: save the server.js that was sent with the');
+        console.error('  leave screen over it, THEN restart:');
+        console.error('');
+        console.error('      schtasks /end /tn "TVL-EAS"');
+        console.error('      schtasks /run /tn "TVL-EAS"');
+      } else {
+        console.error('  Check api/server.js contains /api/leave/boot. If it');
+        console.error('  does, restart the task; if not, save the newer file');
+        console.error('  over it first.');
+      }
     } else {
       console.error('  A 500 is the server itself failing. The reason is in');
       console.error('  its log - api/eas.log - at the end.');
