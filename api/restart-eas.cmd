@@ -50,7 +50,7 @@ for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:"TCP .*:%PORT% .*LISTEN
 if "!KILLED!"=="0" echo         nothing was holding it
 
 rem  A moment for Windows to release the socket.
-timeout /t 3 /nobreak >nul
+ping -n 4 127.0.0.1 >nul
 
 rem --- 3. start it again ----------------------------------------------------
 echo   [3/4] starting the task
@@ -72,16 +72,18 @@ rem  the route is there and 404 when it is not. So one request, with no
 rem  credentials in it, separates "running the new code" from "running the
 rem  old code" - which is the whole question.
 echo   [4/4] waiting for it to answer
+rem  A plain label loop rather than nested for/if with delayed expansion:
+rem  fewer places for cmd's parsing rules to bite, and it reads top to
+rem  bottom. 0 means nothing answered yet, so keep waiting.
 set "CODE="
-for /l %%i in (1,1,20) do (
-  if not defined CODE (
-    timeout /t 2 /nobreak >nul
-    for /f %%c in ('powershell -NoProfile -Command ^
-      "try{(Invoke-WebRequest -Uri 'http://localhost:%PORT%/api/leave/boot' -UseBasicParsing -TimeoutSec 4).StatusCode}catch{if($_.Exception.Response){$_.Exception.Response.StatusCode.value__}else{0}}"') do (
-      if not "%%c"=="0" set "CODE=%%c"
-    )
-  )
-)
+set /a TRIES=0
+
+:wait
+set /a TRIES+=1
+ping -n 3 127.0.0.1 >nul
+for /f "usebackq delims=" %%c in (`powershell -NoProfile -Command "try{(Invoke-WebRequest -Uri 'http://localhost:%PORT%/api/leave/boot' -UseBasicParsing -TimeoutSec 4).StatusCode}catch{if($_.Exception.Response){[int]$_.Exception.Response.StatusCode}else{0}}"`) do set "CODE=%%c"
+if "%CODE%"=="0" set "CODE="
+if not defined CODE if %TRIES% LSS 20 goto wait
 
 echo.
 if "%CODE%"=="401" (
