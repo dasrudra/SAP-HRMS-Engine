@@ -176,6 +176,18 @@ function readScreen() {
         document.querySelectorAll('#lvMonths text'))
       .map(function (t) { return t.textContent; })
       .filter(function (t) { return /Busiest/.test(t); })[0] || '',
+    /*
+      EVERY WORD IN THE CHART, not only the busiest-month line.
+
+      chartBusiest filters for /Busiest/, so on a year with nothing
+      approved in it - which is every year until somebody records some
+      leave - it is the empty string, and the empty-state message the
+      chart DOES draw was thrown away before anything could look at it.
+      The assertion below then failed on a chart that was working.
+    */
+    chartText: Array.prototype.slice.call(
+        document.querySelectorAll('#lvMonths text'))
+      .map(function (t) { return t.textContent; }).join(' | '),
     counts: Array.prototype.slice.call(document.querySelectorAll('.lv-count'))
       .map(function (c) {
         return c.querySelector('.lv-count-l').textContent.trim() + '=' +
@@ -604,9 +616,23 @@ async function main() {
     */
     check('THE MONTH CHART IS DRAWN, not left as an empty box',
           s0.chartSvg &&
-          (s0.chartBars > 0 || /Nothing approved/.test(s0.chartBusiest)),
+          (s0.chartBars > 0 || /Nothing approved/.test(s0.chartText)),
           'svg ' + s0.chartSvg + ', ' + s0.chartBars + ' bars, "' +
-          s0.chartBusiest + '"');
+          s0.chartText + '"');
+
+    /*
+      AND IT SAYS WHICH MONTH IS BUSIEST once there is anything to be
+      busiest. Separated from the assertion above because the two are
+      different claims and the empty year satisfies only one of them -
+      rolling them together is what hid the fault.
+    */
+    if (s0.chartBars > 0) {
+      check('  and it calls out the busiest month',
+            /Busiest month/.test(s0.chartBusiest), s0.chartBusiest);
+    } else {
+      check('  and on a year with nothing in it, it says so',
+            /Nothing approved/.test(s0.chartText), s0.chartText);
+    }
 
     check('FOUR COUNTERS FOR THE FOUR TYPES WITH NO ALLOWANCE',
           s0.counts.length === 4, JSON.stringify(s0.counts));
