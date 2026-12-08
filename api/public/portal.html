@@ -924,25 +924,18 @@
             </label>
 
             <!--
-              ATTACHMENTS ARE HIDDEN, NOT REMOVED.
+              ATTACHMENTS. These were hidden through the port, because on
+              Apps Script a file went to Drive in four-megabyte pieces and
+              there is no Drive client here. The note that stood in this
+              place ended "the day there is somewhere to put a file,
+              deleting the `hidden` below is the whole change".
 
-              On Apps Script a file went to Drive in four-megabyte pieces
-              through addKnowledgeChunk. There is no Drive client here -
-              the header of api/team-directory.js says why the team
-              photographs stayed in Drive and nothing else did - and the
-              knowledge table's `files` column is jsonb that
-              createKnowledge never writes to.
-
-              The field stays in the markup with `hidden` on it, so
-              KN.picked is always empty and the upload loop in knPost runs
-              zero times. Nothing is half-wired: there is no control to
-              press, rather than a control that loses somebody's file.
-
-              Words still work, and words are most of what this page is
-              for. The day there is somewhere to put a file, deleting the
-              `hidden` below is the whole change.
+              db/26-knowledge-file.sql is that somewhere: bytea in
+              PostgreSQL, the way db/21-chat-image.sql already holds the
+              messenger's screenshots. knUpload still sends the pieces it
+              always sent; /api/knowledge/chunk now receives them.
             -->
-            <div class="kn-field" id="knFilesField" hidden>
+            <div class="kn-field" id="knFilesField">
               <span>Attachments <i id="knFLimit"></i></span>
               <input type="file" id="knFFiles" multiple>
               <div class="kn-picked" id="knPicked"></div>
@@ -6786,6 +6779,7 @@
         : '';
 
       view.innerHTML = tags + words + knFrameHtml(share);
+      knFillFrames(view);
     }
 
     renderKnAttachments(share);
@@ -6812,6 +6806,62 @@
    * means going back is a different button from going on, for a list of
    * two.
    */
+  /*
+    ---------------------------------------------------------------------
+    STORED ATTACHMENTS, AND WHY THEY NEED FETCHING
+    ---------------------------------------------------------------------
+
+    An attachment held in PostgreSQL is served by /api/knowledge/file,
+    which wants the Authorization header like every other route here. An
+    iframe and a download link cannot send one, and putting the token in
+    the address would leave it in browser history and in the server log.
+
+    So the bytes are fetched with the token, turned into a blob: URL, and
+    THAT goes in the src. Cached per file id, because stepping back and
+    forth through four attachments should not download them four times
+    each - and the blob lives as long as the page does, which for a tab
+    somebody reads and closes is the right lifetime.
+
+    A Drive attachment needs none of this and does not come through here.
+  */
+  const KN_BLOB = {};
+
+  async function knBlobFor(fileId) {
+    const id = String(fileId || '');
+    if (!id) return '';
+    if (KN_BLOB[id]) return KN_BLOB[id];
+
+    const res = await fetch('/api/knowledge/file?id=' + encodeURIComponent(id),
+      { headers: { Authorization: 'Bearer ' + state.token } });
+    if (!res.ok) throw new Error('that attachment could not be opened');
+
+    KN_BLOB[id] = URL.createObjectURL(await res.blob());
+    return KN_BLOB[id];
+  }
+
+  /**
+   * Gives every frame waiting on a stored file its blob.
+   *
+   * Called after the markup is in the page rather than before it, because
+   * the fetch is asynchronous and knFrameHtml has to return a string. A
+   * frame whose file will not load is left empty with the reason beside
+   * it, rather than showing a broken plugin icon.
+   */
+  function knFillFrames(root) {
+    const frames = (root || document).querySelectorAll('[data-kn-src]');
+    frames.forEach(function (frame) {
+      const id = frame.getAttribute('data-kn-src');
+      frame.removeAttribute('data-kn-src');
+      knBlobFor(id).then(function (url) {
+        frame.src = url;
+      }).catch(function (err) {
+        const bar = frame.parentNode &&
+                    frame.parentNode.querySelector('.kn-frame-name');
+        if (bar) bar.textContent = bar.textContent + ' - ' + err.message;
+      });
+    });
+  }
+
   function knFrameHtml(share) {
     const files = (share && share.files) || [];
     if (!files.length) return '';
@@ -6836,11 +6886,22 @@
           ? '<span class="kn-frame-of">' + (at + 1) + ' / ' + files.length + '</span>'
           : '') +
         (many ? arrow(1, 'M6 3.5L10.5 8 6 12.5', 'Next attachment') : '') +
-        // The way out to Drive, kept but demoted. It used to be what
-        // pressing an attachment did, which is why the second screenshot
-        // was unreachable without leaving.
-        '<a class="kn-frame-out" href="' + escapeHtml(file.open) + '" ' +
-          'target="_blank" rel="noopener noreferrer" title="Open in Drive">' +
+        /*
+          THE WAY OUT, kept but demoted. It used to be what pressing an
+          attachment did, which is why the second screenshot was
+          unreachable without leaving.
+
+          A Drive file keeps its Drive address. A stored one has no
+          address a new tab can open on its own - the bytes need the
+          token - so the link carries the file id and knOpenOut fetches
+          it and opens a blob instead.
+        */
+        (file.store === 'db'
+          ? '<a class="kn-frame-out" href="#" data-kn-out="' +
+            escapeHtml(file.id) + '" title="Open in a new tab">'
+          : '<a class="kn-frame-out" href="' + escapeHtml(file.open) + '" ' +
+            'target="_blank" rel="noopener noreferrer" title="Open in Drive">') +
+        '' +
           '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" ' +
             'stroke="currentColor" stroke-width="1.7" stroke-linecap="round" ' +
             'stroke-linejoin="round" aria-hidden="true">' +
@@ -6848,9 +6909,19 @@
             '<path d="M12 10v3.5H2.5V4H6"/></svg>' +
         '</a>' +
       '</div>' +
-      '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
-        'src="' + escapeHtml(file.preview) + '" ' +
-        'referrerpolicy="no-referrer" allow="autoplay"></iframe>' +
+      /*
+        A STORED FILE HAS NO src UNTIL ITS BYTES ARRIVE. An iframe cannot
+        send the Authorization header, so there is no address that would
+        work here - knFillFrames fetches the file and sets a blob: URL as
+        soon as the markup is in the page. data-kn-src is how it finds it.
+      */
+      (file.store === 'db'
+        ? '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
+          'data-kn-src="' + escapeHtml(file.id) + '" ' +
+          'referrerpolicy="no-referrer" allow="autoplay"></iframe>'
+        : '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
+          'src="' + escapeHtml(file.preview) + '" ' +
+          'referrerpolicy="no-referrer" allow="autoplay"></iframe>') +
     '</div>';
   }
 
@@ -6879,6 +6950,7 @@
 
     const next = document.createElement('div');
     next.innerHTML = knFrameHtml(share);
+    knFillFrames(next);
     const made = next.firstElementChild;
     if (made) wrap.replaceWith(made); else wrap.remove();
 
@@ -7039,18 +7111,10 @@
     for (let i = 0; i < total; i++) {
       const slice = bytes.subarray(i * size, Math.min((i + 1) * size, bytes.length));
       /*
-        NO ENDPOINT FOR THIS YET, and nothing can reach it.
-
-        addKnowledgeChunk uploaded a file to Drive in four-megabyte
-        pieces. There is no Drive client here - see the header of
-        api/team-directory.js for why the photographs stayed in Drive and
-        nothing else did - and the knowledge table's `files` column is
-        jsonb that createKnowledge never writes to.
-
-        So the attachment field is hidden on the form, KN.picked is always
-        empty, and the loop this sits in runs zero times. It is left whole
-        rather than deleted because the day the endpoint exists, unhiding
-        that field is the entire change.
+        One piece at a time, in order, and the server appends each to the
+        row rather than holding the file in memory. The last one comes
+        back with the finished attachment; the ones before it answer
+        partial.
       */
       made = await post('/api/knowledge/chunk', {
         share_id: shareId,
@@ -7174,6 +7238,31 @@
 
     files.forEach(function (file, i) {
       setTimeout(function () {
+        /*
+          A STORED FILE IS SAVED THROUGH ITS BLOB, not through a hidden
+          iframe pointed at the route - the route needs the token, and a
+          download started by an iframe cannot carry one. The blob also
+          lets the saved file keep its real name instead of arriving as
+          "file.download" or "file?id=KF...".
+
+          A Drive file keeps the iframe, which is what the original did
+          and what Drive's download address expects.
+        */
+        if (file.store === 'db') {
+          knBlobFor(file.id).then(function (url) {
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = file.name || 'attachment';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }).catch(function (err) {
+            knNote('"' + file.name + '" could not be downloaded: ' +
+                   String(err && err.message || err), true);
+          });
+          return;
+        }
+
         const frame = document.createElement('iframe');
         frame.style.display = 'none';
         frame.src = file.download;
@@ -7299,6 +7388,24 @@
     });
 
     bind('knDownload', 'click', knDownload);
+
+    /*
+      OPEN IN A NEW TAB, for a stored attachment. Delegated, because the
+      link is drawn fresh by knFrameHtml every time the preview steps to
+      another file. window.open is called with the blob only after it has
+      arrived, so a popup blocker sees a user gesture that already has its
+      address rather than an empty window waiting on a fetch.
+    */
+    document.addEventListener('click', function (e) {
+      const out = e.target.closest && e.target.closest('[data-kn-out]');
+      if (!out) return;
+      e.preventDefault();
+      knBlobFor(out.getAttribute('data-kn-out')).then(function (url) {
+        window.open(url, '_blank', 'noopener');
+      }).catch(function (err) {
+        knNote(String(err && err.message || err), true);
+      });
+    });
 
     bind('knDelete', 'click', function () {
       const share = knShareById(KN.openId);

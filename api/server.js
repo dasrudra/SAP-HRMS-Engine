@@ -262,6 +262,24 @@ app.use('/api/messages/reply',
         function (req, res, next) { requireAdmin(req, res, next); },
         express.json({ limit: '14mb' }));
 
+/*
+  AND THE ONE THAT CARRIES A PIECE OF AN ATTACHMENT, for the same reason.
+
+  knUpload sends a file in KNOWLEDGE_CHUNK pieces, which is four
+  megabytes; base64 makes that about 5.4, and the default parser stops at
+  a hundred kilobytes. Without this line every attachment fails with a
+  bare 413 before the careful "did not attach" wording in knPost can run -
+  the same failure the screenshot routes above were given their own limit
+  to avoid.
+
+  requireAuth only. Anybody signed in may post a share, so anybody signed
+  in may attach to one; whether it is THEIR share is checked in
+  addKnowledgeChunk, where the answer is in the database.
+*/
+app.use('/api/knowledge/chunk',
+        function (req, res, next) { requireAuth(req, res, next); },
+        express.json({ limit: '8mb' }));
+
 app.use(express.json());
 
 /*
@@ -2398,6 +2416,77 @@ app.get('/api/knowledge', requireAuth, async function (req, res) {
   naming convention to get wrong." Learnings is the half with the approval
   step; this is the other half.
 */
+// ---------------------------------------------------------------------------
+// POST /api/knowledge/chunk - one piece of an attachment. SIGNED IN.
+// ---------------------------------------------------------------------------
+/*
+  Ported from addKnowledgeChunk [Knowledge.gs], which sent four-megabyte
+  pieces to Drive. They go into knowledge_file as bytea here, and
+  db/26-knowledge-file.sql says why not Drive.
+
+  THE PIECES ARE JOINED BY POSTGRESQL, by appending to the row, so nothing
+  of the file is ever held in this process. content.addKnowledgeChunk has
+  the detail.
+
+  The body limit for this path is set further up with the screenshot
+  routes - without it a four-megabyte piece is refused by the parser
+  before any of this runs.
+*/
+app.post('/api/knowledge/chunk', requireAuth, async function (req, res) {
+  try {
+    const out = await content.addKnowledgeChunk(req.body, req.user.employeeId);
+    /*
+      400 and not 500 when it is refused: nothing went wrong, the piece
+      was not acceptable, and knPost puts the sentence saying why beside
+      the file it belongs to.
+    */
+    res.status(out.ok ? 200 : 400).json(out);
+  } catch (err) {
+    fail(res, err, 'could not attach that file');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/knowledge/file - one stored attachment, as bytes. SIGNED IN.
+// ---------------------------------------------------------------------------
+/*
+  RAW BYTES, NOT A data: URI, which is where this differs from
+  /api/chat/image. A screenshot is three megabytes at most and base64 in
+  JSON is comfortable; an attachment is twenty, and base64 would make that
+  twenty-seven megabytes of string to build, send, parse and hold.
+
+  So the page fetches this with the token, takes the response as a Blob
+  and makes a blob: URL for the frame and the download link. That is also
+  why there is no token in the URL: an iframe cannot carry an
+  Authorization header, and a token in a src= ends up in browser history
+  and in this server's own log.
+*/
+app.get('/api/knowledge/file', requireAuth, async function (req, res) {
+  try {
+    const got = await content.knowledgeFileBytes(req.query.id);
+    if (!got.ok) return res.status(404).json(got);
+
+    res.setHeader('Content-Type', got.mime || 'application/octet-stream');
+    res.setHeader('Content-Length', String(got.size));
+    /*
+      ALWAYS AN ATTACHMENT FILENAME, EVEN INLINE. The page downloads
+      through a blob with its own name, so this header is only read when
+      somebody opens the address directly - and then a file called
+      "file?id=KF..." is worse than useless. nosniff because this serves
+      whatever was uploaded, and a browser deciding for itself that an
+      upload is HTML is how a stored file becomes a script on this origin.
+    */
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition',
+      'inline; filename="' + String(got.name).replace(/["\\\r\n]/g, '_') + '"');
+    res.send(Buffer.from(got.bytes));
+  } catch (err) {
+    fail(res, err, 'could not open that attachment');
+  }
+});
+
+
 app.post('/api/knowledge', requireAuth, async function (req, res) {
   try {
     const out = await content.createKnowledge(req.user.employeeId, req.body);

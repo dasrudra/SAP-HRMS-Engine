@@ -469,30 +469,71 @@ function newKnowledgeId() {
  *
  * A share posted in this port still has no attachments and is unaffected.
  */
-function knowledgeFiles(cell) {
+function knowledgeFiles(cell, stored) {
   let list = cell;
   if (typeof list === 'string') {
-    try { list = JSON.parse(list || '[]'); } catch (e) { return []; }
+    try { list = JSON.parse(list || '[]'); } catch (e) { list = []; }
   }
-  if (!Array.isArray(list)) return [];
+  if (!Array.isArray(list)) list = [];
 
-  return list.filter(function (f) { return f && f.id; }).map(function (f) {
-    const id = String(f.id);
+  /*
+    TWO STORES, AND BOTH ARE REAL.
+
+    The 5 shares that came through import-knowledge.js have their
+    attachments in the same Drive folder the old system put them in, and
+    reaching those by id is the dependency this system has always had.
+    Anything shared from here now goes into knowledge_file as bytea - see
+    db/26-knowledge-file.sql for why not Drive.
+
+    `store` is how the page tells them apart, because they are fetched
+    differently and nothing else about them differs: a Drive file has URLs
+    that work in an iframe, and a stored one needs the Authorization
+    header, so the page asks for its bytes and makes a blob URL. Marking
+    the store is cheaper than the page guessing from whether `preview`
+    looks like a Drive address.
+  */
+  const drive = list.filter(function (f) { return f && f.id; })
+    .map(function (f) {
+      const id = String(f.id);
+      return {
+        id: id,
+        store: 'drive',
+        name: String(f.name || 'Attachment'),
+        mime: String(f.mime || ''),
+        size: Number(f.size) || 0,
+        kind: learnKind(f.mime, f.name),
+        sizeText: learnSize(Number(f.size) || 0),
+        preview: 'https://drive.google.com/file/d/' +
+                 encodeURIComponent(id) + '/preview',
+        open: 'https://drive.google.com/file/d/' +
+              encodeURIComponent(id) + '/view',
+        download: 'https://drive.google.com/uc?export=download&id=' +
+                  encodeURIComponent(id)
+      };
+    });
+
+  const here = (stored || []).map(function (f) {
+    const id = String(f.file_id);
     return {
       id: id,
+      store: 'db',
       name: String(f.name || 'Attachment'),
       mime: String(f.mime || ''),
       size: Number(f.size) || 0,
       kind: learnKind(f.mime, f.name),
       sizeText: learnSize(Number(f.size) || 0),
-      preview: 'https://drive.google.com/file/d/' +
-               encodeURIComponent(id) + '/preview',
-      open: 'https://drive.google.com/file/d/' +
-            encodeURIComponent(id) + '/view',
-      download: 'https://drive.google.com/uc?export=download&id=' +
-                encodeURIComponent(id)
+      /*
+        One address, three uses. The page fetches it with the token and
+        makes a blob URL for the frame, the link and the download - the
+        same thing /api/chat/image does for a screenshot, and for the same
+        reason: an iframe cannot carry an Authorization header, and a
+        token in a src= would be in the browser history and the log.
+      */
+      url: '/api/knowledge/file?id=' + encodeURIComponent(id)
     };
   });
+
+  return drive.concat(here);
 }
 
 /** One database row as the page reads it. */
@@ -515,7 +556,7 @@ function knowledgeShape(row) {
     // share is posted do not make every share read as edited.
     edited: Boolean(updated && created &&
                     updated.getTime() - created.getTime() > 60000),
-    files: knowledgeFiles(row.files)
+    files: knowledgeFiles(row.files, row.stored)
   };
 }
 
@@ -528,12 +569,34 @@ function knowledgeShape(row) {
  * not by when it arrived.
  */
 async function readKnowledge() {
+  /*
+    THE ATTACHMENTS COME BACK WITH THE SHARES, in one query rather than one
+    per share. Five shares is five extra round trips today and thirty is
+    thirty; the aggregate costs nothing and cannot drift out of step with
+    the list it belongs to.
+
+    ONLY COMPLETE ONES. A file still arriving in four-megabyte pieces has a
+    row with some of its bytes in it, and offering that to somebody gives
+    them a truncated download with no way to tell.
+
+    No bytes are selected here - only the name, type and size. Listing the
+    page's shares must not read every attachment off the disk.
+  */
   const rows = await db.query(
-    `SELECT share_id, title, body, tags, author, author_id,
-            created, updated, files
-       FROM knowledge
-      WHERE btrim(title) <> ''
-      ORDER BY created DESC, share_id DESC`);
+    `SELECT k.share_id, k.title, k.body, k.tags, k.author, k.author_id,
+            k.created, k.updated, k.files,
+            COALESCE(f.stored, '[]'::json) AS stored
+       FROM knowledge k
+       LEFT JOIN LATERAL (
+         SELECT json_agg(json_build_object(
+                  'file_id', kf.file_id, 'name', kf.name,
+                  'mime', kf.mime, 'size', octet_length(kf.bytes))
+                ORDER BY kf.at, kf.file_id) AS stored
+           FROM knowledge_file kf
+          WHERE kf.share_id = k.share_id AND kf.complete
+       ) f ON true
+      WHERE btrim(k.title) <> ''
+      ORDER BY k.created DESC, k.share_id DESC`);
 
   const shares = rows.map(knowledgeShape);
   return { shares: shares, count: shares.length, filled: true };
@@ -625,6 +688,153 @@ async function createKnowledge(employeeId, draft) {
 
   return { ok: true, share: knowledgeShape(rows[0]) };
 }
+
+/**
+ * One four-megabyte piece of an attachment.   [Knowledge.gs: addKnowledgeChunk]
+ *
+ * THE DATABASE JOINS THE PIECES, not this process. The first piece creates
+ * the row and every later one appends to bytes in an UPDATE, so a twenty
+ * megabyte file is never held in Node, a browser closed half way leaves a
+ * visible incomplete row rather than invisible memory, and a restart loses
+ * only what had not arrived. db/26-knowledge-file.sql has the longer note.
+ *
+ * `complete` is set on the last piece, and only if what is stored is the
+ * length the browser said it would be. Nothing lists or serves a row
+ * without it, so a short file is never offered as a whole one.
+ */
+async function addKnowledgeChunk(d, employeeId) {
+  const shareId = String((d && d.share_id) || '').trim();
+  const uploadId = String((d && d.uploadId) || '').trim();
+  const index = Number(d && d.index);
+  const total = Number(d && d.total);
+  const declared = Number(d && d.size);
+  const name = String((d && d.name) || 'Attachment').trim().slice(0, 260);
+  const mime = String((d && d.mime) || 'application/octet-stream')
+                 .trim().slice(0, 160) || 'application/octet-stream';
+
+  if (!shareId) return { ok: false, message: 'No share to attach that to.' };
+  if (!/^[A-Za-z0-9_-]{4,64}$/.test(uploadId)) {
+    return { ok: false, message: 'That upload could not be identified.' };
+  }
+  if (!(total >= 1 && total <= 512) || !(index >= 0 && index < total)) {
+    return { ok: false, message: 'That piece is not part of a file this size.' };
+  }
+  if (!(declared > 0 && declared <= KNOWLEDGE_MAX_FILE)) {
+    return { ok: false,
+             message: '"' + name + '" is bigger than ' +
+                      Math.round(KNOWLEDGE_MAX_FILE / (1024 * 1024)) +
+                      ' MB, which is the most one attachment can be.' };
+  }
+
+  /*
+    THE SHARE HAS TO BE THEIRS. Removing is the author's and nobody else's
+    [deleteKnowledge], and adding a file to somebody else's share is the
+    same kind of act - it puts their name over a document they did not
+    attach.
+  */
+  const owner = await db.query(
+    'SELECT author_id FROM knowledge WHERE share_id = $1', [shareId]);
+  if (!owner.length) {
+    return { ok: false, message: 'That share is not there any more.' };
+  }
+  if (String(owner[0].author_id) !== String(employeeId || '')) {
+    return { ok: false, message: 'Only whoever posted a share can attach to it.' };
+  }
+
+  const piece = Buffer.from(String((d && d.data) || ''), 'base64');
+  if (!piece.length) {
+    return { ok: false, message: 'That piece of "' + name + '" arrived empty.' };
+  }
+
+  /* Derived from the upload id, so the pieces of one file find each other
+     and two files being attached at once cannot collide. */
+  const fileId = 'KF' + uploadId;
+
+  if (index === 0) {
+    const already = await db.query(
+      'SELECT count(*)::int AS n FROM knowledge_file WHERE share_id = $1',
+      [shareId]);
+    if (already[0].n >= KNOWLEDGE_MAX_FILES) {
+      return { ok: false,
+               message: 'That share already has ' + KNOWLEDGE_MAX_FILES +
+                        ' attachments, which is the most it can hold.' };
+    }
+    /*
+      ON CONFLICT, because a retried first piece should start the file
+      again rather than fail. Anything already stored under that id was a
+      previous attempt at the same upload.
+    */
+    await db.query(
+      `INSERT INTO knowledge_file
+         (file_id, share_id, name, mime, bytes, declared, uploaded_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (file_id) DO UPDATE
+         SET bytes = EXCLUDED.bytes, complete = false, at = now()`,
+      [fileId, shareId, name, mime, piece, declared, String(employeeId || '')]);
+  } else {
+    const grew = await db.query(
+      `UPDATE knowledge_file
+          SET bytes = bytes || $2
+        WHERE file_id = $1 AND NOT complete
+        RETURNING octet_length(bytes) AS n`,
+      [fileId, piece]);
+    if (!grew.length) {
+      return { ok: false,
+               message: 'The earlier pieces of "' + name + '" did not arrive.' };
+    }
+    /* A file that has outgrown what was declared is a bad upload, not a
+       big one, and is stopped here rather than by the column's CHECK. */
+    if (Number(grew[0].n) > declared) {
+      await db.query('DELETE FROM knowledge_file WHERE file_id = $1', [fileId]);
+      return { ok: false, message: '"' + name + '" sent more than it declared.' };
+    }
+  }
+
+  if (index < total - 1) return { ok: true, partial: true };
+
+  const done = await db.query(
+    `UPDATE knowledge_file
+        SET complete = (octet_length(bytes) = declared)
+      WHERE file_id = $1
+      RETURNING file_id, name, mime, octet_length(bytes) AS size, complete`,
+    [fileId]);
+
+  if (!done.length) {
+    return { ok: false, message: '"' + name + '" could not be stored.' };
+  }
+  if (!done[0].complete) {
+    /* Short. Cleared rather than left: an incomplete row is a download
+       that stops half way with nothing to say why. */
+    await db.query('DELETE FROM knowledge_file WHERE file_id = $1', [fileId]);
+    return { ok: false,
+             message: '"' + name + '" arrived incomplete and was not kept.' };
+  }
+
+  return { ok: true, file: knowledgeFiles(null, [done[0]])[0] };
+}
+
+
+/**
+ * One stored attachment, bytes and all.
+ *
+ * SIGNED IN IS THE WHOLE CHECK, and it matches the page: anybody signed in
+ * can read every share, so anybody signed in can read what is attached to
+ * one. The guard that matters is on WRITING, which is the author's alone.
+ */
+async function knowledgeFileBytes(fileId) {
+  const rows = await db.query(
+    `SELECT name, mime, bytes, octet_length(bytes) AS size
+       FROM knowledge_file
+      WHERE file_id = $1 AND complete`,
+    [String(fileId || '')]);
+
+  if (!rows.length) {
+    return { ok: false, message: 'That attachment is not here.' };
+  }
+  return { ok: true, name: rows[0].name, mime: rows[0].mime,
+           size: Number(rows[0].size), bytes: rows[0].bytes };
+}
+
 
 /**
  * Removes a share.   [Knowledge.gs:491]
@@ -795,6 +1005,7 @@ async function readLearn(options) {
 module.exports = {
   BY_WEEKLY_SECTIONS, FAQ_SEED, PORTAL_LINKS, SAP_APP_URL, portalLinks,
   KNOWLEDGE_CHUNK, KNOWLEDGE_MAX_FILE, KNOWLEDGE_MAX_FILES,
+  addKnowledgeChunk, knowledgeFileBytes,
   KNOWLEDGE_TITLE_MAX, KNOWLEDGE_BODY_MAX, KNOWLEDGE_TAGS_MAX,
   /*
     The three classification lists. LEARN_TYPES and LEARN_MODULES were not
