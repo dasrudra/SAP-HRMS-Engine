@@ -21,24 +21,42 @@ rem  new node started by /run dies at once on EADDRINUSE, run-eas.cmd waits
 rem  ten seconds and tries again, and it goes round for ever - while the
 rem  stale server answers every request. New code never appears, and
 rem  nothing anywhere says why.
-rem
-rem  "schtasks /end then /run" was the advice for three rounds and could not
-rem  have worked once. This kills what is actually on the port, then starts
-rem  the task, then CHECKS - because an instruction that cannot report its
-rem  own failure is how three rounds get wasted.
 rem --------------------------------------------------------------------------
 rem  AND WHY IT CHECKS BEFORE IT BREAKS ANYTHING
 rem
-rem  The first version stopped the task and killed node, and only THEN found
-rem  out whether it was allowed to start one again. Run from a window that
-rem  is not Administrator - the VS Code terminal, for instance - that turned
-rem  "nothing happens" into "the server is down and this script cannot bring
-rem  it back". Which is exactly what it did, on a day when the machine was
-rem  being reached from another plant.
+rem  An earlier version stopped the task and killed node, and only THEN
+rem  found out whether it was allowed to start one again. Run from a window
+rem  that is not Administrator - the VS Code terminal - that turned
+rem  "nothing happens" into "the server is down and this script cannot
+rem  bring it back". A restart that can fail halfway has to do its asking
+rem  first, so step 1 answers both questions that can stop step 4 and
+rem  nothing is touched until both come back yes.
+rem --------------------------------------------------------------------------
+rem  AND WHY IT WAITS FOR THE SCHEDULER TO LET GO
 rem
-rem  A restart that can fail halfway has to do its asking first. Step 1 now
-rem  answers both questions that can stop step 4, and nothing is stopped,
-rem  killed or started until both come back yes.
+rem  THIS IS THE ONE THAT WASTED A MORNING, AND IT IS WORTH READING.
+rem
+rem  The task is declared MultipleInstancesPolicy IgnoreNew, which is right:
+rem  two servers fighting over one port is worse than one. But it means
+rem  that while Task Scheduler still thinks an instance is Running, an
+rem  on-demand start is SILENTLY DISCARDED.
+rem
+rem  And schtasks /run reports success anyway. It succeeded in ASKING.
+rem
+rem  So the sequence end / kill / run, with a three second pause in it, is
+rem  a race against Task Scheduler's own teardown. Win it and the server
+rem  comes back. Lose it and /run is ignored, nothing starts, eas.log gains
+rem  not one line - no "starting TVL-EAS", no "stopped with code", nothing
+rem  to read - and the task is left marked Running for ever, so every
+rem  restart after that loses the same race in the same silence.
+rem
+rem  That is the whole of "it worked yesterday and this morning it did
+rem  not". It was never the code and never the network.
+rem
+rem  Two things fix it. The script now WAITS for the task to stop saying
+rem  Running before it asks for a start - and if the task will not play at
+rem  all, it starts run-eas.cmd directly, so nobody is ever left with a
+rem  dead server because of a scheduler state machine.
 rem ==========================================================================
 
 rem  Work from the folder this file is in, whatever directory it was called
@@ -48,6 +66,7 @@ pushd "%~dp0"
 set "PORT=3000"
 set "TASK=TVL-EAS"
 set "LOG=%~dp0eas.log"
+set "RUNNER=%~dp0run-eas.cmd"
 
 echo.
 echo   Restarting %TASK%
@@ -100,12 +119,35 @@ if errorlevel 1 (
 
 echo         Administrator, and the task is installed
 
-rem --- 2. stop the task -----------------------------------------------------
+rem --- 2. stop it, and wait until the scheduler agrees it has stopped -------
 echo   [2/5] stopping the scheduled task
 schtasks /end /tn "%TASK%" >nul 2>&1
 
+rem  Any run-eas.cmd the /end did not take with it. Killed BEFORE the port
+rem  is freed, because its whole job is to notice node has gone and start
+rem  another one - free the port first and it would simply refill it.
+powershell -NoProfile -Command "$ps=Get-CimInstance Win32_Process -Filter 'Name=''cmd.exe'''; foreach($p in $ps){ if($p.CommandLine -and $p.CommandLine -match 'run-eas'){ Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } }" >nul 2>&1
+
+rem  Now wait for Task Scheduler itself. Get-ScheduledTask returns a State
+rem  enum - Ready, Running, Disabled - which is the same word on every
+rem  Windows, unlike the schtasks /query text, which is translated.
+echo         waiting for the scheduler to let go
+set /a SETTLE=0
+
+:settle
+set "TSTATE="
+for /f "usebackq delims=" %%s in (`powershell -NoProfile -Command "try{[string](Get-ScheduledTask -TaskName '%TASK%').State}catch{'Unknown'}"`) do set "TSTATE=%%s"
+if /i not "!TSTATE!"=="Running" goto settled
+set /a SETTLE+=1
+if !SETTLE! GEQ 15 goto settled
+ping -n 3 127.0.0.1 >nul
+goto settle
+
+:settled
+if /i "!TSTATE!"=="Running" echo         it STILL says Running - the start below will probably be ignored
+if /i not "!TSTATE!"=="Running" echo         it says !TSTATE!
+
 rem --- 3. kill whatever still holds the port --------------------------------
-rem  This is the step the two-line version was missing.
 echo   [3/5] freeing port %PORT%
 set "KILLED=0"
 for /f "tokens=5" %%p in ('netstat -ano ^| findstr /r /c:"TCP .*:%PORT% .*LISTENING"') do (
@@ -122,15 +164,8 @@ rem --- 4. start it again ----------------------------------------------------
 echo   [4/5] starting the task
 schtasks /run /tn "%TASK%" >nul 2>&1
 if errorlevel 1 (
-  echo.
-  echo   schtasks refused to start "%TASK%", even though step 1 passed.
-  echo.
-  echo   Start the server by hand in this window, which also shows any
-  echo   error as it happens:
-  echo       node server.js
-  echo.
-  popd
-  exit /b 1
+  echo         schtasks refused outright - trying it directly instead
+  goto direct
 )
 
 rem --- 5. prove it ----------------------------------------------------------
@@ -139,73 +174,144 @@ rem  the route is there and 404 when it is not. So one request, with no
 rem  credentials in it, separates "running the new code" from "running the
 rem  old code" - which is the whole question.
 echo   [5/5] waiting for it to answer
-rem  A plain label loop rather than nested for/if with delayed expansion:
-rem  fewer places for cmd's parsing rules to bite, and it reads top to
-rem  bottom. 0 means nothing answered yet, so keep waiting.
-set "CODE="
-set /a TRIES=0
+call :probe 20
 
-:wait
-set /a TRIES+=1
-ping -n 3 127.0.0.1 >nul
-for /f "usebackq delims=" %%c in (`powershell -NoProfile -Command "try{(Invoke-WebRequest -Uri 'http://localhost:%PORT%/api/leave/boot' -UseBasicParsing -TimeoutSec 4).StatusCode}catch{if($_.Exception.Response){[int]$_.Exception.Response.StatusCode}else{0}}"`) do set "CODE=%%c"
-if "%CODE%"=="0" set "CODE="
-if not defined CODE if %TRIES% LSS 20 goto wait
+if "!CODE!"=="401" goto good
+if "!CODE!"=="404" goto oldcode
+if "!CODE!"=="503" goto nodb
+if defined CODE goto odd
 
+rem  Nothing. Almost always the discarded on-demand start described at the
+rem  top. Rather than hand back a dead server and an explanation, start the
+rem  launcher directly and check again.
 echo.
-if "%CODE%"=="401" (
-  echo   Running, and it has the leave routes.
+echo   The task did not bring it up. Starting it directly instead.
+goto direct
+
+
+rem --------------------------------------------------------------------------
+:direct
+rem  run-eas.cmd without Task Scheduler in the way. Hidden, detached, and it
+rem  survives this window closing - the same loop the task would have run,
+rem  so it still restarts node after a crash and still writes to eas.log.
+rem
+rem  What it does NOT do is come back after a reboot. That is the task's
+rem  job, and the message below says so rather than leaving a machine that
+rem  looks fine until the next power cut.
+rem --------------------------------------------------------------------------
+if not exist "%RUNNER%" (
   echo.
-  echo   401 from /api/leave/boot with no token is the right answer: the
-  echo   route is there and it refused an unauthenticated caller.
-  echo.
-  popd
-  exit /b 0
-)
-if "%CODE%"=="404" (
-  echo   Running, but STILL THE OLD CODE.
-  echo.
-  echo   /api/leave/boot answered 404, so this server has no leave routes.
-  echo   The process restarted, which means api\server.js on disk is an
-  echo   older copy - replace it, then run this again.
-  echo.
-  popd
-  exit /b 1
-)
-if "%CODE%"=="503" (
-  echo   The server is up and PostgreSQL is not.
-  echo.
-  echo   Find the service and start it, in this window:
-  echo       Get-Service *postgres*
-  echo       Start-Service postgresql-x64-18
-  echo.
-  echo   Then run this file again.
+  echo   run-eas.cmd is missing, so there is nothing to start directly.
+  echo   Write it again with:   node run-on-boot.js --install
   echo.
   popd
   exit /b 1
 )
-if "%CODE%"=="" (
-  echo   It did not answer within 40 seconds.
-  echo.
-  call :tail
-  echo.
-  echo   If that repeats "stopped with code" every ten seconds, node is
-  echo   failing at startup, and the reason is on the lines above each one.
-  echo.
-  echo   To watch it fail live, in this window:
-  echo       schtasks /end /tn "%TASK%"
-  echo       node server.js
-  echo   Ctrl+C stops it. Fix what it prints, then run this file again.
-  echo.
-  popd
-  exit /b 1
-)
-echo   It answered %CODE%, which was not expected.
+powershell -NoProfile -Command "Start-Process -FilePath '%RUNNER%' -WindowStyle Hidden" >nul 2>&1
+call :probe 12
+
+if "!CODE!"=="401" goto gooddirect
+if "!CODE!"=="404" goto oldcode
+if "!CODE!"=="503" goto nodb
+if defined CODE goto odd
+goto dead
+
+
+rem --------------------------------------------------------------------------
+:good
+echo.
+echo   Running, and it has the leave routes.
+echo.
+echo   401 from /api/leave/boot with no token is the right answer: the
+echo   route is there and it refused an unauthenticated caller.
+echo.
+popd
+exit /b 0
+
+:gooddirect
+echo.
+echo   Running, and it has the leave routes - but NOT under the task.
+echo.
+echo   The scheduled task would not start it, so it was started directly.
+echo   The server is up now and will restart itself if it crashes, but it
+echo   will NOT come back on its own after a reboot until the task is
+echo   working again.
+echo.
+echo   To repair the task, in this window:
+echo       node run-on-boot.js --install
+echo   then paste the schtasks line it prints, then run this file again.
+echo.
+popd
+exit /b 0
+
+:oldcode
+echo.
+echo   Running, but STILL THE OLD CODE.
+echo.
+echo   /api/leave/boot answered 404, so this server has no leave routes.
+echo   The process restarted, which means api\server.js on disk is an
+echo   older copy - replace it, then run this again.
+echo.
+popd
+exit /b 1
+
+:nodb
+echo.
+echo   The server is up and PostgreSQL is not.
+echo.
+echo   Find the service and start it, in this window:
+echo       Get-Service *postgres*
+echo       Start-Service postgresql-x64-18
+echo.
+echo   Then run this file again.
+echo.
+popd
+exit /b 1
+
+:odd
+echo.
+echo   It answered !CODE!, which was not expected.
 echo.
 call :tail
 echo.
 popd
 exit /b 1
+
+:dead
+echo.
+echo   It did not come up, by the task or directly.
+echo.
+call :tail
+echo.
+echo   If that ends with "stopped with code" every ten seconds, node is
+echo   failing at startup, and the reason is on the lines above each one.
+echo   If it ends with ordinary traffic and no "starting TVL-EAS" line,
+echo   run-eas.cmd never ran at all.
+echo.
+echo   To watch it fail live, in this window:
+echo       node server.js
+echo   Ctrl+C stops it. Fix what it prints, then run this file again.
+echo.
+popd
+exit /b 1
+
+
+rem --------------------------------------------------------------------------
+rem  Ask the server, every three seconds, up to %1 times. Sets CODE, or
+rem  leaves it undefined if nothing ever answered. 0 from the probe means
+rem  the connection was refused, which is not an answer.
+rem --------------------------------------------------------------------------
+:probe
+set "CODE="
+set /a TRIES=0
+:probeloop
+set /a TRIES+=1
+ping -n 3 127.0.0.1 >nul
+for /f "usebackq delims=" %%c in (`powershell -NoProfile -Command "try{(Invoke-WebRequest -Uri 'http://localhost:%PORT%/api/leave/boot' -UseBasicParsing -TimeoutSec 4).StatusCode}catch{if($_.Exception.Response){[int]$_.Exception.Response.StatusCode}else{0}}"`) do set "CODE=%%c"
+if "!CODE!"=="0" set "CODE="
+if defined CODE goto :eof
+if !TRIES! LSS %1 goto probeloop
+goto :eof
 
 rem --------------------------------------------------------------------------
 rem  The end of the log, printed here rather than pointed at. Being told

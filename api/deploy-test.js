@@ -581,6 +581,72 @@ async function main() {
         /Get-Content[^\n]*eas\.log|Get-Content[^\n]*%LOG%/.test(restart),
         'it only names the log file');
 
+  /*
+    =======================================================================
+    IT WAITS FOR THE SCHEDULER TO LET GO BEFORE IT ASKS FOR A START
+    =======================================================================
+
+    The task is MultipleInstancesPolicy IgnoreNew, asserted above, and that
+    is the right policy - two servers fighting over one port is worse than
+    one. The cost of it is that an on-demand start is SILENTLY DISCARDED
+    while Task Scheduler still thinks an instance is Running, and schtasks
+    /run reports success anyway, because it succeeded in asking.
+
+    So end / kill / run with a three second pause in it is a race against
+    the scheduler's own teardown. Losing it starts nothing, writes not one
+    line to eas.log - no "starting TVL-EAS", no "stopped with code" - and
+    leaves the task marked Running, so every restart after that loses the
+    same race in the same silence. That is the whole of "it worked
+    yesterday and this morning it did not".
+
+    The assertion is the ORDER again: the state must be polled, and seen to
+    be something other than Running, ABOVE the line that asks for a start.
+  */
+  const waitsForState = runnable.search(/Get-ScheduledTask/);
+  const asksToStart = runnable.search(/schtasks \/run/);
+
+  check('IT WAITS FOR THE TASK TO STOP SAYING "Running" BEFORE STARTING IT',
+        waitsForState !== -1 && asksToStart !== -1 &&
+        waitsForState < asksToStart &&
+        /"Running"/.test(runnable),
+        'state poll at ' + waitsForState + ', start at ' + asksToStart);
+
+  /*
+    AND IT CLEARS AN ORPHANED run-eas.cmd BEFORE IT FREES THE PORT, not
+    after. That loop exists to notice node has gone and start another one,
+    so freeing the port first simply gives it something to refill.
+  */
+  const killsRunner = runnable.search(/run-eas[\s\S]{0,80}Stop-Process/);
+  const freesPort = runnable.search(/taskkill \/f \/pid/);
+
+  check('  and it clears an orphaned run-eas.cmd before freeing the port',
+        killsRunner !== -1 && freesPort !== -1 && killsRunner < freesPort,
+        'runner kill at ' + killsRunner + ', port kill at ' + freesPort);
+
+  /*
+    =======================================================================
+    AND NOBODY IS LEFT WITH A DEAD SERVER BECAUSE OF A STATE MACHINE
+    =======================================================================
+
+    Waiting makes the race winnable; it does not make it impossible to
+    lose, and a task can be wedged in ways no amount of waiting clears. So
+    when the task will not bring the server up, the script starts
+    run-eas.cmd directly - the same loop, without Task Scheduler in the
+    way - and checks again.
+
+    It must also SAY that it did, because a server started that way does
+    not come back after a reboot. Reporting it as a plain success would
+    leave a machine that looks fine until the next power cut.
+  */
+  check('AND IT STARTS THE LAUNCHER DIRECTLY WHEN THE TASK WILL NOT',
+        /Start-Process[^\n]*RUNNER|Start-Process[^\n]*run-eas/.test(restart),
+        'a task that will not start leaves the server down');
+
+  check('  saying so, because that one does not survive a reboot',
+        /NOT come back on its own after a reboot/i.test(echoed) &&
+        /run-on-boot\.js --install/.test(echoed),
+        'it reports a direct start as an ordinary success');
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');
