@@ -1,0 +1,6 @@
+{
+  "upstream": "",
+  "maxAgeMinutes": 60,
+  "port": 8080,
+  "folder": "."
+}
