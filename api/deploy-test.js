@@ -511,6 +511,76 @@ async function main() {
         restart.indexOf('STILL THE OLD CODE') !== -1,
         'it does not say what a 404 means');
 
+  /*
+    IT ASKS BEFORE IT BREAKS ANYTHING.
+
+    The first version stopped the task and killed node, and only then found
+    out whether it was allowed to start one again. Run from a window that
+    is not Administrator - the VS Code terminal - that turned "nothing
+    happens" into "the server is down and this script cannot bring it
+    back", on a day the machine was being reached from another plant.
+
+    So the order is the assertion: both questions that can stop the restart
+    must be asked ABOVE the first line that stops, kills or starts
+    anything. Checking only that the words are present would pass with the
+    checks sitting at the bottom of the file, which is the arrangement that
+    caused this.
+  */
+  /*
+    The comments at the top of that file explain this very bug, and so
+    quote the commands it is about. Comparing positions in the raw text
+    therefore compared a comment against code and failed on a correct
+    script. Only the lines cmd will actually run are ordered here - the rem
+    lines are blanked rather than dropped, so the offsets still line up
+    with the file a person opens.
+  */
+  const runnable = restart.split('\n')
+    .map(function (line) {
+      return /^\s*(rem\b|::)/i.test(line) ? ''.padEnd(line.length) : line;
+    }).join('\n');
+
+  const firstOf = function (res) {
+    return Math.min.apply(null, res.map(function (re) {
+      const m = runnable.match(re);
+      return m ? m.index : Infinity;
+    }));
+  };
+  const asksAdmin = firstOf([/net session/, /fltmc/]);
+  const asksTask = firstOf([/schtasks \/query/]);
+  const firstHarm = firstOf([/schtasks \/end/, /taskkill/, /schtasks \/run/]);
+
+  check('  IT ASKS WHETHER IT CAN RESTART BEFORE IT STOPS ANYTHING',
+        asksAdmin < firstHarm && asksTask < firstHarm &&
+        firstHarm !== Infinity,
+        'admin check at ' + asksAdmin + ', task check at ' + asksTask +
+        ', first destructive line at ' + firstHarm);
+
+  /*
+    WHAT THE PERSON ACTUALLY READS, which is the echo lines and nothing
+    else. Searching the whole file for these words passed with the message
+    deleted, because the comments at the top of that script explain this
+    bug and so quote the very words the message uses. A check that a
+    warning exists must look where the warning is printed.
+  */
+  const echoed = runnable.split('\n')
+    .filter(function (line) { return /^\s*echo\b/i.test(line); })
+    .join('\n');
+
+  check('  and it says which window to use when the answer is no',
+        /NOT ADMINISTRATOR/.test(echoed) &&
+        /Run as administrator/i.test(echoed) &&
+        /VS Code terminal/i.test(echoed),
+        'it refuses without saying how to fix it');
+
+  /*
+    AND IT PRINTS THE LOG RATHER THAN POINTING AT IT. Being told where the
+    answer is, on a machine you are about to walk away from, is not the
+    same as being given it.
+  */
+  check('  and a failure prints the end of eas.log itself',
+        /Get-Content[^\n]*eas\.log|Get-Content[^\n]*%LOG%/.test(restart),
+        'it only names the log file');
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');
