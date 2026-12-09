@@ -173,6 +173,39 @@
             <label for="lvRem">Remarks</label>
             <input class="select" id="lvRem" type="text" placeholder="optional">
           </div>
+          <!--
+            THE ATTACHMENT, AND IT IS OPTIONAL.
+
+            A medical certificate, a signed application, a festival
+            circular. The paper used to live in somebody's mailbox and the
+            row said nothing about it, so six months later the row could
+            not be defended.
+
+            A plain file input is unreadable at this size - the browser
+            draws "Choose file / No file chosen" and will not be styled -
+            so the real input is hidden and the label beside it is the
+            button. Clicking a label whose "for" names a file input opens
+            the picker, with no script involved, and it still reaches the
+            keyboard because the input is focusable.
+          -->
+          <div class="lv-fld lv-clip">
+            <label for="lvFile">Attachment <span class="lv-opt">(optional)</span></label>
+            <div class="lv-filebar">
+              <input id="lvFile" type="file" class="lv-file-in"
+                     aria-describedby="lvFileName">
+              <label class="lv-file-btn" for="lvFile">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                     stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" aria-hidden="true">
+                  <path d="M21.4 11.05 12.25 20.2a6 6 0 0 1-8.49-8.49l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+                </svg>
+                Choose a file
+              </label>
+              <span class="lv-file-nm" id="lvFileName">Nothing attached</span>
+              <button class="lv-file-x" type="button" id="lvFileClear"
+                      title="Remove the attachment" hidden>Remove</button>
+            </div>
+          </div>
           <div class="lv-go">
             <button class="btn btn-primary" id="lvAdd" style="width:100%">Add row</button>
           </div>
@@ -1031,7 +1064,8 @@
           ' in total</span></td>' +
         '<td>' + statPill(first.status) + '</td>' +
         '<td>' + escapeHtml(first.remarks) +
-          ' <span class="pill pill-admin">BATCH</span></td>' +
+          ' <span class="pill pill-admin">BATCH</span>' + clipChip(first) +
+          '</td>' +
         '<td><button class="btn btn-sm" data-delbatch="' + g.batch +
           '">Delete batch</button></td>' +
       '</tr>' +
@@ -1066,9 +1100,48 @@
       '<td class="lv-num">' + num(r.qty) + ' <span class="lv-muted" ' +
         'style="font-size:10px">' + escapeHtml(oneOf(r.unit)) + '</span></td>' +
       '<td>' + statPill(r.status) + '</td>' +
-      '<td>' + escapeHtml(r.remarks) + '</td>' +
+      '<td>' + escapeHtml(r.remarks) + clipChip(r) + '</td>' +
       '<td><button class="btn btn-sm" data-del="' + r.id + '">Delete</button></td>' +
     '</tr>';
+  }
+
+  /**
+   * The paper-clip, in the remarks cell.
+   *
+   * IN AN EXISTING COLUMN RATHER THAN A NEW ONE. A column of its own
+   * would be empty on almost every row - most leave has no paper behind
+   * it - and would cost the table width it has not got. Beside the
+   * remarks is where the sentence explaining the row already is.
+   *
+   * No href. The file needs the Authorization header, which a plain link
+   * cannot carry, and a token in a URL ends up in browser history and in
+   * the server log. The click handler fetches it and opens a blob.
+   */
+  function clipChip(r) {
+    if (!r.file) return '';
+    return ' <button class="lv-clip-chip" type="button" data-file="' +
+      r.file.id + '" title="Open ' + escapeHtml(r.file.name) + ' - ' +
+      kb(r.file.size) + '">' +
+      '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" ' +
+      'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" ' +
+      'aria-hidden="true"><path d="M21.4 11.05 12.25 20.2a6 6 0 0 1-8.49-8.49' +
+      'l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>' +
+      '</svg>' + escapeHtml(shortName(r.file.name)) + '</button>';
+  }
+
+  /** A long filename in a narrow cell, with the extension kept. */
+  function shortName(name) {
+    const n = String(name || 'attachment');
+    if (n.length <= 22) return n;
+    const dot = n.lastIndexOf('.');
+    const ext = dot > 0 && n.length - dot <= 6 ? n.slice(dot) : '';
+    return n.slice(0, 19 - ext.length) + '...' + ext;
+  }
+
+  function kb(n) {
+    const b = Number(n) || 0;
+    return b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB'
+                        : Math.max(1, Math.round(b / 1024)) + ' KB';
   }
 
   function dateCell(r) {
@@ -1117,27 +1190,142 @@
     askPreview();
   }
 
+  /* The limit the server and the database both enforce. Checked here too
+     so a 9 MB photograph is refused before it is read and base64'd. */
+  const MAX_FILE = 5 * 1024 * 1024;
+
+  /** The picked file as base64, or null. Rejects rather than returning ''. */
+  function readPicked() {
+    const input = document.getElementById('lvFile');
+    const file = input && input.files && input.files[0];
+    if (!file) return Promise.resolve(null);
+    if (file.size > MAX_FILE) {
+      return Promise.reject(new Error(file.name + ' is ' +
+        (file.size / 1048576).toFixed(1) + ' MB. The limit is 5 MB.'));
+    }
+    if (!file.size) {
+      return Promise.reject(new Error(file.name + ' is empty.'));
+    }
+    return new Promise(function (resolve, reject) {
+      const fr = new FileReader();
+      fr.onerror = function () {
+        reject(new Error('That file could not be read. Pick it again.'));
+      };
+      fr.onload = function () {
+        /* a data: URI, and only the part after the comma is the base64 */
+        const text = String(fr.result || '');
+        const comma = text.indexOf(',');
+        if (comma < 0) {
+          reject(new Error('That file could not be read. Pick it again.'));
+          return;
+        }
+        resolve({ name: file.name,
+                  mime: file.type || 'application/octet-stream',
+                  data: text.slice(comma + 1) });
+      };
+      fr.readAsDataURL(file);
+    });
+  }
+
+  /** The picker back to empty, after a row has been written. */
+  function clearPicked() {
+    const input = document.getElementById('lvFile');
+    if (input) input.value = '';
+    showPicked();
+  }
+
+  /** What the bar beside the button says. */
+  function showPicked() {
+    const input = document.getElementById('lvFile');
+    const file = input && input.files && input.files[0];
+    const name = document.getElementById('lvFileName');
+    const clear = document.getElementById('lvFileClear');
+    if (!name) return;
+    if (!file) {
+      name.textContent = 'Nothing attached';
+      name.classList.remove('is-on');
+      if (clear) clear.hidden = true;
+      return;
+    }
+    name.textContent = shortName(file.name) + '  ' + kb(file.size);
+    name.classList.add('is-on');
+    name.title = file.name;
+    if (clear) clear.hidden = false;
+  }
+
   async function addRow() {
     const button = document.getElementById('lvAdd');
     const f = form();
+    const note = document.getElementById('lvNote');
     button.disabled = true;
     try {
+      /*
+        THE FILE IS READ FIRST, AND A FAILURE HERE WRITES NOTHING.
+
+        It travels in the same request as the row, so the two cannot come
+        apart - no row with a missing attachment, no stored file nothing
+        points at. Knowledge Share lost two files to exactly that shape of
+        bug by uploading on a second request.
+      */
+      const attachment = await readPicked();
+
       const out = await post('/api/leave/add', {
         employeeId: f.employeeId, dateFrom: f.dateFrom, dateTo: f.dateTo,
         leaveType: f.leaveType, qty: f.qty, status: f.status,
-        remarks: f.remarks
+        remarks: f.remarks, attachment: attachment
       });
       document.getElementById('lvRem').value = '';
+      clearPicked();
       await refresh();
       easShell.say(out.message +
         (out.skipped && out.skipped.length
           ? ' ' + out.skipped.length + ' skipped.' : ''));
     } catch (err) {
-      document.getElementById('lvNote').innerHTML =
+      /*
+        THE FILE STAYS PICKED ON A FAILURE, and the note says so. Clearing
+        it would make a retry silently drop the attachment - which is how
+        the two Knowledge Share files were lost without anybody noticing.
+      */
+      const picked = document.getElementById('lvFile');
+      const still = picked && picked.files && picked.files.length
+        ? ' The file is still picked - press the button again to retry.' : '';
+      note.innerHTML =
         '<div class="lv-note is-warn"><b>Not recorded.</b> ' +
-        escapeHtml(err.message) + '</div>';
+        escapeHtml(err.message) + escapeHtml(still) + '</div>';
     } finally {
       button.disabled = false;
+    }
+  }
+
+  /**
+   * Open an attachment.
+   *
+   * Fetched with the token and handed to the browser as a blob, because
+   * the route needs an Authorization header a plain link cannot carry,
+   * and a token in a URL ends up in browser history and in the server's
+   * own log. The blob URL is revoked after a minute - long enough for the
+   * tab to have loaded it, short enough not to pin the bytes in memory.
+   */
+  async function openFile(id, button) {
+    const was = button ? button.textContent : '';
+    if (button) { button.disabled = true; button.textContent = 'Opening...'; }
+    try {
+      const res = await fetch('/api/leave/file/' + Number(id), {
+        headers: { Authorization: 'Bearer ' + state.token }
+      });
+      if (!res.ok) {
+        throw new Error(res.status === 404
+          ? 'That attachment is not there any more.'
+          : 'The server answered ' + res.status + '.');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener');
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    } catch (err) {
+      easShell.say('Could not open it. ' + err.message);
+    } finally {
+      if (button) { button.disabled = false; button.textContent = was; }
     }
   }
 
@@ -1246,7 +1434,22 @@
 
   document.getElementById('lvAdd').addEventListener('click', addRow);
 
+  document.getElementById('lvFile').addEventListener('change', showPicked);
+  document.getElementById('lvFileClear').addEventListener('click', clearPicked);
+
   document.getElementById('lvLedger').addEventListener('click', function (e) {
+    /*
+      THE PAPER-CLIP IS TESTED FIRST, and that order is not incidental.
+      Delete is matched with [data-del], and [data-file] would not match
+      it - but a future attribute that starts the same way would, and
+      opening a certificate must never be one careless selector away from
+      deleting the row it hangs off.
+    */
+    const clip = e.target.closest('[data-file]');
+    if (clip) {
+      openFile(clip.getAttribute('data-file'), clip);
+      return;
+    }
     const one = e.target.closest('[data-del]');
     if (one) {
       removeOne({ id: Number(one.getAttribute('data-del')) });

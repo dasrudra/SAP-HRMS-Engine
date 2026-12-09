@@ -280,6 +280,23 @@ app.use('/api/knowledge/chunk',
         function (req, res, next) { requireAuth(req, res, next); },
         express.json({ limit: '8mb' }));
 
+/*
+  AND THE SAME FOR RECORDING LEAVE, which carries an optional attachment
+  in the body rather than in a second request - see the note in
+  leave-store.js add() for why it is one request and not two.
+
+  8mb of JSON for a 5mb file: base64 is four bytes for every three, so a
+  file at the limit arrives as about 6.7mb, and the rest is headroom for
+  the remarks and a long directory name. The 5mb limit itself is enforced
+  in leave-store.js and again by a CHECK in db/27-leave-file.sql - this
+  number only has to be comfortably larger than that, because a body
+  refused HERE is refused by Express with an HTML error page and no
+  sentence anybody can act on.
+*/
+app.use('/api/leave/add',
+        function (req, res, next) { requireAuth(req, res, next); },
+        express.json({ limit: '8mb' }));
+
 app.use(express.json());
 
 /*
@@ -3010,7 +3027,8 @@ app.post('/api/leave/add', requireAuth, requireLeave,
         leaveType: body.leaveType,
         qty: body.qty,
         status: body.status,
-        remarks: body.remarks
+        remarks: body.remarks,
+        attachment: body.attachment
       }, req.user.employeeId);
 
       /*
@@ -3029,13 +3047,80 @@ app.post('/api/leave/add', requireAuth, requireLeave,
 
       res.json({ ok: true, written: done.written, ids: done.ids,
                  batch: done.batch, skipped: done.skipped,
-                 message: done.written === 1
+                 attached: done.attached,
+                 message: (done.written === 1
                    ? 'Recorded.'
-                   : 'Recorded for ' + done.written + ' employees.' });
+                   : 'Recorded for ' + done.written + ' employees.') +
+                   (done.attached ? ' ' + done.attached.name + ' attached.'
+                                  : '') });
     } catch (err) {
       fail(res, err, 'could not record that leave');
     }
   });
+
+
+// ---------------------------------------------------------------------------
+// GET /api/leave/file/:id - one attachment, as bytes. SIGNED IN, SEE BELOW.
+// ---------------------------------------------------------------------------
+/*
+  NOT requireLeave. Everybody sees their own record on the Leave status
+  card on the portal home, attachments included, so gating this on
+  leave_access would leave thirty-four people looking at a paper-clip they
+  cannot open.
+
+  Not ungated either. File ids are sequential, so an ungated route is a
+  loop that walks the whole company's medical certificates. The rule is
+  the same one the card itself follows: your own rows, or you are one of
+  the two who may see everybody's.
+
+  RAW BYTES, NOT A data: URI, and no token in the URL - the page fetches
+  this with the Authorization header, takes a Blob and makes a blob: URL.
+  A token in a query string ends up in browser history and in this
+  server's own log.
+*/
+app.get('/api/leave/file/:id', requireAuth, async function (req, res) {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) {
+      return res.status(400).json({ ok: false, error: 'bad attachment id' });
+    }
+
+    const mine = await leaveStore.fileBelongsTo(id, req.user.employeeId);
+    if (!mine && !(await leaveStore.hasAccess(req.user.employeeId))) {
+      /*
+        404 AND NOT 403, deliberately. 403 would confirm the file exists,
+        which over sequential ids tells somebody exactly how many
+        certificates have been filed and when. "Not found" is the same
+        answer for a file that is not there and a file that is not yours.
+      */
+      return res.status(404).json({ ok: false, error: 'No such attachment.' });
+    }
+
+    const got = await leaveStore.fileBytes(id);
+    if (!got) {
+      return res.status(404).json({ ok: false, error: 'No such attachment.' });
+    }
+
+    res.setHeader('Content-Type', got.mime || 'application/octet-stream');
+    res.setHeader('Content-Length', String(got.size));
+    /*
+      nosniff because this serves whatever somebody uploaded, and a
+      browser deciding for itself that an upload is HTML is how a stored
+      file becomes a script on this origin - with the token in
+      sessionStorage one line away. The CSP is the second lock on the same
+      door: even if it were served as HTML, it may load nothing and run
+      nothing.
+    */
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; " +
+      "img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
+    res.setHeader('Content-Disposition',
+      'inline; filename="' + String(got.name).replace(/["\\\r\n]/g, '_') + '"');
+    res.send(Buffer.from(got.bytes));
+  } catch (err) {
+    fail(res, err, 'could not open that attachment');
+  }
+});
 
 
 // ---------------------------------------------------------------------------

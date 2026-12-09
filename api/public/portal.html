@@ -231,6 +231,19 @@
   }
   .lvs-list li .lvs-d { flex: 0 0 72px; color: #7a6c58; }
   .lvs-list li .lvs-ty { flex: 1; min-width: 0; }
+  /* The attachment, beside the type it belongs to. Same warm rust as the
+     one on the Annual Leave screen, so a person who sees both recognises
+     it as the same thing. */
+  .lvs-clip {
+    display: inline-flex; align-items: center; gap: 3px; vertical-align: -1px;
+    margin-left: 6px; padding: 1px 7px 1px 5px; border-radius: 999px;
+    border: 1px solid #f0d8c2; background: #fdf1e7; color: #b4561f;
+    font: inherit; font-size: 10px; font-weight: 700; cursor: pointer;
+    max-width: 130px; overflow: hidden; white-space: nowrap;
+  }
+  .lvs-clip:hover { background: #fbe3d1; border-color: #e3bb97; }
+  .lvs-clip:disabled { opacity: .6; cursor: default; }
+  .lvs-clip svg { flex: none; }
   .lvs-list li .lvs-q { font-weight: 700; font-variant-numeric: tabular-nums; }
   .lvs-tag {
     font-size: 8.5px; font-weight: 700; letter-spacing: .04em;
@@ -7853,6 +7866,7 @@
                       : (r.status === 'Pending' ? 'a' : 'r');
             return '<li><span class="lvs-d">' + leaveDate(r.date_from) +
               '</span><span class="lvs-ty">' + escapeHtml(r.typeName) +
+              leaveClip(r) +
               '</span><span class="lvs-q">' + leaveNum(r.qty) + '</span>' +
               '<span class="lvs-tag ' + cls + '">' +
               escapeHtml(String(r.status).toUpperCase()) + '</span></li>';
@@ -7862,6 +7876,55 @@
       '</div>';
 
     document.getElementById('lvsBody').innerHTML = html;
+  }
+
+  /**
+   * The paper-clip beside a row that has one, on this card.
+   *
+   * The same button the Annual Leave screen draws, and for the same
+   * reason it is a button and not a link: /api/leave/file needs the
+   * Authorization header, which an href cannot carry, and a token in a
+   * URL ends up in browser history and in the server's own log.
+   *
+   * EVERYBODY CAN OPEN THEIR OWN. The route lets a person through for a
+   * file on one of their own rows, or if they are one of the two who may
+   * see everybody's - so this card shows the certificate to the person it
+   * belongs to without giving them anybody else's.
+   */
+  function leaveClip(r) {
+    if (!r.file) return '';
+    const n = String(r.file.name || 'attachment');
+    const short = n.length <= 18 ? n : n.slice(0, 15) + '...';
+    return ' <button class="lvs-clip" type="button" data-leavefile="' +
+      r.file.id + '" title="Open ' + escapeHtml(n) + '">' +
+      '<svg viewBox="0 0 24 24" width="10" height="10" fill="none" ' +
+      'stroke="currentColor" stroke-width="2.4" stroke-linecap="round" ' +
+      'aria-hidden="true"><path d="M21.4 11.05 12.25 20.2a6 6 0 0 1-8.49-8.49' +
+      'l9.2-9.19a4 4 0 0 1 5.65 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>' +
+      '</svg>' + escapeHtml(short) + '</button>';
+  }
+
+  /** Fetched with the token, handed over as a blob. See leave.html. */
+  async function openLeaveFile(id, button) {
+    const was = button ? button.innerHTML : '';
+    if (button) { button.disabled = true; button.textContent = 'Opening...'; }
+    try {
+      const res = await fetch('/api/leave/file/' + Number(id), {
+        headers: { Authorization: 'Bearer ' + (state.token || '') }
+      });
+      if (!res.ok) {
+        throw new Error(res.status === 404
+          ? 'That attachment is not there any more.'
+          : 'The server answered ' + res.status + '.');
+      }
+      const url = URL.createObjectURL(await res.blob());
+      window.open(url, '_blank', 'noopener');
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    } catch (err) {
+      window.alert('Could not open it. ' + err.message);
+    } finally {
+      if (button) { button.disabled = false; button.innerHTML = was; }
+    }
   }
 
   (function wireLeaveStatus() {
@@ -7882,6 +7945,18 @@
     const sheet = leaveSheet();
     if (sheet) {
       sheet.addEventListener('click', function (e) {
+        /*
+          A PAPER-CLIP IS NOT THE DARK AREA. Tested before the close, and
+          it stops the event, because the chip sits inside the card and a
+          click reaching the handler below would be read as a click
+          outside it - closing the card the moment the attachment opened.
+        */
+        const clip = e.target.closest('[data-leavefile]');
+        if (clip) {
+          e.stopPropagation();
+          openLeaveFile(clip.getAttribute('data-leavefile'), clip);
+          return;
+        }
         /* the dark area, or the cross - not the card itself */
         if (e.target === sheet || e.target.closest('#lvsClose')) closeLeave();
       });

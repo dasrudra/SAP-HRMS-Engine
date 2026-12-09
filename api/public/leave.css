@@ -187,11 +187,18 @@
 }
 .lv-fld select, .lv-fld input { width: 100%; }
 .lv-wide { grid-column: span 2; }
-/* The second row: remarks to the width of the form, the button at its end. */
-.lv-rem { grid-column: 1 / -2; }
-.lv-go  { grid-column: -2 / -1; }
+/*
+  Remarks has the second row to itself, and the third row is the
+  attachment bar with the button at the end of it. The button used to
+  share the row with Remarks, which was right until the attachment
+  arrived and pushed it onto a line of its own with half a row of white
+  space beside it.
+*/
+.lv-rem  { grid-column: 1 / -1; }
+.lv-clip { grid-column: 1 / -2; }
+.lv-go   { grid-column: -2 / -1; align-self: end; }
 @media (max-width: 720px) {
-  .lv-rem, .lv-go { grid-column: 1 / -1; }
+  .lv-rem, .lv-clip, .lv-go { grid-column: 1 / -1; }
 }
 
 /*
@@ -389,3 +396,113 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
   display: block; font-style: normal; font-size: 9px;
   color: var(--text-mut); margin-top: 1px;
 }
+
+
+/* =========================================================================
+   A WARMER PAGE
+   =========================================================================
+   The screen was built out of the system's blues and greys, which is right
+   for the KPI pages - those are performance against a target and should
+   feel cool and factual. Leave is not that. It is holidays, festivals and
+   sick notes, and it was asked to look warm, light and fashionable.
+
+   So the TILES and the CARD BODIES take a warm tint, and the DATA keeps
+   its colours. The earned / casual / sick hues carry meaning - they are
+   the same three in the bars, the meters and the month chart - and
+   warming those would break the one thing on the page that must not drift.
+   Tinting the surface and leaving the ink alone is how a page gets warmer
+   without getting harder to read.
+*/
+:root {
+  --lv-warm:      #fdfaf6;   /* the page tint, barely there */
+  --lv-warm-2:    #faf4ec;   /* a tile, one step up */
+  --lv-warm-edge: #efe4d6;   /* its border */
+  --lv-warm-ink:  #8a7560;   /* a label on it */
+  --lv-clip:      #b4561f;   /* the paper-clip, and only that */
+  --lv-clip-bg:   #fdf1e7;
+}
+
+/* The card bodies on this screen only, so no other page is touched. */
+#view-leave .card-body { background: var(--lv-warm); }
+#view-leave .card-head { background: #fffdfa; }
+
+/* The counted tiles, in both places they appear. */
+.lv-count,
+.lv-chip-ct {
+  background: linear-gradient(160deg, #fffaf3, var(--lv-warm-2));
+  border-color: var(--lv-warm-edge);
+}
+.lv-count-l, .lv-count-u { color: var(--lv-warm-ink); }
+.lv-spark span { background: #e6d8c6; }
+.lv-spark { border-bottom-color: var(--lv-warm-edge); }
+.lv-spark-f { color: var(--lv-warm-ink); }
+
+/* The meters and the identity band sit on white, so they lift off it. */
+.lv-meter { background: #fff; border-color: var(--lv-warm-edge); }
+.lv-id {
+  background: linear-gradient(135deg, #fff6ea, #fffdfa 62%);
+  border-color: var(--lv-warm-edge);
+}
+.lv-id-av { background: linear-gradient(145deg, #2f3d52, #1d2736); }
+.lv-id-sub { color: var(--lv-warm-ink); }
+.lv-fig span { color: var(--lv-warm-ink); }
+
+.lv-cap-t { background: #fff; border-color: var(--lv-warm-edge); }
+.lv-scale-note { color: var(--lv-warm-ink); }
+
+
+/* =========================================================================
+   THE ATTACHMENT
+   =========================================================================
+   A file input cannot be styled - the browser draws "Choose file / No file
+   chosen" and ignores almost everything asked of it - so the input is
+   taken out of the layout and the label beside it is the button. It is
+   NOT display:none: that takes it off the keyboard too, and a form
+   control nobody can tab to is not optional, it is unreachable.
+*/
+.lv-filebar {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  min-height: 36px;
+}
+.lv-file-in {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.lv-file-btn {
+  display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+  padding: 7px 13px; border-radius: 8px;
+  border: 1px solid var(--lv-warm-edge); background: #fff;
+  font-size: 12px; font-weight: 600; color: var(--lv-clip);
+  text-transform: none; letter-spacing: normal; margin: 0;
+  transition: background .14s ease, border-color .14s ease;
+}
+.lv-file-btn:hover { background: var(--lv-clip-bg); border-color: #e3c7ac; }
+/* The focus ring belongs on the button, because the input it belongs to
+   is the one nobody can see. */
+.lv-file-in:focus-visible + .lv-file-btn {
+  outline: 2px solid var(--blue-500); outline-offset: 2px;
+}
+.lv-file-nm {
+  font-size: 11.5px; color: var(--text-mut);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 320px;
+}
+.lv-file-nm.is-on { color: var(--lv-clip); font-weight: 600; }
+.lv-file-x {
+  border: 0; background: none; cursor: pointer; padding: 2px 4px;
+  font-size: 11px; color: var(--text-mut); text-decoration: underline;
+}
+.lv-file-x:hover { color: var(--red-ink); }
+
+/* The chip in the ledger, and the one on the portal card. */
+.lv-clip-chip {
+  display: inline-flex; align-items: center; gap: 4px; vertical-align: -2px;
+  margin-left: 5px; padding: 2px 8px 2px 6px; border-radius: 999px;
+  border: 1px solid #f0d8c2; background: var(--lv-clip-bg);
+  color: var(--lv-clip); font: inherit; font-size: 10.5px; font-weight: 600;
+  cursor: pointer; max-width: 190px;
+  transition: background .14s ease, border-color .14s ease;
+}
+.lv-clip-chip:hover { background: #fbe3d1; border-color: #e3bb97; }
+.lv-clip-chip:disabled { opacity: .6; cursor: default; }
+.lv-clip-chip svg { flex: none; }

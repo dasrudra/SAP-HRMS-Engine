@@ -104,9 +104,23 @@ const ROWS_SQL = `
          t.batch_id,
          t.recorded_by,
          t.recorded_at,
-         m.full_name AS name
+         m.full_name AS name,
+         /*
+           THE ATTACHMENT'S LABEL, NEVER ITS BYTES.
+
+           Every list on every screen runs through this query, and one
+           3 MB certificate joined into a 36-row festival batch would put
+           108 MB through the JSON encoder to draw 36 paper-clips. The
+           bytes are fetched one at a time, by fileBytes(), when somebody
+           actually clicks one.
+         */
+         t.file_id,
+         f.name AS file_name,
+         f.mime AS file_mime,
+         f.size AS file_size
     FROM leave_tx t
     LEFT JOIN team m ON m.employee_id = t.employee_id
+    LEFT JOIN leave_file f ON f.file_id = t.file_id
    WHERE t.date_from >= make_date($1, 1, 1)
      AND t.date_from <  make_date($1 + 1, 1, 1)`;
 
@@ -143,7 +157,18 @@ function shape(r) {
     recordedBy: r.recorded_by,
     recordedAt: r.recorded_at,
     unit: leave.unitOf(r.leave_type),
-    typeName: leave.nameOf(r.leave_type)
+    typeName: leave.nameOf(r.leave_type),
+    /*
+      null rather than an empty object when there is nothing attached, so
+      every screen can write `if (row.file)` and none of them has to know
+      that an absent attachment is a row of nulls from a LEFT JOIN.
+    */
+    file: r.file_id === null || r.file_id === undefined ? null : {
+      id: Number(r.file_id),
+      name: r.file_name || 'attachment',
+      mime: r.file_mime || 'application/octet-stream',
+      size: Number(r.file_size) || 0
+    }
   };
 }
 
@@ -406,9 +431,58 @@ async function preview(entry) {
 */
 const INSERT_SQL = `
   INSERT INTO leave_tx (employee_id, date_from, date_to, leave_type, qty,
-                        status, remarks, batch_id, recorded_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                        status, remarks, batch_id, recorded_by, file_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     RETURNING id`;
+
+/*
+  THE LARGEST ATTACHMENT, IN BYTES. Same number as the CHECK in
+  db/27-leave-file.sql, and both are wanted: the constraint is the
+  guarantee, this is the sentence somebody can read. A constraint
+  violation reaching the screen says "leave_file_size_check".
+*/
+const MAX_FILE = 5 * 1024 * 1024;
+
+/**
+ * The attachment off an add request, checked and decoded, or a complaint.
+ *
+ * Returns { ok: true, file: null } when nothing was attached, because
+ * not attaching anything is the ordinary case and must not read as a
+ * failure anywhere up the stack.
+ */
+function readAttachment(att) {
+  if (!att || !att.data) return { ok: true, file: null };
+
+  const name = String(att.name || 'attachment').slice(0, 200);
+  const mime = String(att.mime || 'application/octet-stream').slice(0, 120);
+
+  let bytes;
+  try {
+    bytes = Buffer.from(String(att.data), 'base64');
+  } catch (err) {
+    return { ok: false, error: 'That file could not be read: ' + err.message };
+  }
+
+  /*
+    AN EMPTY BUFFER IS A FAILED READ, NOT A FILE.
+
+    Buffer.from throws on almost nothing - give it rubbish and it returns
+    a short buffer rather than an error. So a browser that handed us an
+    unreadable file, or a truncated upload, arrives here as zero bytes
+    with a perfectly good name on it, and would be stored as an
+    attachment that downloads as nothing.
+  */
+  if (!bytes.length) {
+    return { ok: false, error: 'That file arrived empty - ' + name +
+      '. Pick it again.' };
+  }
+  if (bytes.length > MAX_FILE) {
+    return { ok: false, error: 'That file is ' +
+      (bytes.length / 1048576).toFixed(1) + ' MB. The limit is 5 MB.' };
+  }
+
+  return { ok: true, file: { name: name, mime: mime, bytes: bytes } };
+}
 
 /**
  * One row, or one row per person when employeeId is '*'.
@@ -463,6 +537,14 @@ async function add(entry, recordedBy) {
   });
   if (problem) return { ok: false, error: problem };
 
+  /*
+    THE ATTACHMENT IS CHECKED BEFORE THE TRANSACTION OPENS, so a 9 MB
+    photograph is refused without having held a connection, a sequence
+    number and 36 row locks while it was being measured.
+  */
+  const att = readAttachment(entry.attachment);
+  if (!att.ok) return { ok: false, error: att.error };
+
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
@@ -473,11 +555,32 @@ async function add(entry, recordedBy) {
       batchId = Number(seq.rows[0].n);
     }
 
+    /*
+      THE FILE GOES IN WITH THE ROWS, IN ONE TRANSACTION.
+
+      The first sketch of this uploaded the file on a second request after
+      the rows were written. Two requests means two ways to end up half
+      done: rows with a missing attachment if the upload fails, or a
+      stored file nothing points at if the browser is closed between
+      them. Knowledge Share lost two files to exactly that shape of bug
+      last week. One statement more in a transaction that already exists
+      costs nothing and cannot half-happen.
+    */
+    let fileId = null;
+    if (att.file) {
+      const put = await client.query(
+        `INSERT INTO leave_file (name, mime, bytes, size, uploaded_by)
+              VALUES ($1, $2, $3, $4, $5) RETURNING file_id`,
+        [att.file.name, att.file.mime, att.file.bytes,
+         att.file.bytes.length, String(recordedBy)]);
+      fileId = Number(put.rows[0].file_id);
+    }
+
     const ids = [];
     for (const p of targets) {
       const done = await client.query(INSERT_SQL, [
         p.employee_id, dateFrom, dateTo, key, qty, status, remarks,
-        batchId, String(recordedBy)
+        batchId, String(recordedBy), fileId
       ]);
       ids.push(Number(done.rows[0].id));
     }
@@ -489,6 +592,9 @@ async function add(entry, recordedBy) {
       written: ids.length,
       ids: ids,
       batch: batchId,
+      /* so the screen can say the file went with it rather than assuming */
+      attached: att.file ? { name: att.file.name,
+                             size: att.file.bytes.length } : null,
       skipped: skipped.map(function (s) {
         return { employeeId: s.person.employee_id,
                  name: s.person.name || s.person.employee_id, why: s.why };
@@ -521,6 +627,7 @@ async function remove(what, by) {
     }
     console.log('  Deleted leave batch ' + what.batch + ' (' + out.length +
                 ' rows) by ' + by);
+    await sweepFiles();
     return { ok: true, removed: out.length, batch: Number(what.batch) };
   }
 
@@ -531,7 +638,78 @@ async function remove(what, by) {
       'have removed it already. Reload the page.' };
   }
   console.log('  Deleted leave row ' + what.id + ' by ' + by);
+  await sweepFiles();
   return { ok: true, removed: 1 };
+}
+
+
+/*
+  ---------------------------------------------------------------------------
+  ATTACHMENTS NOBODY POINTS AT ANY MORE
+  ---------------------------------------------------------------------------
+
+  leave_tx.file_id is ON DELETE SET NULL, so deleting a FILE cannot take
+  leave records with it - which is the direction that matters. The other
+  direction has no foreign key that can express it: "delete the file once
+  the last row referring to it has gone" is not something a constraint can
+  say, because the file is the parent.
+
+  So it is swept after every delete. Without this, removing a festival
+  batch would leave its circular sitting in the backup for ever, and the
+  one place anybody would notice is the backup getting slowly larger for
+  no reason anybody could explain.
+
+  NOT ON A TIMER, and not left to a weekly job: the moment after a delete
+  is the only moment when it is certain which files became unreferenced
+  and why.
+*/
+async function sweepFiles() {
+  const gone = await db.query(`
+    DELETE FROM leave_file f
+     WHERE NOT EXISTS (SELECT 1 FROM leave_tx t WHERE t.file_id = f.file_id)
+ RETURNING file_id, name`);
+  if (gone.length) {
+    console.log('  Removed ' + gone.length + ' leave attachment(s) ' +
+                'nothing points at any more');
+  }
+  return gone.length;
+}
+
+
+/**
+ * Is this attachment on one of this person's own leave rows?
+ *
+ * The Leave status card on the portal home shows everybody their own
+ * record, attachments included, and takes no employee id - so the
+ * download route cannot be gated on leave_access alone or nobody but the
+ * two recorders could open their own certificate. It cannot be ungated
+ * either: file ids are sequential, and a loop over them would walk the
+ * whole company's sick notes.
+ *
+ * So: your own rows, or you are one of the two who may see everybody's.
+ */
+async function fileBelongsTo(fileId, employeeId) {
+  const out = await db.query(
+    'SELECT 1 FROM leave_tx WHERE file_id = $1 AND employee_id = $2 LIMIT 1',
+    [Number(fileId), String(employeeId)]);
+  return out.length > 0;
+}
+
+
+/**
+ * One attachment's bytes, for the download route. Null when it is not there.
+ *
+ * SEPARATE FROM EVERY LIST QUERY ON PURPOSE - see the note in ROWS_SQL.
+ * This is the only place in the system that reads the blob column, and it
+ * reads exactly one row.
+ */
+async function fileBytes(fileId) {
+  const out = await db.query(
+    'SELECT name, mime, size, bytes FROM leave_file WHERE file_id = $1',
+    [Number(fileId)]);
+  if (!out.length) return null;
+  return { name: out[0].name, mime: out[0].mime,
+           size: Number(out[0].size), bytes: out[0].bytes };
 }
 
 
@@ -586,6 +764,10 @@ module.exports = {
   preview: preview,
   add: add,
   remove: remove,
+  fileBytes: fileBytes,
+  fileBelongsTo: fileBelongsTo,
+  sweepFiles: sweepFiles,
+  MAX_FILE: MAX_FILE,
   hasAccess: hasAccess,
   accessList: accessList,
   setAccess: setAccess
