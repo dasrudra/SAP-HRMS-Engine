@@ -104,6 +104,8 @@ const ROWS_SQL = `
          t.batch_id,
          t.recorded_by,
          t.recorded_at,
+         t.undone_at,
+         t.undone_by,
          m.full_name AS name,
          /*
            THE ATTACHMENT'S LABEL, NEVER ITS BYTES.
@@ -156,6 +158,12 @@ function shape(r) {
     batch: r.batch_id === null ? null : Number(r.batch_id),
     recordedBy: r.recorded_by,
     recordedAt: r.recorded_at,
+    /*
+      null when the row counts, an object when it does not. Same shape as
+      .file above and for the same reason: every screen writes
+      `if (row.undone)` and none of them has to know which columns say so.
+    */
+    undone: r.undone_at ? { by: r.undone_by || '', at: r.undone_at } : null,
     unit: leave.unitOf(r.leave_type),
     typeName: leave.nameOf(r.leave_type),
     /*
@@ -282,7 +290,8 @@ async function summary(year) {
     const use = e.position.usage;
     const mine = byPerson[e.person.employee_id] || [];
     mine.forEach(function (r) {
-      if (r.status !== 'Approved') return;
+      /* the same one rule the balances use - see leave.js counts() */
+      if (!leave.counts(r)) return;
       const mi = Number(String(r.date_from).slice(5, 7)) - 1;
       if (mi < 0 || mi > 11) return;
       if (r.leave_type === 'EL' || r.leave_type === 'CL' || r.leave_type === 'SL') {
@@ -643,6 +652,60 @@ async function remove(what, by) {
 }
 
 
+/**
+ * Take a record back, or put it back.
+ *
+ * NOT A DELETE, and that is the whole point of it. Somebody records seven
+ * days against the wrong person; the balance is now wrong and the person
+ * it happened to may already have seen it on their Leave status card.
+ * Deleting the row fixes the balance and destroys the evidence, so the
+ * one person who noticed has no way to find out what became of it.
+ *
+ * Undone rows stop counting everywhere - see leave.js counts() - and stay
+ * in the ledger saying who took them back.
+ *
+ * REVERSIBLE, because undo is itself something somebody can do by
+ * mistake, and a one-way button on a row of real data is a trap. Pass
+ * back: true and the two columns go to null, which leaves the row
+ * counting exactly as it did before.
+ */
+async function undo(what, by, back) {
+  const on = !back;
+  const sql = on
+    ? `UPDATE leave_tx SET undone_at = now(), undone_by = $2`
+    : `UPDATE leave_tx SET undone_at = NULL, undone_by = NULL`;
+  const args = on ? [null, String(by)] : [null];
+
+  const batch = what && what.batch !== undefined && what.batch !== null &&
+                what.batch !== '';
+  /*
+    AND ONLY ROWS IN THE OPPOSITE STATE. Undoing an undone row would move
+    undone_at forward and rewrite who did it, so pressing the button twice
+    would quietly reassign somebody else's correction. The WHERE clause
+    makes the second press find nothing, and the sentence below says so.
+  */
+  const where = (batch ? ' WHERE batch_id = $1' : ' WHERE id = $1') +
+                (on ? ' AND undone_at IS NULL' : ' AND undone_at IS NOT NULL');
+  args[0] = Number(batch ? what.batch : (what && what.id));
+
+  const out = await db.query(sql + where + ' RETURNING id, employee_id', args);
+
+  if (!out.length) {
+    return { ok: false, error: on
+      ? 'Nothing was undone - that entry is not there, or somebody has ' +
+        'undone it already. Reload the page.'
+      : 'Nothing was restored - that entry is not there, or it was not ' +
+        'undone. Reload the page.' };
+  }
+
+  console.log('  ' + (on ? 'Undid' : 'Restored') + ' ' + out.length +
+              ' leave row(s) by ' + by);
+
+  return { ok: true, changed: out.length, undone: on,
+           batch: batch ? Number(what.batch) : null };
+}
+
+
 /*
   ---------------------------------------------------------------------------
   ATTACHMENTS NOBODY POINTS AT ANY MORE
@@ -764,6 +827,7 @@ module.exports = {
   preview: preview,
   add: add,
   remove: remove,
+  undo: undo,
   fileBytes: fileBytes,
   fileBelongsTo: fileBelongsTo,
   sweepFiles: sweepFiles,

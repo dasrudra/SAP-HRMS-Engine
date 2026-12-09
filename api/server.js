@@ -3060,6 +3060,40 @@ app.post('/api/leave/add', requireAuth, requireLeave,
 
 
 // ---------------------------------------------------------------------------
+// POST /api/leave/undo - take a record back, or put it back. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+/*
+  requireLeave, the same as recording and deleting. Undo changes what
+  everybody's balance says, so it belongs to the two people who keep the
+  record - not to the person the row is about, who would otherwise be
+  able to undo their own LWP.
+*/
+app.post('/api/leave/undo', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const done = await leaveStore.undo(
+        { id: body.id, batch: body.batch }, req.user.employeeId, !!body.restore);
+
+      /* 400, not 500: nothing went wrong, the request did not apply. */
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+
+      res.json({ ok: true, changed: done.changed, undone: done.undone,
+                 batch: done.batch,
+                 message: (done.undone ? 'Undone' : 'Restored') + ' ' +
+                   done.changed + ' row' + (done.changed === 1 ? '' : 's') +
+                   (done.undone
+                     ? '. The balance is back to what it was.'
+                     : '. It counts again.') });
+    } catch (err) {
+      fail(res, err, 'could not undo that entry');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
 // GET /api/leave/file/:id - one attachment, as bytes. SIGNED IN, SEE BELOW.
 // ---------------------------------------------------------------------------
 /*

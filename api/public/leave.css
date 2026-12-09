@@ -356,6 +356,13 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
   display: flex; align-items: center; justify-content: center;
   background: var(--navy-700); color: #fff;
   font-size: 14.5px; font-weight: 700; letter-spacing: .02em;
+  /* the photograph is laid over the initials, so it needs a corner to
+     be clipped to and a box to be positioned in */
+  position: relative; overflow: hidden;
+}
+.lv-id-av img {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%; object-fit: cover; display: block;
 }
 .lv-id-who { min-width: 0; }
 .lv-id-nm {
@@ -506,3 +513,46 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
 .lv-clip-chip:hover { background: #fbe3d1; border-color: #e3bb97; }
 .lv-clip-chip:disabled { opacity: .6; cursor: default; }
 .lv-clip-chip svg { flex: none; }
+
+
+/* =========================================================================
+   AN UNDONE ROW
+   =========================================================================
+   It stays in the table and stops counting, so it has to read as present
+   but spent. Struck through and faded says that in a way a pill alone
+   does not - somebody scanning the column for a figure should not have to
+   read a tag to know this one is not in the total.
+
+   Not display:none and not a grey so light it cannot be read: the point
+   of undo rather than delete is that the entry is still THERE, and
+   hiding it would make the two buttons the same button.
+*/
+tr.is-undone > td { opacity: .55; }
+tr.is-undone .lv-dates,
+tr.is-undone .name,
+tr.is-undone .lv-num { text-decoration: line-through; }
+/* The tag and the buttons are the way out of the state, so they keep
+   their full contrast while everything around them loses it. */
+tr.is-undone .lv-undone-tag,
+tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
+
+.lv-undone-tag {
+  display: inline-block; vertical-align: 1px; margin-left: 5px;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--red-bg); color: var(--red-ink);
+  border: 1px solid #f3cfcf;
+  font-size: 9.5px; font-weight: 800; letter-spacing: .07em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+
+/* Two buttons in one cell. They wrap rather than widening the column,
+   because Action is the last column and the table already scrolls. */
+.lv-acts { white-space: nowrap; }
+.lv-acts .btn-sm { margin-bottom: 2px; }
+
+/* Restore is the way back from a mistake, so it does not look like the
+   button that made one. */
+.btn.lv-redo {
+  border-color: #cfe0c6; background: var(--green-bg); color: var(--green-ink);
+}
+.btn.lv-redo:hover { background: #dcefd4; border-color: #b6d4a9; }

@@ -207,6 +207,97 @@ console.log('  leave-file-test');
     .filter(r => String(r.remarks).indexOf(MARK) === 0).length;
   chk('nothing this run made is left behind', left === 0, left + ' rows left');
 
+
+  // =====================================================================
+  console.log('');
+  console.log('  Undo: take a record back without losing the record');
+  // =====================================================================
+  /*
+    Delete was the only way to take a wrong entry back, and it is the
+    wrong tool for the ordinary mistake. Seven days recorded against the
+    wrong person leaves a balance that is wrong and a person who may
+    already have seen it on their Leave status card - and deleting the
+    row fixes the first and destroys any trace of the second.
+
+    An undone row counts towards nothing and stays in the ledger saying
+    who took it back. These assertions are about both halves: the figure
+    has to move, and the row has to still be there.
+  */
+  const UMARK = 'UNDO-TEST';
+ const upeople=(await api('GET','/api/leave/people')).body.people;
+ const uwho=upeople[0];
+ const bal = async () =>{const s=await api('GET','/api/leave/person/'+uwho.employee_id+'?year=2027');
+   return s.body.position.lines.filter(l=>l.key==='CL')[0];};
+
+ const before=await bal();
+ const uadd=await api('POST','/api/leave/add',{employeeId:uwho.employee_id,
+   dateFrom:'2027-05-10',leaveType:'CL',qty:3,status:'Approved',remarks:UMARK});
+ const id=uadd.body.ids[0];
+ const spent=await bal();
+ chk('a recorded row spends the allowance', spent.spent-before.spent===3, before.spent+' -> '+spent.spent);
+
+ const un=await api('POST','/api/leave/undo',{id:id});
+ chk('UNDO ANSWERS', un.status===200&&un.body.ok, JSON.stringify(un.body).slice(0,110));
+ const after=await bal();
+ chk('  AND THE BALANCE GOES BACK', after.spent===before.spent, before.spent+' vs '+after.spent);
+
+ let urows=(await api('GET','/api/leave/rows?year=2027')).body.rows;
+ const row=urows.filter(r=>r.id===id)[0];
+ chk('  THE ROW IS STILL IN THE LEDGER', !!row, row?'yes':'gone');
+ chk('  marked undone, with who did it',
+     row.undone && row.undone.by===can[0].employee_id, JSON.stringify(row.undone));
+
+ const mon=(await api('GET','/api/leave/summary?year=2027')).body;
+ chk('  AND OUT OF THE MONTH CHART', mon.months[4].CL===0, 'May CL = '+mon.months[4].CL);
+
+ const twice=await api('POST','/api/leave/undo',{id:id});
+ chk('UNDOING IT TWICE DOES NOTHING', twice.status===400&&/already/.test(twice.body.error||''),
+     JSON.stringify(twice.body).slice(0,110));
+
+ const back=await api('POST','/api/leave/undo',{id:id,restore:true});
+ /*
+   THE ROW, NOT THE REPLY. The first version of this read only what the
+   server said, and the sweep showed why that is not enough: an UPDATE
+   that changes no columns still matches the row, so it still answers
+   ok with changed:1 and undone:false. The claim is that the mark is
+   gone, so the mark is what gets looked at.
+ */
+ const backRow = ((await api('GET','/api/leave/rows?year=2027')).body.rows
+   .filter(r=>r.id===id)[0]) || {};
+ chk('RESTORE PUTS IT BACK', back.status===200&&back.body.ok&&
+     back.body.undone===false&&backRow.undone===null,
+     JSON.stringify(back.body).slice(0,90)+' row.undone='+JSON.stringify(backRow.undone));
+ const re=await bal();
+ chk('  and it counts again', re.spent-before.spent===3, before.spent+' -> '+re.spent);
+
+ if(not.length){
+  const outTok=auth.signToken(not[0].employee_id,not[0].role);
+  const deny=await api('POST','/api/leave/undo',{id:id},outTok);
+  chk('SOMEBODY WITHOUT LEAVE ACCESS CANNOT UNDO', deny.status===403, 'answered '+deny.status);
+ }
+
+ // batch
+ const ubulk=await api('POST','/api/leave/add',{employeeId:'*',dateFrom:'2027-05-11',
+   leaveType:'CL',qty:1,status:'Approved',remarks:UMARK+' bulk'});
+ const sumB=(await api('GET','/api/leave/summary?year=2027')).body;
+ const unB=await api('POST','/api/leave/undo',{batch:ubulk.body.batch});
+ chk('A WHOLE BATCH UNDOES IN ONE PRESS', unB.body.changed===ubulk.body.written,
+     unB.body.changed+' of '+ubulk.body.written);
+ const sumA=(await api('GET','/api/leave/summary?year=2027')).body;
+ const cl=a=>a.allowances.filter(x=>x.key==='CL')[0].spent;
+ chk('  and every one of those balances goes back',
+     cl(sumA)===cl(sumB)-ubulk.body.written, cl(sumB)+' -> '+cl(sumA));
+ urows=(await api('GET','/api/leave/rows?year=2027')).body.rows;
+ chk('  with all of them still listed',
+     urows.filter(r=>r.batch===ubulk.body.batch&&r.undone).length===ubulk.body.written);
+
+ for(const r of urows.filter(r=>String(r.remarks).indexOf(UMARK)===0)){
+   await api('POST','/api/leave/delete',{id:r.id});
+ }
+ const uleft=(await api('GET','/api/leave/rows?year=2027')).body.rows
+   .filter(r=>String(r.remarks).indexOf(UMARK)===0).length;
+ chk('nothing this run made is left behind', uleft===0, uleft+' rows');
+
   console.log('');
   console.log('  ' + (TOTAL - bad) + ' passed, ' + bad + ' failed');
   console.log('');

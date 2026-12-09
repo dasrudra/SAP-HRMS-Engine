@@ -134,6 +134,12 @@
     background: rgba(255, 255, 255, .16);
     border: 1px solid rgba(255, 255, 255, .26);
     background-size: cover; background-position: center;
+    /* the photograph is laid over the initials */
+    position: relative; overflow: hidden;
+  }
+  .lvs-face {
+    position: absolute; inset: 0;
+    width: 100%; height: 100%; object-fit: cover; display: block;
   }
   .lvs-who { min-width: 0; }
   .lvs-who b {
@@ -243,6 +249,11 @@
   }
   .lvs-clip:hover { background: #fbe3d1; border-color: #e3bb97; }
   .lvs-clip:disabled { opacity: .6; cursor: default; }
+  /* Present, and in no total. Struck through says that without needing
+     the tag to be read. */
+  .lvs-list li.lvs-undone .lvs-d,
+  .lvs-list li.lvs-undone .lvs-ty,
+  .lvs-list li.lvs-undone .lvs-q { text-decoration: line-through; opacity: .62; }
   .lvs-clip svg { flex: none; }
   .lvs-list li .lvs-q { font-weight: 700; font-variant-numeric: tabular-nums; }
   .lvs-tag {
@@ -7798,19 +7809,32 @@
     fillLeaveYears(out.year, out.firstYear || out.year);
 
     /*
-      The directory photo if there is one, initials if there is not. Same
-      Drive address the team page draws from, so a photo that shows there
-      shows here.
+      THE PHOTOGRAPH FROM THIS MACHINE, NOT FROM DRIVE.
+
+      This used to build a drive.google.com thumbnail address out of
+      photoFileId, which is where the team page USED to get its faces.
+      db/23-team-photo.sql moved them into this database and
+      /api/team/photo/:id serves them, for the reason that note gives:
+      Drive rate-limits an unauthenticated page and hands back a login
+      screen instead of an image, so some of the faces appear and some
+      do not, differently on every reload. This card kept the old
+      address and has been drawing initials ever since.
+
+      Initials underneath, photograph over the top, and if it will not
+      load it removes itself. Whether there IS a photograph is a
+      question only the server can answer, and asking first would mean a
+      round trip before the card could be drawn.
     */
     const av = document.getElementById('lvsAv');
-    if (who.photoFileId) {
-      av.textContent = '';
-      av.style.backgroundImage =
-        'url("https://drive.google.com/thumbnail?id=' +
-        encodeURIComponent(who.photoFileId) + '&sz=w120")';
-    } else {
-      av.style.backgroundImage = '';
-      av.textContent = leaveInitials(who.name);
+    av.style.backgroundImage = '';
+    av.textContent = leaveInitials(who.name);
+    if (who.employeeId) {
+      const face = new Image();
+      face.alt = '';
+      face.className = 'lvs-face';
+      face.addEventListener('error', function () { face.remove(); });
+      face.src = '/api/team/photo/' + encodeURIComponent(who.employeeId);
+      av.appendChild(face);
     }
 
     let html =
@@ -7862,8 +7886,23 @@
     html += '<div class="lvs-list"><div class="lvs-list-h">Most recent</div>' +
       (recent.length
         ? '<ul>' + recent.map(function (r) {
-            const cls = r.status === 'Approved' ? 'g'
-                      : (r.status === 'Pending' ? 'a' : 'r');
+            /*
+              UNDONE OVERRIDES THE STATUS PILL. A row can be Approved and
+              undone at once - the leave was agreed, this entry of it was
+              a mistake somebody took back - and showing it as a green
+              APPROVED that is in no total is the one reading that would
+              send somebody to ask why their figures do not add up.
+            */
+            const cls = r.undone ? 'r'
+                      : (r.status === 'Approved' ? 'g'
+                      : (r.status === 'Pending' ? 'a' : 'r'));
+            if (r.undone) {
+              return '<li class="lvs-undone"><span class="lvs-d">' +
+                leaveDate(r.date_from) + '</span><span class="lvs-ty">' +
+                escapeHtml(r.typeName) + leaveClip(r) +
+                '</span><span class="lvs-q">' + leaveNum(r.qty) + '</span>' +
+                '<span class="lvs-tag r">UNDONE</span></li>';
+            }
             return '<li><span class="lvs-d">' + leaveDate(r.date_from) +
               '</span><span class="lvs-ty">' + escapeHtml(r.typeName) +
               leaveClip(r) +

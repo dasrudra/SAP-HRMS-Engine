@@ -581,7 +581,9 @@
       perMonth[k] = [0,0,0,0,0,0,0,0,0,0,0,0];
     });
     (state.boot.rows || []).forEach(function (r) {
-      if (r.status !== 'Approved') return;
+      /* the same rule as the balances and the month chart - leave.js
+         counts(). Undone rows are in the list and in no total. */
+      if (r.status !== 'Approved' || r.undone) return;
       if (!perMonth[r.leave_type]) return;
       const mi = Number(String(r.date_from).slice(5, 7)) - 1;
       if (mi >= 0 && mi <= 11) perMonth[r.leave_type][mi] += r.qty;
@@ -933,8 +935,23 @@
     const initials = (who.name || '?').split(/\s+/).filter(Boolean)
       .slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('');
 
+    /*
+      THE PHOTOGRAPH, WITH THE INITIALS UNDERNEATH IT.
+
+      Both are drawn, one on top of the other, rather than the page
+      choosing between them: whether there IS a photograph for somebody
+      is a question only the server can answer, and asking it first would
+      mean a round trip before the panel could be drawn at all.
+
+      So the initials go down, the <img> goes over them, and if it will
+      not load it removes itself and what was always behind it shows
+      through. No flicker, no second request, and a face appears the day
+      somebody's photograph is added without this page changing.
+    */
     html += '<div class="lv-id">' +
-      '<div class="lv-id-av">' + escapeHtml(initials || '?') + '</div>' +
+      '<div class="lv-id-av">' + escapeHtml(initials || '?') +
+        '<img data-face src="/api/team/photo/' +
+        encodeURIComponent(who.employeeId) + '" alt=""></div>' +
       '<div class="lv-id-who">' +
         '<div class="lv-id-nm">' + escapeHtml(who.name) + '</div>' +
         '<div class="lv-id-sub">' + escapeHtml(who.employeeId) +
@@ -1016,6 +1033,18 @@
       }).join('') + '</div>';
 
     document.getElementById('lvPanel').innerHTML = html;
+    /*
+      A face that will not load takes itself off, leaving the initials
+      that were drawn underneath it. Wired here rather than written as an
+      onerror attribute in the markup, because the panel is rebuilt on
+      every keystroke in the form and an inline handler would be parsed
+      out of a string each time.
+    */
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#lvPanel img[data-face]'),
+      function (img) {
+        img.addEventListener('error', function () { img.remove(); });
+      });
   }
 
 
@@ -1052,7 +1081,7 @@
       const first = g.kids[0];
       const open = !!state.openBatches[g.batch];
       const total = g.kids.reduce(function (s, x) { return s + x.qty; }, 0);
-      return '<tr class="lv-batch">' +
+      return '<tr class="lv-batch' + (first.undone ? ' is-undone' : '') + '">' +
         '<td class="lv-dates">' + dateCell(first) + '</td>' +
         '<td><button class="lv-open" type="button" data-open="' + g.batch +
           '" title="' + (open ? 'Collapse' : 'Show everybody in this batch') +
@@ -1065,16 +1094,20 @@
         '<td>' + statPill(first.status) + '</td>' +
         '<td>' + escapeHtml(first.remarks) +
           ' <span class="pill pill-admin">BATCH</span>' + clipChip(first) +
-          '</td>' +
-        '<td><button class="btn btn-sm" data-delbatch="' + g.batch +
+          undoneTag(first) + '</td>' +
+        '<td class="lv-acts">' + undoBtn({ batch: g.batch }, first) +
+          '<button class="btn btn-sm" data-delbatch="' + g.batch +
           '">Delete batch</button></td>' +
       '</tr>' +
       (open ? g.kids.map(function (k) {
-        return '<tr class="lv-kid"><td></td>' +
+        return '<tr class="lv-kid' + (k.undone ? ' is-undone' : '') +
+          '"><td></td>' +
           '<td style="padding-left:22px">' + escapeHtml(k.name) + '</td>' +
           '<td class="lv-muted">' + escapeHtml(k.typeName) + '</td>' +
-          '<td class="lv-num">' + num(k.qty) + '</td><td></td><td></td>' +
-          '<td><button class="btn btn-sm" data-del="' + k.id +
+          '<td class="lv-num">' + num(k.qty) + '</td><td></td>' +
+          '<td>' + undoneTag(k) + '</td>' +
+          '<td class="lv-acts">' + undoBtn({ id: k.id }, k) +
+          '<button class="btn btn-sm" data-del="' + k.id +
             '">Delete</button></td></tr>';
       }).join('') : '');
     }).join('');
@@ -1093,16 +1126,44 @@
   }
 
   function singleRow(r) {
-    return '<tr>' +
+    return '<tr' + (r.undone ? ' class="is-undone"' : '') + '>' +
       '<td class="lv-dates">' + dateCell(r) + '</td>' +
       '<td class="name">' + escapeHtml(r.name) + '</td>' +
       '<td>' + escapeHtml(r.typeName) + '</td>' +
       '<td class="lv-num">' + num(r.qty) + ' <span class="lv-muted" ' +
         'style="font-size:10px">' + escapeHtml(oneOf(r.unit)) + '</span></td>' +
       '<td>' + statPill(r.status) + '</td>' +
-      '<td>' + escapeHtml(r.remarks) + clipChip(r) + '</td>' +
-      '<td><button class="btn btn-sm" data-del="' + r.id + '">Delete</button></td>' +
+      '<td>' + escapeHtml(r.remarks) + clipChip(r) + undoneTag(r) + '</td>' +
+      '<td class="lv-acts">' + undoBtn({ id: r.id }, r) +
+        '<button class="btn btn-sm" data-del="' + r.id + '">Delete</button></td>' +
     '</tr>';
+  }
+
+  /**
+   * Undo, or Restore for a row that is already undone.
+   *
+   * ONE BUTTON THAT SWAPS, not two sitting side by side. A Restore button
+   * on a row that counts has nothing to restore, and a row that already
+   * says UNDONE does not need offering again - the pair would just be two
+   * chances to press the wrong one.
+   */
+  function undoBtn(what, r) {
+    const on = !!r.undone;
+    const key = what.batch !== undefined ? 'batch' : 'id';
+    return '<button class="btn btn-sm' + (on ? ' lv-redo' : '') +
+      '" data-undo="' + what[key] + '" data-undokind="' + key +
+      '" data-undoback="' + (on ? '1' : '0') + '" title="' +
+      (on ? 'Count this entry again'
+          : 'Take this entry back. It stays in the list and stops ' +
+            'counting towards any balance.') +
+      '">' + (on ? 'Restore' : 'Undo') + '</button> ';
+  }
+
+  /** What an undone row says about itself, in the remarks cell. */
+  function undoneTag(r) {
+    if (!r.undone) return '';
+    return ' <span class="lv-undone-tag">UNDONE' +
+      (r.undone.by ? ' BY ' + escapeHtml(r.undone.by) : '') + '</span>';
   }
 
   /**
@@ -1329,6 +1390,31 @@
     }
   }
 
+  /**
+   * Undo a row or a batch, or put it back.
+   *
+   * ASKED FOR ON THE WAY OUT, NOT ON THE WAY BACK. Undo changes
+   * somebody's balance, and on a batch it changes thirty-six of them, so
+   * it is worth one question. Restore only ever puts back a figure that
+   * was there an hour ago, so it is not.
+   */
+  async function undoRow(body, back, isBatch) {
+    if (!back) {
+      const what = isBatch
+        ? 'Undo this entry for everybody in the batch?'
+        : 'Undo this entry?';
+      if (!window.confirm(what + '\n\nIt stays in the list, marked undone ' +
+          'with your ID, and stops counting towards any balance.')) return;
+    }
+    try {
+      const out = await post('/api/leave/undo', body);
+      await refresh();
+      easShell.say(out.message);
+    } catch (err) {
+      easShell.say('Not done. ' + err.message);
+    }
+  }
+
   async function removeOne(body, confirmWith) {
     if (confirmWith && !window.confirm(confirmWith)) return;
     try {
@@ -1448,6 +1534,21 @@
     const clip = e.target.closest('[data-file]');
     if (clip) {
       openFile(clip.getAttribute('data-file'), clip);
+      return;
+    }
+    /*
+      UNDO BEFORE DELETE, for the same reason the paper-clip is before
+      both. [data-del] is a prefix of nothing here, but the two buttons
+      sit against each other in one cell, and the order a reader finds
+      them in this function should be the order of least harm.
+    */
+    const un = e.target.closest('[data-undo]');
+    if (un) {
+      const kind = un.getAttribute('data-undokind');
+      const back = un.getAttribute('data-undoback') === '1';
+      const body = { restore: back };
+      body[kind] = Number(un.getAttribute('data-undo'));
+      undoRow(body, back, kind === 'batch');
       return;
     }
     const one = e.target.closest('[data-del]');

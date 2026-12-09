@@ -230,12 +230,31 @@ function entitlement(person, key, year) {
  * is pressed, and it goes through exactly the same arithmetic as a stored
  * row rather than through a second copy of the rules that would drift.
  */
+/**
+ * Does this row move a balance?
+ *
+ * ONE ANSWER, IN ONE PLACE, because there were about to be three. The
+ * balances ask it here, the month chart asks it in leave-store.js and the
+ * counted-type strips ask it in the browser, and all three used to spell
+ * it out as `status !== 'Approved'`. Undone rows made that a rule with two
+ * halves, and a rule with two halves copied into three files is a rule
+ * that will shortly disagree with itself.
+ *
+ * Approved AND NOT UNDONE. A rejected row is a decision; an undone row is
+ * a typing mistake somebody took back. Neither spends anything, and both
+ * stay on the screen.
+ */
+function counts(row) {
+  return !!row && String(row.status) === 'Approved' && !row.undone;
+}
+
+
 function usage(rows, year, employeeId, extra) {
   const typed = { EL: 0, CL: 0, SL: 0, HD: 0, LA: 0, EE: 0, LWP: 0 };
 
   function take(row) {
     if (!row) return;
-    if (String(row.status) !== 'Approved') return;
+    if (!counts(row)) return;
     if (yearOf(row) !== year) return;
     if (employeeId && String(row.employee_id || row.emp) !== String(employeeId)) return;
     const key = String(row.leave_type || row.k || '');
@@ -462,6 +481,7 @@ module.exports = {
   nameOf: nameOf,
   shortOf: shortOf,
   isCounted: isCounted,
+  counts: counts,
   joinDate: joinDate,
   hasJoinDate: hasJoinDate,
   isActive: isActive,

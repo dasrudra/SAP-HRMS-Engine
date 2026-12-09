@@ -493,7 +493,37 @@ async function main() {
     if (m.type() !== 'error') return;
     if (/favicon|drive\.google/.test(text)) return;
     if (/status of 40[13]/.test(text)) return;
+    /*
+      A 404 IS WATCHED ON THE RESPONSE INSTEAD, because Chrome's console
+      text for one does not say WHICH address failed - it is the same
+      sentence for a missing stylesheet and a colleague with no
+      photograph on file. Forgiving it here would forgive both; the
+      listener below has the URL and can tell them apart.
+    */
+    if (/status of 404/.test(text)) return;
     noise.push(text);
+  });
+
+  /*
+    A MISSING PHOTOGRAPH IS AN ANSWER, NOT A FAULT.
+
+    The identity band asks /api/team/photo for whoever it is showing
+    without knowing whether there is one - the alternative is a round
+    trip before the panel can be drawn at all - and the <img> takes
+    itself off when the answer is no, leaving the initials that were
+    always underneath it. On a directory of test people that is a 404
+    every time the panel redraws.
+
+    Narrow on purpose, and stricter than what it replaces: every other
+    404 is recorded WITH ITS ADDRESS, so a stylesheet that stops being
+    served now names itself instead of adding one more anonymous line.
+  */
+  page.on('response', function (res) {
+    if (res.status() !== 404) return;
+    const url = res.url();
+    if (/\/api\/team\/photo\//.test(url)) return;
+    if (/favicon/.test(url)) return;
+    noise.push('404 ' + url);
   });
 
   let year = 0;
