@@ -155,9 +155,6 @@ function readScreen() {
     const el = document.querySelector(sel);
     return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
   };
-  const rows = Array.prototype.slice.call(
-    document.querySelectorAll('#lvPeople tbody tr'));
-
   return {
     year: (document.getElementById('lvYear') || {}).value || '',
     summaryTitle: txt('#lvSumTitle'),
@@ -193,21 +190,42 @@ function readScreen() {
         return c.querySelector('.lv-count-l').textContent.trim() + '=' +
                c.querySelector('.lv-count-n').textContent.replace(/\s+/g, ' ').trim();
       }),
-    peopleCols: document.querySelectorAll('#lvPeople thead th').length,
-    peopleRows: rows.length,
-    peopleCells: rows.map(function (tr) {
-      return Array.prototype.slice.call(tr.children)
-        .map(function (td) { return td.textContent.trim(); });
-    }),
-    foot: Array.prototype.slice.call(
-        document.querySelectorAll('#lvPeople tfoot td'))
-      .map(function (td) { return td.textContent.trim(); }),
+    /*
+      THE IDENTITY BAND ON THE PANEL.
+
+      It replaces the employee-wise table that used to sit above the form -
+      sixteen columns of every person's allowance, used and left, which was
+      the workbook's Annual Summary sheet reproduced whole. It was removed
+      on request, because this panel answers the same question one person
+      at a time and spells the half-day spill out instead of leaving three
+      columns to be subtracted in your head.
+
+      The table's assertions move here rather than disappearing: the three
+      figures still have to balance, and they still have to agree with the
+      meters underneath them.
+    */
+    idName: txt('.lv-id-nm'),
+    idSub: txt('.lv-id-sub'),
+    figs: Array.prototype.slice.call(document.querySelectorAll('.lv-fig'))
+      .map(function (f) {
+        return {
+          label: f.querySelector('span').textContent.trim(),
+          n: Number(f.querySelector('b').textContent.replace(/[^\d.-]/g, '')),
+          neg: f.classList.contains('is-neg')
+        };
+      }),
     ledgerRows: document.querySelectorAll('#lvLedger tbody tr').length,
     batchRows: document.querySelectorAll('tr.lv-batch').length,
     kidRows: document.querySelectorAll('tr.lv-kid').length,
     ledgerCount: txt('#lvCount'),
     panelTitle: txt('#lvPanelTitle'),
     panelFollow: txt('#lvFollow'),
+    /* what the picker in the card heading currently says */
+    panelPick: (function () {
+      const sel = document.getElementById('lvFilter');
+      if (!sel || sel.selectedIndex < 0) return '';
+      return (sel.options[sel.selectedIndex].textContent || '').trim();
+    })(),
     meters: Array.prototype.slice.call(document.querySelectorAll('.lv-meter'))
       .map(function (m) {
         return {
@@ -660,54 +678,81 @@ async function main() {
 
     // =====================================================================
     console.log('');
-    console.log('  The employee table is the Annual Summary sheet');
+    console.log('  The identity band carries the Annual Summary figures');
     // =====================================================================
-    check('SIXTEEN COLUMNS - the workbook\'s fifteen, plus standing',
-          s0.peopleCols === 16, String(s0.peopleCols));
-    check('  with a row per person on the directory',
-          s0.peopleRows > 0, String(s0.peopleRows));
-
     /*
-      THE ASSERTION THE TABLE EXISTS FOR. It printed each type's ROW TOTAL
-      as "taken" once, so anybody whose half-days had spilled showed
-      allowed 10, taken 9, left 0. Three numbers that do not add up, on a
-      table whose whole job is to add up.
+      THE EMPLOYEE-WISE TABLE IS GONE, ON REQUEST. It was the workbook's
+      Annual Summary sheet printed for all 36 people at once, sitting
+      directly above a panel that answers the same question one person at
+      a time and in more detail. Its assertions did not go with it: every
+      one of them is about arithmetic that still has to hold, so they are
+      made here instead, on the band at the top of the panel.
     */
-    const unbalanced = [];
-    s0.peopleCells.forEach(function (c) {
-      if (c.length < 16) return;
-      const n = function (i) { return Number(String(c[i]).replace(/[^\d.-]/g, '')); };
-      [[3, 4, 5, 'earned'], [6, 7, 8, 'casual'], [9, 10, 11, 'sick'],
-       [12, 13, 14, 'total']].forEach(function (set) {
-        if (!near(n(set[0]) - n(set[1]), n(set[2]))) {
-          unbalanced.push(c[1] + ' ' + set[3] + ': ' + n(set[0]) + ' - ' +
-                          n(set[1]) + ' != ' + n(set[2]));
-        }
-      });
-      if (!near(n(3) + n(6) + n(9), n(12))) unbalanced.push(c[1] + ' total allowed');
-      if (!near(n(5) + n(8) + n(11), n(14))) unbalanced.push(c[1] + ' total left');
+    check('THE BAND NAMES THE PERSON THE PANEL IS SHOWING',
+          s0.idName.length > 0 && s0.idName === s0.panelPick,
+          'band "' + s0.idName + '" vs picker "' + s0.panelPick + '"');
+    /*
+      THE YEAR AS ITS OWN FIELD, not anywhere in the line.
+
+      The first version of this asked whether the year appeared in the
+      sub-line at all, and the sub-line ends with the joining date - so
+      "20990005 . ABAP . joined 2027-09-01" satisfied a test for "2027"
+      with the year field deleted. Taking the line apart on its separator
+      and looking for a field that IS the year cannot be fooled that way.
+    */
+    const subParts = s0.idSub.split(/\s*\u00b7\s*/).map(function (x) {
+      return x.trim();
     });
+    check('  and carries their employee id and the year, each as its own field',
+          subParts.some(function (x) { return /^\d{8}$/.test(x); }) &&
+          subParts.indexOf(String(year)) !== -1,
+          JSON.stringify(subParts));
+
+    const figOf = function (label) {
+      const hit = s0.figs.filter(function (f) { return f.label === label; })[0];
+      return hit ? hit.n : NaN;
+    };
+    check('THREE FIGURES: days left, used, allowance',
+          s0.figs.length === 3 &&
+          !isNaN(figOf('days left')) && !isNaN(figOf('used')) &&
+          !isNaN(figOf('allowance')),
+          JSON.stringify(s0.figs));
+
     /*
-      AND THERE HAVE TO BE ROWS. "None of them is wrong" is true of an
-      empty table, and this is the assertion the whole table exists for -
-      it must not be satisfiable by the table not being drawn.
+      THE ASSERTION THE TABLE EXISTED FOR. It printed each type's ROW
+      TOTAL as "taken" once, so anybody whose half-days had spilled showed
+      allowed 10, taken 9, left 0 - three numbers that do not add up on a
+      thing whose whole job is to add up. The same subtraction is on
+      screen here, so the same check is made here.
     */
-    check('EVERY ROW BALANCES: allowed - used = left, and the types add to the total',
-          s0.peopleRows > 0 && unbalanced.length === 0,
-          s0.peopleRows === 0 ? 'no rows to check'
-                              : unbalanced.slice(0, 3).join(' / '));
-
-    check('  and the totals row balances too',
-          s0.foot.length >= 14 &&
-          near(Number(s0.foot[1]) - Number(s0.foot[2]), Number(s0.foot[3])) &&
-          near(Number(s0.foot[10]) - Number(s0.foot[11]), Number(s0.foot[12])),
-          JSON.stringify(s0.foot));
+    check('THEY BALANCE: allowance - used = days left',
+          near(figOf('allowance') - figOf('used'), figOf('days left')),
+          figOf('allowance') + ' - ' + figOf('used') + ' != ' +
+          figOf('days left'));
 
     /*
-      THE HEADS AND THE BUTTONS, both. Counting buttons alone could not
-      tell a missing data-report from a missing wiring call, and
-      wireReportButtons sweeps the whole document - so removing one of the
-      two calls to it changes nothing and the count stays right.
+      AND THEY AGREE WITH THE METERS BENEATH THEM. The band is a separate
+      sum over the same lines, so a fault in either one shows up as a
+      disagreement. Guarded on there being meters at all: "the three
+      totals match the sum of no meters" is satisfied by 0 === 0.
+    */
+    const meterSum = s0.meters.reduce(function (a, m) {
+      return { allowed: a.allowed + Number(m.of),
+               left: a.left + Number(String(m.left).replace(/[^\d.-]/g, '')) };
+    }, { allowed: 0, left: 0 });
+    check('  and the meters add up to them',
+          s0.meters.length === 3 &&
+          near(meterSum.allowed, figOf('allowance')) &&
+          near(meterSum.left, figOf('days left')),
+          s0.meters.length + ' meters, ' + JSON.stringify(meterSum) +
+          ' vs ' + JSON.stringify(s0.figs));
+
+    /*
+      THE HEAD AND THE BUTTON. Counting buttons alone could not tell a
+      missing data-report from a missing wiring call. There is one table
+      left on the screen, so there is one of each - and the count has to
+      come down with the table, or a silently un-wired ledger would still
+      pass a count of two.
     */
     const reportable = await page.evaluate(function () {
       return {
@@ -721,12 +766,14 @@ async function main() {
           '.card-head[data-report="lvLedger"] .report-btn')
       };
     });
-    check('BOTH TABLES OFFER A DOWNLOAD',
-          reportable.buttons === 2, String(reportable.buttons) + ' report buttons');
-    check('  the employee table has one',
-          reportable.onPeople, JSON.stringify(reportable.heads));
-    check('  and so does the ledger',
+    check('THE ONE TABLE LEFT OFFERS A DOWNLOAD',
+          reportable.buttons === 1, String(reportable.buttons) + ' report buttons');
+    check('  it is the ledger',
           reportable.onLedger, JSON.stringify(reportable.heads));
+    check('  and nothing is still wired to the table that was removed',
+          !reportable.onPeople &&
+          reportable.heads.indexOf('lvPeople') === -1,
+          JSON.stringify(reportable.heads));
 
     // =====================================================================
     console.log('');
@@ -1054,11 +1101,27 @@ async function main() {
       check('  with the panel saying how much of it did',
             earned && /From half-days/i.test(earned.brk), earned ? earned.brk : '');
 
-      const table = spilled.peopleCells
-        .filter(function (c) { return c[0] === p.employee_id; })[0];
-      check('  and the employee table agrees with the meter',
-            table && near(Number(table[5]), Number(earned.left)),
-            table ? ('table ' + table[5] + ' vs meter ' + earned.left) : '(no row)');
+      /*
+        AND THE BAND AT THE TOP AGREES WITH THE METERS BELOW IT. This used
+        to compare the meter against the employee-wise table, which was a
+        second rendering of the same arithmetic. The table is gone; the
+        band is the second rendering now, and it is the one the eye lands
+        on first, so it is the one that must not be a day out.
+      */
+      const bandLeft = spilled.figs
+        .filter(function (f) { return f.label === 'days left'; })[0];
+      const metersLeft = spilled.meters.reduce(function (a, m) {
+        return a + Number(String(m.left).replace(/[^\d.-]/g, ''));
+      }, 0);
+      check('  and the band at the top agrees with the meters',
+            bandLeft && spilled.meters.length === 3 &&
+            near(bandLeft.n, metersLeft),
+            bandLeft ? ('band ' + bandLeft.n + ' vs meters ' + metersLeft +
+                        ' over ' + spilled.meters.length + ' meters')
+                     : '(no band)');
+      check('  and it is showing the person the filter was pointed at',
+            spilled.idSub.indexOf(p.employee_id) !== -1,
+            spilled.idName + ' / ' + spilled.idSub);
     }
 
     // =====================================================================

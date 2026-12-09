@@ -2879,11 +2879,15 @@ app.get('/api/leave/me', requireAuth, async function (req, res) {
         something: the fix is an HR one, not theirs.
       */
       return res.json({ ok: true, year: year, known: false,
+        firstYear: leave.FIRST_YEAR,
         message: 'There is no directory entry for this account yet, so ' +
                  'there is no leave record to show.' });
     }
 
     res.json({ ok: true, year: year, known: true,
+               /* so the card's year picker offers the years the record can
+                  actually hold, rather than guessing from the one it got */
+               firstYear: leave.FIRST_YEAR,
                person: mine.person, position: mine.position, rows: mine.rows,
                limits: leave.LIMIT, types: leave.TYPES });
   } catch (err) {

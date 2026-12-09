@@ -310,20 +310,66 @@ async function main() {
           return e.kind === 'item' && e.view === 'kpi1';
         }), JSON.stringify(original.slice(0, 2)));
 
+  /*
+    NOTHING WAS LOST OR REORDERED - AND SCREENS THIS SYSTEM ADDS ARE
+    ALLOWED, BY NAME.
+
+    This used to compare the two lists as strings, which was exactly right
+    while the new sidebar was a port of the old one and nothing else. The
+    Annual Leave screen has no counterpart in the Apps Script sidebar, so
+    a straight comparison now fails for the one reason that is not a
+    fault, and would go on failing for every screen added after it.
+
+    What still has to hold is that the ORIGINAL list appears inside the
+    ported one in the original order - a subsequence. A dropped item, a
+    renamed item or two items swapped all break that.
+
+    The additions are not waved through: they are collected and compared
+    against a list written out here. A screen that turns up in the sidebar
+    without somebody adding it to that list is as loud a failure as a
+    screen going missing, which is the point - this file exists to stop
+    the sidebar drifting away from the one people used for four years.
+  */
+  const navKey = function (e) { return e.kind + ':' + (e.view || e.label); };
+
+  const at = [];              /* where each original entry landed, in order */
+  let from = 0;
+  original.forEach(function (was) {
+    let hit = -1;
+    for (let j = from; j < ported.length; j++) {
+      if (navKey(ported[j]) === navKey(was)) { hit = j; break; }
+    }
+    at.push(hit);
+    if (hit >= 0) from = hit + 1;
+  });
+
+  const missing = original.filter(function (was, i) { return at[i] < 0; })
+    .map(navKey);
+  const added = ported.filter(function (now, j) { return at.indexOf(j) === -1; })
+    .map(navKey);
+
   check('EVERY ITEM AND GROUP IS PORTED, IN THE ORIGINAL ORDER',
-        JSON.stringify(original.map(function (e) {
-          return e.kind + ':' + (e.view || e.label);
-        })) ===
-        JSON.stringify(ported.map(function (e) {
-          return e.kind + ':' + (e.view || e.label);
-        })),
+        original.length > 0 && missing.length === 0,
+        (missing.length ? 'missing or out of order: ' +
+                          JSON.stringify(missing) : '') +
         '\n    was:  ' + JSON.stringify(original.map(function (e) {
           return e.view || e.label; })) +
         '\n    now:  ' + JSON.stringify(ported.map(function (e) {
           return e.view || e.label; })));
 
+  /*
+    THE SCREENS THIS SYSTEM ADDED, LISTED. Annual Leave replaces
+    TVL-EAS_Annual_Leave_Dashboard.xlsx, which was a workbook beside the
+    Apps Script app rather than part of it, so it is new to the sidebar
+    and not a port of anything in it.
+  */
+  check('  and the only additions are the ones named here',
+        JSON.stringify(added) ===
+        JSON.stringify(['group:People', 'item:leave']),
+        JSON.stringify(added));
+
   original.forEach(function (was, i) {
-    const now = ported[i] || {};
+    const now = (at[i] >= 0 ? ported[at[i]] : null) || {};
     if (was.kind === 'group') {
       check('the "' + was.label + '" group label and its role gate',
             now.label === was.label && now.gate === was.gate,
@@ -691,12 +737,58 @@ async function main() {
         nav.filter(function (e) { return e.soon; }).length === 0,
         JSON.stringify(nav.filter(function (e) { return e.soon; })
                           .map(function (e) { return e.view + ': ' + e.title; })));
-  check('and every one of them is enabled and showing',
-        nav.filter(function (e) { return e.kind === 'item'; })
-           .every(function (e) { return e.showing; }),
-        JSON.stringify(nav.filter(function (e) {
-          return e.kind === 'item' && !e.showing; })
-          .map(function (e) { return e.view; })));
+  /*
+    EVERY ITEM IS SHOWING FOR A MASTER - EXCEPT ANNUAL LEAVE.
+
+    Annual Leave is not gated on a role. It is gated on account.leave_access,
+    a per-account tick the Accounts screen sets, because two named people
+    record leave and being a MASTER is not the same question. The token
+    this file signs is for TEST-SHELL-master, an employee id that is not in
+    the account table at all, so the honest answer for it is no - and the
+    item staying hidden is the gate working, not the sidebar failing.
+
+    So the exemption is named rather than letting .every() quietly go on
+    passing, and both directions are driven below: hidden without the tick,
+    shown with it.
+  */
+  const hiddenItems = nav.filter(function (e) {
+    return e.kind === 'item' && !e.showing;
+  }).map(function (e) { return e.view; });
+  check('and every one of them is enabled and showing, bar Annual Leave',
+        JSON.stringify(hiddenItems) === JSON.stringify(['leave']),
+        JSON.stringify(hiddenItems));
+
+  /*
+    AND THE OTHER DIRECTION, which is what makes the line above mean
+    anything: "leave is hidden" passes just as well for an item that is
+    broken and never appears for anybody. Signed in as an account that
+    really does hold leave_access, the item has to be there.
+  */
+  const withLeave = await db.query(
+    'SELECT employee_id, role FROM account WHERE leave_access LIMIT 1');
+  if (!withLeave.length) {
+    console.log('    - skipped: no account on this database holds ' +
+                'leave_access, so the other direction cannot be driven');
+  } else {
+    const tok = signToken(withLeave[0].employee_id, withLeave[0].role);
+    await p.goto(BASE + '/uploads.html');
+    await p.evaluate(function (t) {
+      sessionStorage.setItem('easToken', t);
+    }, tok);
+    await p.goto(BASE + '/uploads.html');
+    await p.waitForSelector('#page:not([hidden])', { timeout: 20000 });
+    /* the gate is a fetch, so it lands a moment after the sidebar does */
+    await p.waitForTimeout(1200);
+    check('AND ANNUAL LEAVE APPEARS FOR AN ACCOUNT THAT HOLDS THE TICK',
+          await p.evaluate(function () {
+            const el = document.querySelector('.nav-item[data-view="leave"]');
+            return !!el && !el.hidden;
+          }),
+          'signed in as ' + withLeave[0].role);
+    /* back to the MASTER the rest of this section is written against */
+    await open(p, 'uploads.html', 'MASTER');
+    nav = await navOnScreen(p);
+  }
   check('HOME IS FIRST, because it is the front door and the portal is ' +
         'where people land after signing in',
         shown(nav)[0] === 'home', JSON.stringify(shown(nav).slice(0, 2)));
@@ -1270,10 +1362,18 @@ async function main() {
 
     Narrow on purpose: this forgives 401 on that one path. A 404 there -
     the route gone - still fails, which is what this check is for.
+
+    AND THE SAME FOR /api/leave/can, for the same reason. The shell asks
+    it on every page to decide whether to unhide the Annual Leave item,
+    and the tokens this file signs are for employee ids that are not in
+    the account table, so 401 is the correct answer and the item correctly
+    stays hidden. Narrow in the same way: a 404 on that path means the
+    route is gone and still fails.
   */
   const unexpected = badRequests.filter(function (r) {
     return !/cdnjs\.cloudflare\.com/.test(r) &&
-           !/^401 .*\/api\/presence\/tick$/.test(r);
+           !/^401 .*\/api\/presence\/tick$/.test(r) &&
+           !/^401 .*\/api\/leave\/can$/.test(r);
   });
   check('every file the shell asked for was served',
         unexpected.length === 0, unexpected.slice(0, 4).join(' | '));

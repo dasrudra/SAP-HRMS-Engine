@@ -59,6 +59,18 @@
   .lv-graph { grid-template-columns: minmax(0, 1fr); }
 }
 
+/*
+  CARD BODIES.
+
+  app.css styles .card and .card-head but has no .card-body, because every
+  other screen puts a table straight under the head and a table should run
+  to the card's edge. This screen puts bars, meters and a form in there,
+  and those were sitting flush against the border with nothing to breathe
+  in. The one card that does hold a bare table - the ledger - keeps
+  padding:0 inline.
+*/
+.card-body { padding: 15px 18px; }
+
 .lv-sec {
   font-size: 10px; font-weight: 700; letter-spacing: .09em;
   text-transform: uppercase; color: var(--text-mut); margin-bottom: 11px;
@@ -71,6 +83,9 @@
    emptiest, which a percentage alone would hide. */
 .lv-cap { margin-bottom: 15px; }
 .lv-cap:last-child { margin-bottom: 0; }
+/* The heading and the bar share one wrapper so the figure ends where the
+   bar ends; the wrapper carries the proportional width. */
+.lv-cap-in { min-width: 230px; max-width: 100%; }
 .lv-cap-h {
   display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px;
 }
@@ -130,28 +145,36 @@
 /* A year of months, as twelve bars no taller than a line of text. It is
    there to answer "when", not "how many" - the number above it does that. */
 .lv-spark {
-  display: flex; align-items: flex-end; gap: 2px; height: 22px; margin-top: 9px;
+  display: flex; align-items: flex-end; gap: 2px; height: 20px; margin-top: 10px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 1px;
 }
-.lv-spark span { flex: 1; border-radius: 1px; min-height: 1px; }
-.lv-spark-f { font-size: 9.5px; color: var(--text-mut); margin-top: 4px; }
+.lv-spark span {
+  flex: 1; border-radius: 1.5px 1.5px 0 0; min-height: 3px;
+  background: var(--border-str);
+}
+.lv-spark span.is-on { background: var(--navy-500); }
+.lv-spark-f {
+  font-size: 9.5px; color: var(--text-mut); margin-top: 5px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.lv-scale-note { margin: 9px 0 0; max-width: 46ch; }
 
 
 /* =========================================================================
    RECORD, LEDGER, AND THE PANEL
    ========================================================================= */
-.lv-split {
-  display: grid; gap: 14px;
-  grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
-  align-items: start;
-}
 @media (max-width: 1040px) {
-  .lv-split { grid-template-columns: minmax(0, 1fr); }
-}
+  }
 
 /* ---- the entry form ---- */
 .lv-entry {
   display: grid; gap: 10px;
-  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  /* 132px, not 118px: a date input has to hold "mm/dd/yyyy" AND the
+     browser's own calendar button, and at 118px Chrome clipped the
+     placeholder to "mm/dd/yyy". */
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
   align-items: end;
 }
 .lv-fld { min-width: 0; }
@@ -164,6 +187,12 @@
 }
 .lv-fld select, .lv-fld input { width: 100%; }
 .lv-wide { grid-column: span 2; }
+/* The second row: remarks to the width of the form, the button at its end. */
+.lv-rem { grid-column: 1 / -2; }
+.lv-go  { grid-column: -2 / -1; }
+@media (max-width: 720px) {
+  .lv-rem, .lv-go { grid-column: 1 / -1; }
+}
 
 /*
   ALL EMPLOYEES LOOKS DIFFERENT FROM ONE EMPLOYEE, because the button
@@ -234,7 +263,7 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
 }
 
 /* ---- the individual panel ---- */
-.lv-panel-sel { margin-left: auto; max-width: 184px; }
+.lv-panel-sel { margin-left: 10px; max-width: 184px; }
 
 .lv-meter {
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
@@ -280,10 +309,83 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
   text-transform: uppercase; color: var(--text-mut);
 }
 
-.lv-follow { margin-bottom: 10px; }
+/* It lives in the card heading now, between the title and the picker. */
+#lvFollow { margin-left: auto; }
+/* The card heading is uppercase and widely tracked. That is right for a
+   title and wrong for a sentence, so the note resets both. */
+.lv-follow {
+  display: flex; align-items: center; gap: 7px;
+  text-transform: none; letter-spacing: normal; font-weight: 400;
+}
+.lv-follow .lv-tiny { font-size: 11px; color: var(--text-mut); }
 .lv-rowflex { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .lv-tiny { font-size: 10.5px; color: var(--text-dim); }
 .lv-muted { color: var(--text-mut); }
 .lv-num { text-align: right; font-variant-numeric: tabular-nums; }
 .lv-neg { color: var(--red-ink); font-weight: 700; }
 .lv-scroll { max-height: 360px; overflow-y: auto; }
+
+
+/* =========================================================================
+   THE PANEL AT FULL WIDTH
+   =========================================================================
+   It used to be a narrow column beside the form, where three meters
+   stacked down it read fine. Full width leaves them as three short bars in
+   a tall empty card, so they go across - and the figure somebody came for
+   goes above them, big enough to read from a step back.
+*/
+/* Who this is, then the three figures, on one band. The panel is now a
+   full-width card and the dropdown in its heading is the only other place
+   the name appears - which is not enough when a screenshot of this card is
+   what gets pasted into a message. */
+.lv-id {
+  display: flex; align-items: center; gap: 13px; flex-wrap: wrap;
+  padding: 11px 13px; margin-bottom: 13px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: linear-gradient(180deg, var(--blue-050), var(--surface));
+}
+.lv-id-av {
+  flex: none; width: 42px; height: 42px; border-radius: 11px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--navy-700); color: #fff;
+  font-size: 14.5px; font-weight: 700; letter-spacing: .02em;
+}
+.lv-id-who { min-width: 0; }
+.lv-id-nm {
+  font-size: 16px; font-weight: 700; letter-spacing: -.01em; color: var(--text);
+  line-height: 1.2;
+}
+.lv-id-sub {
+  font-size: 11px; color: var(--text-mut); margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.lv-id-sub i { font-style: normal; opacity: .55; }
+
+.lv-id-figs {
+  margin-left: auto; display: flex; align-items: flex-end; gap: 20px;
+}
+.lv-fig { text-align: right; }
+.lv-fig b {
+  display: block; font-size: 19px; font-weight: 700; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; line-height: 1.05; color: var(--text);
+}
+.lv-fig span {
+  font-size: 9.5px; font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-mut);
+}
+.lv-fig.is-big b { font-size: 34px; letter-spacing: -.045em; }
+.lv-fig.is-big.is-neg b { color: var(--red-ink); }
+@media (max-width: 640px) {
+  .lv-id-figs { margin-left: 0; width: 100%; justify-content: space-between; }
+}
+
+.lv-meters {
+  display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+.lv-meters .lv-meter { margin-bottom: 0; }
+
+.lv-chip-ct em {
+  display: block; font-style: normal; font-size: 9px;
+  color: var(--text-mut); margin-top: 1px;
+}

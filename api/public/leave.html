@@ -93,6 +93,12 @@
               <span><i style="background:var(--ty-sl)"></i>Sick</span>
               <span><i style="background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-str)"></i>Still available</span>
             </div>
+            <!-- Why the three bars are not the same length. Without this
+                 line the shared scale reads as a rendering fault. -->
+            <p class="lv-tiny lv-scale-note">
+              Bar length is the size of the pool, so the three can be
+              compared against each other as well as against themselves.
+            </p>
           </div>
           <div>
             <div class="lv-sec">Days taken, month by month</div>
@@ -107,140 +113,113 @@
     </div>
 
     <!-- ===================================================================
-         2. EVERY EMPLOYEE, WHICH IS THE Annual Summary SHEET
+         2. RECORD, 3. INDIVIDUAL STATUS, 4. THE LEDGER
          ===================================================================
-         The workbook's Annual Summary is 36 rows by 15 columns: id, name,
-         module, then allowance / taken / balance for each of the three
-         types, then the three totals. Same columns, same order, and a
-         download button so it leaves here as the spreadsheet it was.
+         ONE COLUMN, IN THE ORDER THE WORK HAPPENS: read the summary, record
+         the row, check the person it went to, then look down the list.
+
+         The employee-wise table that used to sit above this is gone. It was
+         the workbook's Annual Summary sheet reproduced for all 36 people at
+         once, and the Individual status panel answers the same question
+         better - one person, in full, with the half-day arithmetic spelled
+         out instead of implied by three columns that have to be subtracted
+         in your head.
+
+         The side-by-side split is gone with it. The form and the panel were
+         sharing a row and both were cramped; full width gives the form its
+         fields on one line and the panel room for the meters.
     -->
+
     <div class="card">
-      <div class="card-head" data-report="lvPeople">
-        Employee-wise balances
-        <span class="head-note" id="lvPeopleNote"></span>
+      <div class="card-head">
+        Record a leave
+        <span class="head-note">the form stays open</span>
       </div>
-      <div class="card-body" style="padding:0">
-        <div class="table-wrap lv-scroll">
-          <table id="lvPeople">
-            <thead>
-              <tr>
-                <th>ID</th><th>Employee</th><th>Module</th>
-                <th class="lv-num">Earned<br><span class="lv-muted">allowed</span></th>
-                <th class="lv-num">Earned<br><span class="lv-muted">used</span></th>
-                <th class="lv-num">Earned<br><span class="lv-muted">left</span></th>
-                <th class="lv-num">Casual<br><span class="lv-muted">allowed</span></th>
-                <th class="lv-num">Casual<br><span class="lv-muted">used</span></th>
-                <th class="lv-num">Casual<br><span class="lv-muted">left</span></th>
-                <th class="lv-num">Sick<br><span class="lv-muted">allowed</span></th>
-                <th class="lv-num">Sick<br><span class="lv-muted">used</span></th>
-                <th class="lv-num">Sick<br><span class="lv-muted">left</span></th>
-                <th class="lv-num">Total<br><span class="lv-muted">allowed</span></th>
-                <th class="lv-num">Total<br><span class="lv-muted">used</span></th>
-                <th class="lv-num">Total<br><span class="lv-muted">left</span></th>
-                <th>Standing</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-            <tfoot></tfoot>
-          </table>
+      <div class="card-body">
+        <div class="lv-entry">
+          <div class="lv-fld lv-wide">
+            <label for="lvEmp">Employee</label>
+            <select class="select" id="lvEmp"></select>
+          </div>
+          <div class="lv-fld">
+            <label for="lvFrom">Date from</label>
+            <input class="select" id="lvFrom" type="date">
+          </div>
+          <div class="lv-fld">
+            <label for="lvTo">to <span class="lv-opt">(optional)</span></label>
+            <input class="select" id="lvTo" type="date">
+          </div>
+          <div class="lv-fld lv-wide">
+            <label for="lvType">Leave type</label>
+            <select class="select" id="lvType"></select>
+          </div>
+          <div class="lv-fld">
+            <label for="lvQty" id="lvQtyLab">Days</label>
+            <input class="select" id="lvQty" type="number" step="0.5" min="0.5" value="1">
+          </div>
+          <div class="lv-fld">
+            <label for="lvStat">Status</label>
+            <select class="select" id="lvStat">
+              <option>Approved</option>
+              <option>Pending</option>
+              <option>Rejected</option>
+            </select>
+          </div>
+          <!-- Remarks takes the whole of the second row except the last
+               column, where the button sits. The button used to follow the
+               field at its natural width and leave half a row of white
+               space behind it. -->
+          <div class="lv-fld lv-rem">
+            <label for="lvRem">Remarks</label>
+            <input class="select" id="lvRem" type="text" placeholder="optional">
+          </div>
+          <div class="lv-go">
+            <button class="btn btn-primary" id="lvAdd" style="width:100%">Add row</button>
+          </div>
         </div>
+        <div id="lvNote"></div>
+        <!--
+          THE BULK PREVIEW GOES HERE, under the form, and NOT in place
+          of the panel on the right. It is about the row being typed, so
+          it belongs beside the row being typed - and the individual
+          status is wanted at the same time, not instead.
+        -->
+        <div id="lvPreview"></div>
       </div>
     </div>
 
-    <!-- ===================================================================
-         3. RECORDING, THE LEDGER, AND THE PANEL
-         =================================================================== -->
-    <div class="lv-split">
-      <div>
-
-        <div class="card">
-          <div class="card-head">
-            Record a leave
-            <span class="head-note">the form stays open</span>
-          </div>
-          <div class="card-body">
-            <div class="lv-entry">
-              <div class="lv-fld lv-wide">
-                <label for="lvEmp">Employee</label>
-                <select class="select" id="lvEmp"></select>
-              </div>
-              <div class="lv-fld">
-                <label for="lvFrom">Date from</label>
-                <input class="select" id="lvFrom" type="date">
-              </div>
-              <div class="lv-fld">
-                <label for="lvTo">to <span class="lv-opt">(optional)</span></label>
-                <input class="select" id="lvTo" type="date">
-              </div>
-              <div class="lv-fld lv-wide">
-                <label for="lvType">Leave type</label>
-                <select class="select" id="lvType"></select>
-              </div>
-              <div class="lv-fld">
-                <label for="lvQty" id="lvQtyLab">Days</label>
-                <input class="select" id="lvQty" type="number" step="0.5" min="0.5" value="1">
-              </div>
-              <div class="lv-fld">
-                <label for="lvStat">Status</label>
-                <select class="select" id="lvStat">
-                  <option>Approved</option>
-                  <option>Pending</option>
-                  <option>Rejected</option>
-                </select>
-              </div>
-              <div class="lv-fld lv-wide">
-                <label for="lvRem">Remarks</label>
-                <input class="select" id="lvRem" type="text" placeholder="optional">
-              </div>
-              <div>
-                <button class="btn btn-primary" id="lvAdd" style="width:100%">Add row</button>
-              </div>
-            </div>
-            <div id="lvNote"></div>
-            <!--
-              THE BULK PREVIEW GOES HERE, under the form, and NOT in place
-              of the panel on the right. It is about the row being typed, so
-              it belongs beside the row being typed - and the individual
-              status is wanted at the same time, not instead.
-            -->
-            <div id="lvPreview"></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="card-head" data-report="lvLedger">
-            Leave transactions
-            <span class="head-note" id="lvCount"></span>
-          </div>
-          <div class="card-body" style="padding:0">
-            <div class="table-wrap lv-scroll">
-              <table id="lvLedger">
-                <thead>
-                  <tr>
-                    <th>Dates</th><th>Employee</th><th>Type</th>
-                    <th class="lv-num">Qty</th><th>Status</th>
-                    <th>Remarks</th><th>Action</th>
-                  </tr>
-                </thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
+    <div class="card">
+      <div class="card-head">
+        <span id="lvPanelTitle">Individual status</span>
+        <!-- Whether the panel is tracking the form or has been pointed
+             somewhere else belongs next to the picker that points it, not
+             as a loose grey line above the figures. -->
+        <div id="lvFollow"></div>
+        <select class="select lv-panel-sel" id="lvFilter"
+                aria-label="Show the status of"></select>
       </div>
+      <div class="card-body">
+        <div id="lvPanel"></div>
+      </div>
+    </div>
 
-      <div>
-        <div class="card">
-          <div class="card-head">
-            <span id="lvPanelTitle">Individual status</span>
-            <select class="select lv-panel-sel" id="lvFilter"
-                    aria-label="Show the status of"></select>
-          </div>
-          <div class="card-body">
-            <div id="lvFollow"></div>
-            <div id="lvPanel"></div>
-          </div>
+    <div class="card">
+      <div class="card-head" data-report="lvLedger">
+        Leave transactions
+        <span class="head-note" id="lvCount"></span>
+      </div>
+      <div class="card-body" style="padding:0">
+        <div class="table-wrap lv-scroll">
+          <table id="lvLedger">
+            <thead>
+              <tr>
+                <th>Dates</th><th>Employee</th><th>Type</th>
+                <th class="lv-num">Qty</th><th>Status</th>
+                <th>Remarks</th><th>Action</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
       </div>
     </div>
@@ -533,17 +512,31 @@
         const pct = a.allowed > 0 ? Math.round((a.spent / a.allowed) * 100) : 0;
         const over = a.spent > a.allowed;
         const inside = fill > 28;
+        /*
+          THE HEADING SITS OVER ITS OWN BAR, NOT OVER THE CARD.
+
+          The bars are drawn on one shared scale, so a pool of 50 days is
+          visibly shorter than a pool of 80 - that is the point of them.
+          But the figure used to be pushed to the far right of the card by
+          margin-left:auto while the bar below it stopped short, and three
+          bars of three different lengths under three figures all in one
+          column read as a rendering fault rather than as a scale. Heading
+          and bar now share one wrapper and one width, so each figure ends
+          exactly where its own bar ends.
+        */
         return '<div class="lv-cap">' +
-          '<div class="lv-cap-h"><span class="lv-cap-n">' +
-            escapeHtml(a.name) + '</span>' +
-            '<span class="lv-cap-v"><b>' + num(a.left) + '</b> left of ' +
-            num(a.allowed) + '</span></div>' +
-          '<div class="lv-cap-t" style="width:' + width.toFixed(1) + '%">' +
-            '<i class="' + (over ? 'is-over' : '') + '" style="width:' +
-              fill.toFixed(1) + '%;background:' + HUE[a.key] + '"></i>' +
-            '<span class="lv-cap-p ' + (inside ? 'is-in' : 'is-out') +
-              '" style="left:' + (inside ? '0' : fill.toFixed(1) + '%') + '">' +
-              pct + '% used</span>' +
+          '<div class="lv-cap-in" style="width:' + width.toFixed(1) + '%">' +
+            '<div class="lv-cap-h"><span class="lv-cap-n">' +
+              escapeHtml(a.name) + '</span>' +
+              '<span class="lv-cap-v"><b>' + num(a.left) + '</b> left of ' +
+              num(a.allowed) + '</span></div>' +
+            '<div class="lv-cap-t">' +
+              '<i class="' + (over ? 'is-over' : '') + '" style="width:' +
+                fill.toFixed(1) + '%;background:' + HUE[a.key] + '"></i>' +
+              '<span class="lv-cap-p ' + (inside ? 'is-in' : 'is-out') +
+                '" style="left:' + (inside ? '0' : fill.toFixed(1) + '%') + '">' +
+                pct + '% used</span>' +
+            '</div>' +
           '</div></div>';
       }).join('');
 
@@ -564,19 +557,32 @@
     document.getElementById('lvCounts').innerHTML =
       s.counters.map(function (c) {
         const months = perMonth[c.key] || [];
-        const top = Math.max.apply(null, months.concat([0])) || 1;
+        const peak = Math.max.apply(null, months.concat([0]));
+        const top = peak || 1;
+        /*
+          EVERY MONTH GETS A VISIBLE SLOT. The empty ones used to be drawn
+          one pixel tall, which at this size is nothing, so a year with one
+          busy month looked like a single square floating on a dashed rule
+          rather than like one bar out of twelve. They now sit on a 3px
+          track in the pale border colour: still plainly empty, but the
+          twelve slots are there to be counted.
+        */
         const spark = months.map(function (v, i) {
-          const h = v > 0 ? Math.max(2, (v / top) * 22) : 1;
-          return '<span title="' + MON[i] + ': ' + num(v) + '" style="height:' +
-            h.toFixed(1) + 'px;background:' +
-            (v > 0 ? 'var(--navy-500)' : 'var(--border-str)') + '"></span>';
+          const h = v > 0 ? Math.max(4, (v / top) * 20) : 3;
+          return '<span title="' + MON[i] + ': ' + num(v) + ' ' +
+            escapeHtml(c.unit) + '" class="' + (v > 0 ? 'is-on' : '') +
+            '" style="height:' + h.toFixed(1) + 'px"></span>';
         }).join('');
+        const foot = peak > 0
+          ? 'Most in ' + MON[months.indexOf(peak)] + ', ' + num(peak) + ' ' +
+            escapeHtml(c.unit)
+          : 'Nothing recorded this year';
         return '<div class="lv-count">' +
           '<div class="lv-count-n">' + num(c.total) +
             '<span class="lv-count-u">' + escapeHtml(c.unit) + '</span></div>' +
           '<div class="lv-count-l">' + escapeHtml(c.name) + '</div>' +
           '<div class="lv-spark">' + spark + '</div>' +
-          '<div class="lv-spark-f">Jan to Dec</div>' +
+          '<div class="lv-spark-f">' + foot + '</div>' +
         '</div>';
       }).join('');
   }
@@ -663,108 +669,6 @@
       (H - B) + '" stroke="#cfdae8" stroke-width="1"/></svg>';
 
     document.getElementById('lvMonths').innerHTML = s;
-  }
-
-
-  // =======================================================================
-  // EVERY EMPLOYEE - the Annual Summary sheet
-  // =======================================================================
-
-  /**
-   * STANDING, not a band. The dashboard's green/amber/red pills elsewhere
-   * score a KPI against a target; nothing here is a target. This says one
-   * of three plain things: somebody is overdrawn, somebody has nearly
-   * nothing left, or they are fine.
-   */
-  function standing(p) {
-    const over = (p.lines || []).some(function (l) { return l.negative; });
-    if (over) return '<span class="pill r">OVERDRAWN</span>';
-    if (p.totals.allowed > 0 && p.totals.left / p.totals.allowed < 0.2) {
-      return '<span class="pill a">LITTLE LEFT</span>';
-    }
-    return '<span class="pill g">OK</span>';
-  }
-
-  function renderPeople() {
-    const people = state.boot.summary.people || [];
-
-    /*
-      INACTIVE PEOPLE STAY ON THE TABLE and are greyed, because their
-      history is real and somebody will ask about it. They are left out of
-      the totals row, where counting a leaver's unused allowance as
-      available to the team would be a figure meaning nothing.
-    */
-    document.querySelector('#lvPeople tbody').innerHTML =
-      people.map(function (p) {
-        const by = {};
-        (p.lines || []).forEach(function (l) { by[l.key] = l; });
-        /*
-          USED, NOT TAKEN, and the distinction is the whole reason this
-          comment exists.
-
-          `taken` is what the rows of that type add up to. `spent` is what
-          the allowance actually cost, which for casual and earned leave
-          also includes half-days. Printing `taken` here gave rows like
-          "allowed 10, taken 9, left 0" - three numbers that do not add up,
-          on a table whose entire job is to be added up. Somebody checking
-          it would conclude the screen is broken, and they would be right
-          to.
-
-          Where the extra came from is the Individual status panel's job;
-          this table has to balance.
-        */
-        const cells = ['EL', 'CL', 'SL'].map(function (k) {
-          const l = by[k] || { allowed: 0, spent: 0, left: 0, negative: false };
-          return '<td class="lv-num">' + num(l.allowed) + '</td>' +
-                 '<td class="lv-num">' + num(l.spent) + '</td>' +
-                 '<td class="lv-num' + (l.negative ? ' lv-neg' : '') + '">' +
-                   num(l.left) + '</td>';
-        }).join('');
-        return '<tr' + (p.active ? '' : ' style="opacity:.6"') + '>' +
-          '<td class="id">' + escapeHtml(p.employeeId) + '</td>' +
-          '<td class="name">' + escapeHtml(p.name) +
-            (p.active ? '' : ' <span class="pill pill-user">LEFT</span>') + '</td>' +
-          '<td>' + escapeHtml(p.module) + '</td>' + cells +
-          '<td class="lv-num">' + num(p.totals.allowed) + '</td>' +
-          '<td class="lv-num">' + num(p.totals.spent) + '</td>' +
-          '<td class="lv-num"><b>' + num(p.totals.left) + '</b></td>' +
-          '<td>' + standing(p) + '</td>' +
-        '</tr>';
-      }).join('') ||
-      '<tr><td colspan="16"><p class="empty">Nobody on the directory for ' +
-      state.year + '.</p></td></tr>';
-
-    const active = people.filter(function (p) { return p.active; });
-    const sum = function (pick) {
-      return num(active.reduce(function (s, p) { return s + pick(p); }, 0));
-    };
-    const perType = function (key, field) {
-      return sum(function (p) {
-        let v = 0;
-        (p.lines || []).forEach(function (l) { if (l.key === key) v = l[field]; });
-        return v;
-      });
-    };
-
-    document.querySelector('#lvPeople tfoot').innerHTML = active.length
-      ? '<tr><td colspan="3"><b>' + active.length + ' active</b></td>' +
-        ['EL', 'CL', 'SL'].map(function (k) {
-          return '<td class="lv-num">' + perType(k, 'allowed') + '</td>' +
-                 '<td class="lv-num">' + perType(k, 'spent') + '</td>' +
-                 '<td class="lv-num">' + perType(k, 'left') + '</td>';
-        }).join('') +
-        '<td class="lv-num">' + sum(function (p) { return p.totals.allowed; }) + '</td>' +
-        '<td class="lv-num">' + sum(function (p) { return p.totals.spent; }) + '</td>' +
-        '<td class="lv-num"><b>' + sum(function (p) { return p.totals.left; }) + '</b></td>' +
-        '<td></td></tr>'
-      : '';
-
-    document.getElementById('lvPeopleNote').textContent =
-      people.length + ' on the directory' +
-      (people.length === active.length ? ''
-        : ', ' + (people.length - active.length) + ' no longer here');
-
-    if (window.wireReportButtons) window.wireReportButtons();
   }
 
 
@@ -984,7 +888,39 @@
 
     let html = '';
 
-    html += (show.lines || []).map(function (l) {
+    /*
+      A HEADLINE, THEN THE THREE METERS ACROSS.
+
+      The panel used to be a narrow column beside the form and the meters
+      stacked down it. At full width that leaves three short bars in a
+      tall empty card, so they sit in a row - and the figure somebody
+      actually came for, days left out of the allowance, goes above them
+      at a size you can read from a step back.
+    */
+    const initials = (who.name || '?').split(/\s+/).filter(Boolean)
+      .slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('');
+
+    html += '<div class="lv-id">' +
+      '<div class="lv-id-av">' + escapeHtml(initials || '?') + '</div>' +
+      '<div class="lv-id-who">' +
+        '<div class="lv-id-nm">' + escapeHtml(who.name) + '</div>' +
+        '<div class="lv-id-sub">' + escapeHtml(who.employeeId) +
+          (who.module ? ' <i>&middot;</i> ' + escapeHtml(who.module) : '') +
+          ' <i>&middot;</i> ' + state.year +
+          (who.joined ? ' <i>&middot;</i> joined ' + escapeHtml(who.joined) : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="lv-id-figs">' +
+        '<div class="lv-fig is-big' + (show.totals.left < 0 ? ' is-neg' : '') +
+          '"><b>' + num(show.totals.left) + '</b><span>days left</span></div>' +
+        '<div class="lv-fig"><b>' + num(show.totals.spent) +
+          '</b><span>used</span></div>' +
+        '<div class="lv-fig"><b>' + num(show.totals.allowed) +
+          '</b><span>allowance</span></div>' +
+      '</div>' +
+    '</div>';
+
+    html += '<div class="lv-meters">' + (show.lines || []).map(function (l) {
       const over = l.spent > l.allowed;
       const fill = l.allowed > 0 ? Math.min(100, (l.spent / l.allowed) * 100)
                                  : (l.spent > 0 ? 100 : 0);
@@ -1009,7 +945,7 @@
           HUE[l.key] + '"></i></div>' +
         '<div class="lv-meter-brk">' + brk.join('') + '</div>' +
       '</div>';
-    }).join('');
+    }).join('') + '</div>';
 
     /* what the row in the boxes would change */
     if (show === after) {
@@ -1034,21 +970,17 @@
       }
     }
 
-    html += '<div class="lv-sec" style="margin-top:13px">Counted, no allowance</div>' +
+    /*
+      The three-row Allowance / Used / Balance table is gone: it said the
+      same three numbers the headline above now says, and a table of three
+      rows beside a figure of the same three rows is one of them too many.
+    */
+    html += '<div class="lv-sec" style="margin-top:14px">Counted, with no allowance</div>' +
       '<div class="lv-chips">' + (show.counted || []).map(function (c) {
         return '<div class="lv-chip-ct"><b>' + num(c.total) + '</b><span>' +
-          escapeHtml(c.short || c.name) + '</span></div>';
+          escapeHtml(c.short || c.name) + '</span>' +
+          '<em>' + escapeHtml(c.unit) + '</em></div>';
       }).join('') + '</div>';
-
-    html += '<div class="table-wrap" style="margin-top:13px">' +
-      '<table><thead><tr><th>' + escapeHtml(who.name) + ' in ' + state.year +
-      '</th><th class="lv-num">Days</th></tr></thead><tbody>' +
-      '<tr><td>Allowance</td><td class="lv-num">' +
-        num(show.totals.allowed) + '</td></tr>' +
-      '<tr><td>Used</td><td class="lv-num">' + num(show.totals.spent) + '</td></tr>' +
-      '<tr><td><b>Balance</b></td><td class="lv-num"><b>' +
-        num(show.totals.left) + '</b></td></tr>' +
-      '</tbody></table></div>';
 
     document.getElementById('lvPanel').innerHTML = html;
   }
@@ -1163,7 +1095,6 @@
 
   function renderAll() {
     renderGraph();
-    renderPeople();
     renderForm();
     renderLedger();
     renderPanel();

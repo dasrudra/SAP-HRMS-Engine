@@ -143,11 +143,21 @@
   .lvs-who span { font-size: 10.5px; color: #b7cdea; }
   .lvs-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
   .lvs-year {
-    font-size: 10px; font-weight: 700; letter-spacing: .07em;
-    padding: 3px 9px; border-radius: 999px;
-    background: rgba(255, 255, 255, .16);
+    font: inherit; font-size: 11px; font-weight: 700; letter-spacing: .04em;
+    color: #fff; cursor: pointer;
+    padding: 4px 22px 4px 9px; border-radius: 8px;
+    background-color: rgba(255, 255, 255, .16);
     border: 1px solid rgba(255, 255, 255, .26);
+    -webkit-appearance: none; appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='7' viewBox='0 0 10 7'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='white' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 7px center;
   }
+  .lvs-year:hover { background-color: rgba(255, 255, 255, .28); }
+  .lvs-year:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  /* The list is drawn by the OS, so it needs colours of its own - a dark
+     select otherwise opens white text on a white list. */
+  .lvs-year option { color: #14202e; background: #fff; }
   .lvs-x {
     appearance: none; cursor: pointer; font: inherit; font-size: 15px;
     line-height: 1; width: 27px; height: 27px; border-radius: 8px; color: #fff;
@@ -230,11 +240,6 @@
   .lvs-tag.a { background: #fef4dc; color: #8a5d00; border-color: #f4dfae; }
   .lvs-tag.r { background: #fdeaea; color: #a01f1f; border-color: #f2c3c3; }
 
-  .lvs-foot {
-    flex: 0 0 auto; background: #f6efe3; padding: 11px 16px;
-    border-top: 1px solid var(--portal-card-rule);
-    font-size: 10px; color: #7a6c58; line-height: 1.5;
-  }
   @media (max-width: 420px) {
     .lvs-cts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
@@ -1415,13 +1420,18 @@
         <span id="lvsMeta"></span>
       </span>
       <span class="lvs-right">
-        <span class="lvs-year" id="lvsYear"></span>
+        <!--
+          A YEAR PICKER, NOT A LABEL. Leave is a year at a time, and the
+          card showed one with no way to look at another - which is fine
+          in January and useless the following February, when the question
+          is usually what was left over last year.
+        -->
+        <select class="lvs-year" id="lvsYear" aria-label="Year"></select>
         <button class="lvs-x" id="lvsClose" type="button"
                 aria-label="Close">&times;</button>
       </span>
     </div>
     <div class="lvs-body" id="lvsBody"></div>
-    <div class="lvs-foot" id="lvsFoot"></div>
   </div>
 </div>
 
@@ -6584,7 +6594,14 @@
   // and the whole screen wears its own colour so that a colleague's note is
   // never mistaken for an approved document.
 
-  const KN = { data: null, openId: '', fileAt: 0, picked: [], busy: false };
+  const KN = { data: null, openId: '', fileAt: 0, picked: [], busy: false,
+    /*
+      The share this dialog has ALREADY created, when a first attempt
+      saved the words and then lost an attachment. A second press of the
+      button attaches to that share instead of posting the words again.
+      Cleared whenever the dialog opens fresh.
+    */
+    postedId: '' };
 
 
   function loadKnowledge() {
@@ -7007,6 +7024,7 @@
       const files = document.getElementById('knFFiles');
       if (files) files.value = '';
       KN.picked = [];
+      KN.postedId = '';
       renderKnPicked();
       knNote('');
       knProgress(-1);
@@ -7171,14 +7189,30 @@
         smaller change and it says what it means: post() is only ever
         api('POST', ...) anyway.
       */
-      const out = await api('POST', '/api/knowledge',
-        { title: title, body: body, tags: tags });
-      const share = out.share || out;
+      /*
+        A RETRY MUST NOT POST THE WORDS TWICE.
+
+        When an attachment fails the words are already saved and the
+        dialog stays open with the failed files still picked, so pressing
+        the button again goes straight to uploading them. Without this,
+        the second press would create a SECOND share with the same title
+        and body, and the first one - the one somebody can see in the
+        list - would stay empty.
+      */
+      let share;
+      if (KN.postedId) {
+        share = { id: KN.postedId };
+      } else {
+        const out = await api('POST', '/api/knowledge',
+          { title: title, body: body, tags: tags });
+        share = out.share || out;
+      }
 
       // THE WORDS ARE SAVED BEFORE THE FILES GO UP, and that order matters.
       // An upload that fails halfway then loses an attachment rather than
       // losing what somebody spent ten minutes typing.
       const done = [];
+      const lost = [];
       for (let i = 0; i < KN.picked.length; i++) {
         const file = KN.picked[i];
         if (post) {
@@ -7190,13 +7224,52 @@
             knProgress((i + f) / KN.picked.length);
           });
           if (made) done.push(made);
+          else lost.push({ name: file.name, why: 'the server stored nothing' });
         } catch (e) {
-          knNote('"' + file.name + '" did not attach: ' +
-                 String(e && e.message || e) + ' The rest was shared.', true);
+          lost.push({ name: file.name, why: String(e && e.message || e) });
         }
       }
       share.files = done;
 
+      /*
+        A LOST ATTACHMENT KEEPS THE DIALOG OPEN.
+
+        This used to write the reason into knNote and then call
+        knSheet(false) three lines later, which hides the note along with
+        everything else - so a file that did not attach produced a share
+        with no file and NOT ONE WORD anywhere saying so. Somebody writes
+        a note, attaches a document, presses the button, and the document
+        is simply gone.
+
+        It happened for real: the uploads went to a server that did not
+        yet have /api/knowledge/chunk, every one answered 404, and the
+        only evidence was an attachment count of 0 on a share that should
+        have had one.
+
+        The words are saved either way - that is why they are saved first -
+        so this is not a failure to be rolled back. It is a failure to be
+        SAID, with the files still picked, so pressing the button again
+        retries only what is missing.
+      */
+      if (lost.length) {
+        knProgress(-1);
+        KN.picked = KN.picked.filter(function (f) {
+          return lost.some(function (l) { return l.name === f.name; });
+        });
+        renderKnPicked();
+        KN.postedId = share.id;
+        knNote('Your words were saved. ' +
+               (lost.length === 1 ? 'This file did not attach: '
+                                  : 'These files did not attach: ') +
+               lost.map(function (l) {
+                 return '"' + l.name + '" (' + l.why + ')';
+               }).join(', ') +
+               '. They are still picked - press the button to try again.', true);
+        loadKnowledge();
+        return;
+      }
+
+      KN.postedId = '';
       knSheet(false);
       KN.openId = share.id;
       // Re-read rather than splicing the new share into the list by hand:
@@ -7209,7 +7282,17 @@
       knProgress(-1);
     } finally {
       KN.busy = false;
-      if (post) { post.disabled = false; post.textContent = 'Share it'; }
+      if (post) {
+        post.disabled = false;
+        /*
+          The label says what the next press will DO. After an attachment
+          has failed the words are already saved and the files are still
+          picked, so the next press retries only those - calling that
+          "Share it" invites somebody to think they are about to post a
+          second copy.
+        */
+        post.textContent = KN.postedId ? 'Attach them again' : 'Share it';
+      }
     }
   }
 
@@ -7619,24 +7702,52 @@
     if (sheet) sheet.hidden = true;
   }
 
-  async function openLeave() {
+  /*
+    THE YEAR THE CARD IS SHOWING. Remembered between opens, so somebody
+    who looked at last year and closed the card does not have to find it
+    again. Empty means "whatever the server opens on".
+  */
+  let LEAVE_YEAR = '';
+
+  /**
+   * Fills the year picker and keeps it on the year being shown.
+   *
+   * From FIRST_YEAR to next year, which is the same window the Annual
+   * Leave screen offers - a person should not be able to ask for a year
+   * the record cannot hold.
+   */
+  function fillLeaveYears(shown, first) {
+    const sel = document.getElementById('lvsYear');
+    if (!sel) return;
+    const from = Number(first) || Number(shown);
+    const to = Math.max(from, new Date().getFullYear() + 1, Number(shown));
+    let html = '';
+    for (let y = from; y <= to; y++) {
+      html += '<option value="' + y + '"' +
+              (y === Number(shown) ? ' selected' : '') + '>' + y + '</option>';
+    }
+    sel.innerHTML = html;
+    sel.value = String(shown);
+  }
+
+  async function openLeave(year) {
     const sheet = leaveSheet();
     if (!sheet) return;
     sheet.hidden = false;
+    if (year) LEAVE_YEAR = String(year);
 
     document.getElementById('lvsName').textContent = 'Loading';
     document.getElementById('lvsMeta').textContent = '';
     document.getElementById('lvsAv').textContent = '';
-    document.getElementById('lvsYear').textContent = '';
     document.getElementById('lvsBody').innerHTML =
       '<div class="lvs-big"><span class="lvs-lab">Reading your leave</span></div>';
-    document.getElementById('lvsFoot').textContent = '';
     const x = document.getElementById('lvsClose');
     if (x) x.focus();
 
     let out;
     try {
-      out = await get('/api/leave/me');
+      out = await get('/api/leave/me' +
+        (LEAVE_YEAR ? '?year=' + encodeURIComponent(LEAVE_YEAR) : ''));
     } catch (err) {
       if (String(err && err.message) === 'signed out') return;
       document.getElementById('lvsName').textContent = 'Leave status';
@@ -7655,13 +7766,11 @@
     */
     if (!out.known) {
       document.getElementById('lvsName').textContent = 'Leave status';
-      document.getElementById('lvsYear').textContent = out.year;
+      fillLeaveYears(out.year, out.firstYear || out.year);
       document.getElementById('lvsBody').innerHTML =
         '<div class="lvs-big"><div><div class="lvs-lab">Nothing to show</div>' +
         '<div style="font-size:13px;color:#7a6c58;padding-top:6px">' +
         escapeHtml(out.message || '') + '</div></div></div>';
-      document.getElementById('lvsFoot').textContent =
-        'Ask the EAS team to add you to the directory.';
       return;
     }
 
@@ -7672,7 +7781,8 @@
     document.getElementById('lvsMeta').textContent =
       who.employeeId + (who.module ? ' · ' + who.module : '') +
       (who.designation ? ' · ' + who.designation : '');
-    document.getElementById('lvsYear').textContent = out.year;
+    LEAVE_YEAR = String(out.year);
+    fillLeaveYears(out.year, out.firstYear || out.year);
 
     /*
       The directory photo if there is one, initials if there is not. Same
@@ -7752,17 +7862,22 @@
       '</div>';
 
     document.getElementById('lvsBody').innerHTML = html;
-    document.getElementById('lvsFoot').innerHTML =
-      'A half-day leave takes half a day from casual leave, or from earned ' +
-      'leave once casual is finished. Late arrivals, early leaves and LWP ' +
-      'are counted and have no limit. <b>Recorded by the EAS team</b> - for ' +
-      'a correction, speak to whoever records leave.';
   }
 
   (function wireLeaveStatus() {
     const tab = document.getElementById('leaveTab');
     if (tab) {
       tab.addEventListener('click', function () { openLeave(); });
+    }
+
+    const years = document.getElementById('lvsYear');
+    if (years) {
+      years.addEventListener('change', function () {
+        openLeave(years.value);
+      });
+      /* The picker sits inside the card; a click on it is not a click on
+         the dark area, and must not close what it is changing. */
+      years.addEventListener('click', function (e) { e.stopPropagation(); });
     }
     const sheet = leaveSheet();
     if (sheet) {
