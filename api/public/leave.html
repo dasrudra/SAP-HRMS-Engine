@@ -1539,7 +1539,27 @@
     for itself, so a page left open while somebody else records leave
     cannot adopt figures that were true half an hour ago.
   */
-  const cross = { text: '', name: '', report: null };
+  const cross = { text: '', name: '', file: null, report: null };
+
+  /** A picked file as { name, mime, data }, base64, for the server. */
+  function asAttachment(file) {
+    if (!file || !file.size || file.size > MAX_FILE) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      const fr = new FileReader();
+      /* a file that will not read is not worth failing the adoption for */
+      fr.onerror = function () { resolve(null); };
+      fr.onload = function () {
+        const text = String(fr.result || '');
+        const comma = text.indexOf(',');
+        resolve(comma < 0 ? null : {
+          name: file.name,
+          mime: file.type || 'application/octet-stream',
+          data: text.slice(comma + 1)
+        });
+      };
+      fr.readAsDataURL(file);
+    });
+  }
 
   /**
    * HR's report as tab separated text, whatever shape it arrived in.
@@ -1650,11 +1670,18 @@
     try {
       cross.text = await readSheet(file);
       cross.name = file.name;
+      /*
+        The file as it arrived, kept beside the text, so adopting can
+        store the thing somebody actually chose rather than the tab
+        separated version of it. A workbook downloaded back out of the
+        ledger should open in Excel, not in Notepad.
+      */
+      cross.file = await asAttachment(file);
       const got = await post('/api/leave/crosscheck', { text: cross.text });
       cross.report = got;
       renderCrosscheck(got);
     } catch (err) {
-      cross.text = ''; cross.report = null;
+      cross.text = ''; cross.file = null; cross.report = null;
       out.innerHTML = '<div class="lv-note is-warn"><b>Could not read it.</b> ' +
         escapeHtml(err.message) + '</div>';
     }
@@ -1745,11 +1772,11 @@
     button.textContent = 'Adopting...';
     try {
       const done = await post('/api/leave/crosscheck/apply',
-        { text: cross.text, name: cross.name });
+        { text: cross.text, name: cross.name, file: cross.file });
       document.getElementById('lvXFile').value = '';
       document.getElementById('lvXName').textContent = 'No file chosen';
       document.getElementById('lvXName').classList.remove('is-on');
-      cross.text = ''; cross.report = null;
+      cross.text = ''; cross.file = null; cross.report = null;
       document.getElementById('lvXOut').innerHTML =
         '<div class="lv-note is-good"><b>Done.</b> ' +
         escapeHtml(done.message) + '</div>';

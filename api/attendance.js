@@ -262,6 +262,69 @@ function parse(text) {
       return;
     }
 
+    /*
+      HALF A DAY OF EARNED OR CASUAL LEAVE IS A HALF-DAY LEAVE.
+
+      The file writes it as a fraction: C/L 9.5. Stored as it stands,
+      the screen shows "Casual Leave 0.5 / 10, taken 9.5" and the
+      Half-day tile reads 0 - which is true to the file and wrong about
+      what happened. Somebody took nine casual days and one half-day.
+
+      So the fraction is split here: nine goes to casual leave, and the
+      half becomes one HD. The arithmetic is unchanged, because a
+      half-day already spends 0.5 of casual leave first - 9 + 0.5 is
+      still 9.5 - but the half-day is now visible as one.
+
+      SPLIT AT PARSE, NOT AT WRITE, AND THAT MATTERS. If the splitting
+      happened when the rows were written, the comparison would still be
+      holding the file's 9.5 against a recorded 9, would call it a
+      difference every single time, and every upload of an unchanged
+      file would rewrite the same rows for ever. Splitting here means
+      the file and the record are describing the same thing in the same
+      words.
+
+      EARNED AND CASUAL ONLY, which is what was asked for. Sick leave
+      also carries halves in this file, and they stay as fractions: the
+      half-day rule spends casual leave first and earned leave after, so
+      a sick half-day put through it would come out of the wrong
+      allowance.
+    */
+    let halves = 0;
+    ['EL', 'CL'].forEach(function (key) {
+      const v = totals[key];
+      if (v === undefined) return;
+      const half = Math.round((v - Math.floor(v)) * 10) / 10;
+      if (half !== 0.5) return;
+      totals[key] = Math.floor(v);
+      halves += 1;
+    });
+    /*
+      HD IS SET WHENEVER THE FILE COULD HAVE SAID SOMETHING - AND A
+      MISSING FRACTION IS SAYING SOMETHING.
+
+      The first version set it only where a fraction was found, so a
+      CORRECTED file could not take a half-day back: upload C/L 9.5, get
+      nine days and one half-day; upload a fixed C/L 7 and the half-day
+      stayed, because the person now had no HD figure at all and
+      compare() leaves a type it was told nothing about alone. The
+      answer came out 7.5.
+
+      The fraction IS the statement. Its absence is the statement too.
+      So HD is carried whenever this row has an earned or casual figure,
+      even when the answer is none, and only a row with neither column
+      stays silent.
+
+      WHAT THE FORMAT CANNOT SAY. Two half-days are one whole day, and
+      HR writes that as a whole number - so a second half-day in the
+      same type is invisible here. The file can report at most one from
+      earned and one from casual. That is a limit of the report, not of
+      this code, and typing a half-day by hand remains the way to record
+      one the file cannot carry.
+    */
+    if (totals.EL !== undefined || totals.CL !== undefined) {
+      totals.HD = halves;
+    }
+
     people.push({ employeeId: id, name: get('Name') || id, totals: totals });
   });
 
@@ -270,12 +333,23 @@ function parse(text) {
       (problems.length ? ' ' + problems[0] : '') };
   }
 
+  /*
+    HD is in the type list because a split can produce it, even though no
+    column in the file is called that. compare() skips it for anybody
+    whose row had no fraction - see the note where totals.HD is set.
+  */
+  const types = haveTypes.map(function (c) {
+    return { key: c.key, name: c.name, column: c.column };
+  });
+  if (people.some(function (p) { return p.totals.HD !== undefined; })) {
+    types.push({ key: 'HD', name: 'Half-day Leave',
+                 column: 'halves of E/L and C/L' });
+  }
+
   return {
     ok: true,
     period: { from: from, to: to },
-    types: haveTypes.map(function (c) {
-      return { key: c.key, name: c.name, column: c.column };
-    }),
+    types: types,
     people: people,
     problems: problems
   };
@@ -317,6 +391,16 @@ function compare(parsed, recorded, roster) {
     const mine = (recorded && recorded[id]) || {};
 
     parsed.types.forEach(function (t) {
+      /*
+        A TYPE THE FILE DID NOT MENTION FOR THIS PERSON IS NOT A ZERO.
+
+        Only half-days reach this, and only for the people whose earned
+        or casual figure carried a fraction. For everybody else the file
+        says nothing about half-days, and saying nothing is not the same
+        as saying none - treating it as none would undo half-days
+        somebody typed by hand.
+      */
+      if (person.totals[t.key] === undefined) return;
       const official = Number(person.totals[t.key]) || 0;
       const have = Number(mine[t.key]) || 0;
       const row = { employeeId: id, name: known[id], key: t.key,

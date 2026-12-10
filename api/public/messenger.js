@@ -792,6 +792,22 @@
     if (!bar || !panel) return;
     panel.hidden = !on;
     bar.setAttribute('aria-expanded', on ? 'true' : 'false');
+
+    /*
+      RE-CLAMPED THE MOMENT IT OPENS, because the panel grows UPWARD out
+      of the pill and the pill can now be anywhere.
+
+      Dragged near the top of the window, there is no room above it: the
+      panel opens off the top of the screen and its close button goes
+      with it, so the only way out is a reload. Found by a test that
+      dragged the head to the top left corner and then could not click
+      Close.
+
+      clampDock measures the whole dock, and with the panel showing that
+      is the panel's height too - so one call here pulls it down far
+      enough to fit. Collapsing again leaves it where the person put it.
+    */
+    if (on && shell) clampDock(shell);
     /*
       AND THE PILL GOES WHILE THE PANEL IS UP. openMessenger in App.html
       toggles this class and app.css already has the rule it drives -
@@ -902,6 +918,124 @@
   }
 
 
+  /*
+    =========================================================================
+    THE CHAT HEAD MOVES
+    =========================================================================
+
+    It is fixed to the bottom right, which is the right place for it until
+    something it is sitting on top of matters more - and on the Annual
+    Leave screen it sits exactly over the Delete and Undo buttons of the
+    last row in the ledger. Scrolling does not help: it is fixed, so it
+    follows.
+
+    So it is draggable, the way the Messenger bubble and Assistive Touch
+    are. Grab the pill, put it somewhere else, and it stays there - across
+    pages and across sessions.
+
+    DRAGGED BY ITS OFFSETS, NOT BY left AND top. The dock is anchored
+    right and bottom so the panel grows upward out of the pill and stays
+    glued to the corner. Switching to left/top to move it would re-anchor
+    the whole thing and the panel would open downwards off the screen.
+    Moving `right` and `bottom` instead keeps the layout exactly as it is.
+
+    A DRAG IS NOT A CLICK. Without this, letting go after moving it opens
+    the panel, every time. Four pixels of movement is the line: below
+    that it is a click with a shaky hand, above it the click that follows
+    is swallowed.
+  */
+  var DRAG_KEY = 'easMsgrPos';
+  var DRAG_MIN = 4;
+
+  function clampDock(shell) {
+    var box = shell.getBoundingClientRect();
+    var maxRight = Math.max(0, window.innerWidth - box.width);
+    var maxBottom = Math.max(0, window.innerHeight - box.height);
+    var right = parseFloat(shell.style.right);
+    var bottom = parseFloat(shell.style.bottom);
+    if (!isFinite(right) || !isFinite(bottom)) return;
+    shell.style.right = Math.min(Math.max(0, right), maxRight) + 'px';
+    shell.style.bottom = Math.min(Math.max(0, bottom), maxBottom) + 'px';
+  }
+
+  function makeDraggable(shell, handle) {
+    if (!shell || !handle) return;
+
+    /* where it was left last time */
+    try {
+      var saved = JSON.parse(window.localStorage.getItem(DRAG_KEY) || 'null');
+      if (saved && isFinite(saved.right) && isFinite(saved.bottom)) {
+        shell.style.right = saved.right + 'px';
+        shell.style.bottom = saved.bottom + 'px';
+        clampDock(shell);
+      }
+    } catch (err) { /* private window, or somebody cleared it */ }
+
+    handle.style.touchAction = 'none';
+
+    var from = null;
+    var moved = false;
+
+    handle.addEventListener('pointerdown', function (e) {
+      /* the left button, or a finger - not a right-click menu */
+      if (e.button !== undefined && e.button !== 0) return;
+      var box = shell.getBoundingClientRect();
+      from = {
+        x: e.clientX,
+        y: e.clientY,
+        right: window.innerWidth - box.right,
+        bottom: window.innerHeight - box.bottom
+      };
+      moved = false;
+      handle.setPointerCapture(e.pointerId);
+    });
+
+    handle.addEventListener('pointermove', function (e) {
+      if (!from) return;
+      var dx = e.clientX - from.x;
+      var dy = e.clientY - from.y;
+      if (!moved && Math.abs(dx) < DRAG_MIN && Math.abs(dy) < DRAG_MIN) return;
+      moved = true;
+      shell.style.right = (from.right - dx) + 'px';
+      shell.style.bottom = (from.bottom - dy) + 'px';
+      clampDock(shell);
+      e.preventDefault();
+    });
+
+    function letGo(e) {
+      if (!from) return;
+      from = null;
+      try { handle.releasePointerCapture(e.pointerId); } catch (err) { /* gone */ }
+      if (!moved) return;
+      clampDock(shell);
+      try {
+        window.localStorage.setItem(DRAG_KEY, JSON.stringify({
+          right: parseFloat(shell.style.right),
+          bottom: parseFloat(shell.style.bottom)
+        }));
+      } catch (err) { /* nothing to do about it */ }
+    }
+
+    handle.addEventListener('pointerup', letGo);
+    handle.addEventListener('pointercancel', letGo);
+
+    /* the click that follows a drag, swallowed before it opens the panel */
+    handle.addEventListener('click', function (e) {
+      if (!moved) return;
+      moved = false;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+    }, true);
+
+    /*
+      A SMALLER WINDOW MUST NOT STRAND IT. Dragged to the far left on a
+      wide screen and then opened on a laptop, it would otherwise sit
+      off the edge with no way to reach it.
+    */
+    window.addEventListener('resize', function () { clampDock(shell); });
+  }
+
+
   function build() {
     if (byId('msgr')) return;
 
@@ -915,6 +1049,8 @@
     byId('msgrBar').addEventListener('click', function () {
       openPanel(byId('msgrPanel').hidden);
     });
+
+    makeDraggable(shell, byId('msgrBar'));
     byId('msgrClose').addEventListener('click', function (e) {
       e.stopPropagation();
       openPanel(false);

@@ -761,7 +761,7 @@ async function recordedInPeriod(from, to) {
  * ONE BATCH FOR THE WHOLE IMPORT, so a file uploaded in error is one
  * press of Undo batch away from being taken back.
  */
-async function applyCrosscheck(period, changes, by, label) {
+async function applyCrosscheck(period, changes, by, label, attachment) {
   const list = (changes || []).filter(function (c) {
     return c && c.employeeId && c.key;
   });
@@ -775,12 +775,38 @@ async function applyCrosscheck(period, changes, by, label) {
   const note = 'Attendance file ' + from + ' to ' + to +
                (label ? ' (' + String(label).slice(0, 80) + ')' : '');
 
+  /*
+    THE FILE ITSELF IS KEPT, AND IT IS THE ONE THAT WAS UPLOADED.
+
+    The official rows name the file in their remarks - "Attendance file
+    2026-01-01 to 2026-11-30 (EAS_Att_Summary_Jan-Nov-26.xlsx)" - which
+    is enough to know where a figure came from and no use at all when
+    somebody asks to see it. Six months on, the only copy may be in a
+    mailbox.
+
+    Checked before the transaction opens, like add() does, so a file
+    that is too large is refused without having held a connection and
+    thirty-six row locks while it was measured.
+  */
+  const att = readAttachment(attachment);
+  if (!att.ok) return { ok: false, error: att.error };
+
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
 
     const seq = await client.query("SELECT nextval('leave_batch_seq') AS n");
     const batchId = Number(seq.rows[0].n);
+
+    let fileId = null;
+    if (att.file) {
+      const put = await client.query(
+        `INSERT INTO leave_file (name, mime, bytes, size, uploaded_by)
+              VALUES ($1, $2, $3, $4, $5) RETURNING file_id`,
+        [att.file.name, att.file.mime, att.file.bytes,
+         att.file.bytes.length, String(by)]);
+      fileId = Number(put.rows[0].file_id);
+    }
 
     let undone = 0;
     let written = 0;
@@ -803,7 +829,7 @@ async function applyCrosscheck(period, changes, by, label) {
       if (qty > 0) {
         await client.query(INSERT_SQL, [
           String(c.employeeId), to, null, String(c.key), qty, 'Approved',
-          note, batchId, String(by), null
+          note, batchId, String(by), fileId
         ]);
         written += 1;
       }
@@ -815,6 +841,7 @@ async function applyCrosscheck(period, changes, by, label) {
                 ', by ' + by);
 
     return { ok: true, batch: batchId, undone: undone, written: written,
+             attached: att.file ? att.file.name : null,
              period: { from: from, to: to } };
   } catch (err) {
     await client.query('ROLLBACK');

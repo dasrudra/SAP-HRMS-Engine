@@ -152,8 +152,8 @@ chk('  AND A COUNT IS NEVER MISTAKEN FOR A DATE',
     ['63', '260', '0', '6', '1900'].map(n => n + '->' +
       JSON.stringify(attendance.isoDate(n))).join(' '));
 
-chk('  every column maps to a leave type',
-    sample.types.map(t => t.key).join(',') === 'EL,CL,SL,LWP,LA,EE',
+chk('  every column maps to a leave type, with half-day derived last',
+    sample.types.map(t => t.key).join(',') === 'EL,CL,SL,LWP,LA,EE,HD',
     sample.types.map(t => t.column + '->' + t.key).join(' '));
 /*
   AND HALF-DAY IS NOT ONE OF THEM.
@@ -164,13 +164,24 @@ chk('  every column maps to a leave type',
   check passing while half-days were being undone in the database.
   COLUMNS is the thing that decides, so COLUMNS is what gets checked.
 */
-chk('  AND HALF-DAY IS NOT ONE OF THEM, in the mapping table itself',
-    !attendance.COLUMNS.some(c => c.key === 'HD') &&
-    !sample.types.some(t => t.key === 'HD'),
+/*
+  HALF-DAY IS NOT A COLUMN, BUT IT IS A TYPE.
+
+  There is no half-day column in the file and there never will be - HR
+  writes a half as a fraction of earned or casual leave. So the mapping
+  table has no HD entry, and HD still reaches the comparison, derived
+  from those fractions. Both halves are asserted, because they are
+  easily confused and the difference is the whole mechanism.
+*/
+chk('  AND HALF-DAY IS NOT A COLUMN in the mapping table',
+    !attendance.COLUMNS.some(c => c.key === 'HD'),
     attendance.COLUMNS.map(c => c.key).join(','));
+chk('  BUT IT IS A TYPE, because a fraction produces one',
+    sample.types.some(t => t.key === 'HD'),
+    sample.types.map(t => t.key).join(','));
 chk('  the figures come through',
     JSON.stringify(sample.people[0].totals) ===
-    JSON.stringify({ EL: 0, CL: 9, SL: 2, LWP: 0, LA: 6, EE: 6 }),
+    JSON.stringify({ EL: 0, CL: 9, SL: 2, LWP: 0, LA: 6, EE: 6, HD: 0 }),
     JSON.stringify(sample.people[0].totals));
 
 const notAFile = attendance.parse('hello\nworld');
@@ -192,6 +203,55 @@ chk('A FILE COVERING TWO PERIODS KEEPS THE FIRST AND SAYS SO',
     twoPeriods.ok && twoPeriods.people.length === 1 &&
     twoPeriods.problems.length === 1 && /covers/.test(twoPeriods.problems[0]),
     JSON.stringify(twoPeriods.problems));
+
+/*
+  HALF A DAY OF EARNED OR CASUAL LEAVE IS A HALF-DAY LEAVE.
+
+  The file writes it as a fraction - C/L 9.5. Stored as it stands, the
+  screen showed "Casual Leave 0.5 / 10, taken 9.5" with the Half-day
+  tile on zero: true to the file, wrong about what happened. Somebody
+  took nine casual days and one half-day.
+
+  Split at PARSE, not at write, and that is the part worth asserting.
+  Splitting when the rows were written would leave the comparison
+  holding the file's 9.5 against a recorded 9 - a difference every
+  single time, and every upload of an unchanged file rewriting the same
+  rows for ever.
+*/
+const HALF = [
+  'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly',
+  '20000021\tCasual Half\t46023\t46356\t4\t9.5\t6\t0\t10\t12',
+  '20000022\tEarned Half\t46023\t46356\t8.5\t10\t14\t0\t10\t17',
+  '20000023\tNo Halves\t46023\t46356\t3\t10\t1.5\t0\t5\t5'
+].join('\r\n');
+
+const half = attendance.parse(HALF);
+chk('A HALF IN CASUAL LEAVE BECOMES NINE DAYS AND ONE HALF-DAY',
+    half.people[0].totals.CL === 9 && half.people[0].totals.HD === 1,
+    JSON.stringify(half.people[0].totals));
+chk('  and a half in earned leave does the same',
+    half.people[1].totals.EL === 8 && half.people[1].totals.HD === 1,
+    JSON.stringify(half.people[1].totals));
+
+/*
+  NO FRACTION IS A STATEMENT TOO, and it has to be, or a corrected file
+  could never take a half-day back: upload C/L 9.5, get one half-day;
+  upload a fixed C/L 7 and the half-day would stay, because a person
+  with no HD figure is one the comparison leaves alone. The answer came
+  out 7.5 before this.
+*/
+chk('  AND NO FRACTION MEANS NO HALF-DAYS, not "say nothing"',
+    half.people[2].totals.HD === 0 && half.people[2].totals.CL === 10,
+    JSON.stringify(half.people[2].totals));
+
+/*
+  SICK LEAVE KEEPS ITS FRACTION, which is what was asked for. The
+  half-day rule spends casual leave first and earned leave after, so a
+  sick half put through it would come out of the wrong allowance.
+*/
+chk('  while a half in SICK leave stays a fraction',
+    half.people[2].totals.SL === 1.5 && half.people[0].totals.SL === 6,
+    JSON.stringify(half.people[2].totals.SL));
 
 const roster = [{ employee_id: '20000011', name: 'One Person' }];
 const cmp = attendance.compare(sample, { '20000011': { LA: 6, CL: 4 } }, roster);
@@ -331,14 +391,28 @@ console.log('  The whole thing, over HTTP, against real rows');
      JSON.stringify(find(people[2].employee_id,'EE')));
  chk('A FILE THAT AGREES PRODUCES NO DIFFERENCES AT ALL',
      !r.changes.some(c=>c.employeeId===people[1].employee_id) &&
-     r.agreed.filter(a=>a.employeeId===people[1].employee_id).length===6,
+     r.agreed.filter(a=>a.employeeId===people[1].employee_id).length===7,
      r.changes.filter(c=>c.employeeId===people[1].employee_id).length+' changes for that person');
  chk('SOMEBODY NOT ON THE DIRECTORY IS NAMED, NOT IMPORTED',
      r.unknown.length===1 && r.unknown[0].employeeId==='99999999', JSON.stringify(r.unknown));
  chk('AND THE DIRECTORY PEOPLE NOT IN THE FILE ARE LEFT ALONE',
      r.notInFile.length > 0, r.notInFile.length + ' untouched');
- chk('HALF-DAYS ARE NOT IN THE COMPARISON AT ALL',
-     !r.changes.concat(r.agreed).some(c=>c.key==='HD'), 'no HD rows');
+ /*
+   HALF-DAYS ARE IN THE COMPARISON NOW, AND THAT IS A CHANGE OF RULE.
+
+   They used to be left alone on the grounds that the file says nothing
+   about them. It does: a half of earned or casual leave is written as a
+   fraction, and the absence of one says there were none.
+
+   The consequence is worth being plain about - a half-day typed by
+   hand inside the period IS undone when a file that shows no fraction
+   is adopted, because the file is the attendance machine's own count
+   and the file wins. It is undone, not deleted, so it stays in the
+   ledger struck through and can be restored.
+ */
+ chk('HALF-DAYS ARE IN THE COMPARISON, DERIVED FROM THE FRACTIONS',
+     r.changes.concat(r.agreed).some(c=>c.key==='HD'),
+     'HD rows: ' + r.changes.concat(r.agreed).filter(c=>c.key==='HD').length);
 
  // apply
  const go=await api('POST','/api/leave/crosscheck/apply',{text:file,name:'EAS_Att_Summary.xls'});
@@ -363,8 +437,11 @@ console.log('  The whole thing, over HTTP, against real rows');
      mine(people[1].employee_id).every(x=>x.remarks!==MARK||!x.undone),
      'casual = '+counts(people[1].employee_id,'CL')+' vs '+
      have(people[1].employee_id,'CL'));
- chk('  AND THE HALF-DAY IS UNTOUCHED',
-     counts(people[0].employee_id,'HD')===2, 'half-days = '+counts(people[0].employee_id,'HD'));
+ chk('  AND A TYPED HALF-DAY IS TAKEN BACK, because the file shows no fraction',
+     counts(people[0].employee_id,'HD')===0 &&
+     mine(people[0].employee_id).some(x=>/halfday/.test(x.remarks)&&x.undone),
+     'half-days = '+counts(people[0].employee_id,'HD') + ', undone rows ' +
+     mine(people[0].employee_id).filter(x=>x.undone).length);
  chk('  the whole import is ONE batch, so it can be undone in one press',
      rows.filter(x=>/Attendance file/.test(x.remarks)).every(x=>x.batch===go.body.batch) &&
      go.body.batch, 'batch '+go.body.batch);
@@ -376,6 +453,68 @@ console.log('  The whole thing, over HTTP, against real rows');
  const again=await api('POST','/api/leave/crosscheck',{text:file});
  chk('RUNNING IT AGAIN FINDS NOTHING TO DO', again.body.changes.length===0,
      again.body.changes.length+' differences');
+
+ // =====================================================================
+ console.log('');
+ console.log('  The same file twice, a corrected one, and the file kept');
+ // =====================================================================
+ /*
+   UPLOADING THE SAME DATA AGAIN MUST DO NOTHING, and uploading
+   corrected data must replace what was there - not add to it. Both are
+   the difference between a crosscheck and a mess.
+ */
+ const rwho = people[1];
+ const RH = 'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly';
+ const rfile = cl => [RH, [rwho.employee_id, rwho.name, 46023, 46356,
+   0, cl, 0, 0, 0, 0].join('\t')].join('\r\n');
+ const rpos = async () => {
+   const q = (await api('GET','/api/leave/person/'+rwho.employee_id+'?year=2026')).body.position;
+   return { CL: q.lines.filter(l=>l.key==='CL')[0].spent,
+            HD: q.counted.filter(c=>c.key==='HD')[0].total };
+ };
+
+ const bytes = Buffer.from('PK\u0003\u0004 a pretend workbook');
+ const first = await api('POST','/api/leave/crosscheck/apply',
+   { text: rfile(9.5), name: 'Att-Nov.xlsx',
+     file: { name: 'Att-Nov.xlsx', mime: 'application/vnd.ms-excel',
+             data: bytes.toString('base64') } });
+ chk('ADOPTING 9.5 CASUAL GIVES NINE DAYS AND A HALF-DAY',
+     first.body.ok && JSON.stringify(await rpos()) === JSON.stringify({CL:9.5,HD:1}),
+     JSON.stringify(await rpos()));
+
+ const twice = await api('POST','/api/leave/crosscheck',{ text: rfile(9.5) });
+ chk('THE SAME FILE AGAIN FINDS NOTHING TO DO',
+     twice.body.changes.length === 0,
+     twice.body.changes.map(c=>c.key+' '+c.recorded+'->'+c.file).join(', '));
+
+ await api('POST','/api/leave/crosscheck/apply',{ text: rfile(7), name: 'Att-Nov-fixed.xlsx' });
+ chk('A CORRECTED FILE REPLACES THE FIGURE, AND TAKES THE HALF-DAY BACK',
+     JSON.stringify(await rpos()) === JSON.stringify({CL:7,HD:0}),
+     JSON.stringify(await rpos()));
+ const settled = await api('POST','/api/leave/crosscheck',{ text: rfile(7) });
+ chk('  and it settles there',
+     settled.body.changes.length === 0,
+     settled.body.changes.length + ' differences');
+
+ /*
+   AND THE FILE ITSELF COMES BACK. The rows name it in their remarks,
+   which is enough to know where a figure came from and no use at all
+   when somebody asks to see it - six months on, the only copy may be
+   in a mailbox.
+ */
+ const kept = (await api('GET','/api/leave/rows?year=2026')).body.rows
+   .filter(r => r.batch === first.body.batch && r.file)[0];
+ chk('THE UPLOADED FILE IS KEPT AGAINST THE ROWS IT WROTE',
+     !!kept && kept.file.name === 'Att-Nov.xlsx',
+     kept ? JSON.stringify(kept.file) : '(no attachment)');
+ if (kept) {
+   const back = await fetch(B + '/api/leave/file/' + kept.file.id,
+     { headers: { Authorization: 'Bearer ' + tok } });
+   const got = Buffer.from(await back.arrayBuffer());
+   chk('  AND DOWNLOADS BYTE FOR BYTE AS IT WAS UPLOADED',
+       back.status === 200 && got.equals(bytes),
+       back.status + ', ' + got.length + ' of ' + bytes.length + ' bytes');
+ }
 
  // =====================================================================
  console.log('');
@@ -430,10 +569,24 @@ console.log('  The whole thing, over HTTP, against real rows');
      'CL '+dline('CL').spent+' SL '+dline('SL').spent+
      ' Late '+dct('LA').total+' Early '+dct('EE').total);
 
- const d2026=(await api('GET','/api/leave/rows?year=2026')).body.rows;
- chk('  with nothing struck through',
-     d2026.filter(r=>r.undone).length===0,
-     d2026.filter(r=>r.undone).length+' undone of '+d2026.length);
+ /*
+   THIS PERSON'S ROWS, NOT THE WHOLE YEAR.
+
+   The first version counted every undone row in 2026 and wanted zero.
+   On a database that has had a real file adopted - and corrected - 2026
+   holds other people's superseded rows, which is exactly what undo is
+   for. It failed with "5 undone of 168" and nothing was wrong.
+
+   What this assertion is about is narrow: adopting DECEMBER must not
+   strike out the January-to-November rows of the person it just
+   touched. So it looks at that person, and at the rows the two files
+   here wrote.
+ */
+ const dMine=(await api('GET','/api/leave/rows?year=2026')).body.rows
+   .filter(r=>r.employee_id===dwho.employee_id && /Attendance file/.test(r.remarks));
+ chk('  with this person\u2019s earlier rows not struck through',
+     dMine.length>0 && dMine.filter(r=>r.undone).length===0,
+     dMine.filter(r=>r.undone).length+' undone of '+dMine.length+' for '+dwho.name);
 
  /*
    AND THE PORTAL CARD CAN REACH THE YEAR. /api/leave/me takes no

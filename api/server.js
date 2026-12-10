@@ -3151,7 +3151,13 @@ app.post('/api/leave/crosscheck/apply', requireAuth, requireLeave,
       const out = attendance.compare(parsed, recorded, roster);
 
       const done = await leaveStore.applyCrosscheck(
-        out.period, out.changes, req.user.employeeId, body.name);
+        out.period, out.changes, req.user.employeeId, body.name,
+        /*
+          The file as it was uploaded, kept against the rows it wrote.
+          Optional: a caller that sends only the text still works, and
+          the rows simply carry no paper-clip.
+        */
+        body.file);
 
       if (!done.ok) {
         return res.status(400).json({ ok: false, error: done.error });

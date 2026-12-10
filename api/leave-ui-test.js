@@ -1397,6 +1397,139 @@ async function main() {
 
     // =====================================================================
     console.log('');
+    console.log('  The chat head gets out of the way');
+    // =====================================================================
+    /*
+      IT SITS ON THE ACTION BUTTONS.
+
+      The Messages pill is fixed to the bottom right, which is the right
+      place for it until something underneath matters more - and on this
+      screen it covers Undo and Delete on the last row of the ledger.
+      Scrolling does not help: it is fixed, so it follows.
+
+      So it is draggable, like the Messenger bubble or Assistive Touch.
+      These drive the three things that can go wrong: it has to move, a
+      drag must not count as a click, and it must still be where it was
+      left after a reload.
+    */
+    const dockAt = function () {
+      return page.evaluate(function () {
+        const el = document.getElementById('msgr');
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { right: Math.round(window.innerWidth - r.right),
+                 bottom: Math.round(window.innerHeight - r.bottom) };
+      });
+    };
+    const panelOpen = function () {
+      return page.evaluate(function () {
+        const p = document.getElementById('msgrPanel');
+        return !!p && !p.hidden;
+      });
+    };
+
+    const dockStart = await dockAt();
+    const bar = await page.$('#msgrBar');
+    const barBox = bar ? await bar.boundingBox() : null;
+
+    if (!barBox) {
+      console.log('    - skipped: no messenger on this page');
+    } else {
+      /*
+        DRAGGED NEARLY THE WHOLE WAY ACROSS, on purpose. The first
+        version moved it 460px, which still fitted inside the small
+        window the last check shrinks to - so deleting the clamp broke
+        nothing and the check passed over a dock that was never in
+        danger. It has to end up somewhere that the smaller window
+        genuinely cannot hold.
+      */
+      await page.mouse.move(barBox.x + barBox.width / 2,
+                            barBox.y + barBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(120, 140, { steps: 14 });
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+
+      const dockMoved = await dockAt();
+      check('THE CHAT HEAD CAN BE DRAGGED OFF THE ACTION BUTTONS',
+            dockMoved.right > dockStart.right + 600 &&
+            dockMoved.bottom > dockStart.bottom + 500,
+            JSON.stringify(dockStart) + ' -> ' + JSON.stringify(dockMoved));
+
+      /*
+        AND DRAGGING IT IS NOT CLICKING IT. Without the click that
+        follows a drag being swallowed, every move opens the panel -
+        which is worse than not being able to move it at all.
+      */
+      check('  AND MOVING IT DOES NOT OPEN THE PANEL',
+            (await panelOpen()) === false);
+
+      /* the click that is only a click still works */
+      await page.click('#msgrBar');
+      await page.waitForTimeout(400);
+      check('  while a plain click still opens it', await panelOpen() === true);
+
+      /*
+        AND THE OPEN PANEL IS ON THE SCREEN.
+
+        The panel grows UPWARD out of the pill, and the pill can now be
+        anywhere. Dragged near the top there is no room above it: the
+        panel opens off the top of the window and its close button goes
+        with it, leaving a reload as the only way out.
+
+        "The panel is open" does not catch that - it is open, it is just
+        somewhere nobody can reach. So this asks where it actually is.
+      */
+      check('  AND THE OPEN PANEL IS SOMEWHERE IT CAN BE REACHED',
+            await page.evaluate(function () {
+              const p = document.getElementById('msgrPanel');
+              const x = document.getElementById('msgrClose');
+              if (!p || !x) return false;
+              const pr = p.getBoundingClientRect();
+              const xr = x.getBoundingClientRect();
+              return pr.top >= -1 && pr.bottom <= window.innerHeight + 1 &&
+                     xr.top >= -1 && xr.bottom <= window.innerHeight + 1;
+            }),
+            JSON.stringify(await page.evaluate(function () {
+              const r = document.getElementById('msgrPanel').getBoundingClientRect();
+              return { top: Math.round(r.top), bottom: Math.round(r.bottom),
+                       viewport: window.innerHeight };
+            })));
+
+      await page.click('#msgrClose');
+      await page.waitForTimeout(300);
+
+      await page.reload();
+      await page.waitForTimeout(2200);
+      const dockBack = await dockAt();
+      check('  AND IT IS STILL THERE AFTER A RELOAD',
+            JSON.stringify(dockBack) === JSON.stringify(dockMoved),
+            JSON.stringify(dockMoved) + ' -> ' + JSON.stringify(dockBack));
+
+      /*
+        A SMALLER WINDOW MUST NOT STRAND IT. Dragged far left on a wide
+        screen and opened on a laptop, it would otherwise sit off the
+        edge with no way to reach it again.
+      */
+      await page.setViewportSize({ width: 760, height: 620 });
+      await page.waitForTimeout(500);
+      const dockSmall = await dockAt();
+      check('  AND A SMALLER WINDOW PULLS IT BACK ON SCREEN',
+            await page.evaluate(function () {
+              const r = document.getElementById('msgr').getBoundingClientRect();
+              return r.left >= -1 && r.top >= -1 &&
+                     r.right <= window.innerWidth + 1 &&
+                     r.bottom <= window.innerHeight + 1;
+            }) && dockSmall.right < dockMoved.right,
+            JSON.stringify(dockMoved) + ' -> ' + JSON.stringify(dockSmall));
+      await page.setViewportSize({ width: 1500, height: 1000 });
+      await page.evaluate(function () {
+        try { window.localStorage.removeItem('easMsgrPos'); } catch (e) { /* ok */ }
+      });
+    }
+
+    // =====================================================================
+    console.log('');
     console.log('  Nothing was left behind');
     // =====================================================================
   } catch (err) {
