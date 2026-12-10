@@ -40,6 +40,7 @@ const teamDirectory = require('./team-directory');
 const learnWrite = require('./learn-write');
 const leave = require('./leave');
 const leaveStore = require('./leave-store');
+const attendance = require('./attendance');
 const kpiRead = require('./kpi-read');
 const backup = require('./backup');
 const uploads = require('./uploads');
@@ -294,6 +295,16 @@ app.use('/api/knowledge/chunk',
   sentence anybody can act on.
 */
 app.use('/api/leave/add',
+        function (req, res, next) { requireAuth(req, res, next); },
+        express.json({ limit: '8mb' }));
+
+/*
+  AND THE MONTH-END CROSSCHECK, which carries the whole attendance export
+  as text. Thirty-six rows is about 11 KB, but the same export for the
+  whole company would be a hundred times that and still want to be read
+  rather than refused by Express with an HTML error page.
+*/
+app.use('/api/leave/crosscheck',
         function (req, res, next) { requireAuth(req, res, next); },
         express.json({ limit: '8mb' }));
 
@@ -3055,6 +3066,90 @@ app.post('/api/leave/add', requireAuth, requireLeave,
                                   : '') });
     } catch (err) {
       fail(res, err, 'could not record that leave');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/leave/crosscheck - what HR's file would change. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+/*
+  READS ONLY. Hand it the text of the export and it answers with the
+  comparison: what agrees, what differs, who is in the file but not the
+  directory, who is in the directory but not the file.
+
+  Nothing is written here, and that is the point. A month-end import that
+  applied itself on upload would be one mis-clicked file away from
+  rewriting a year of somebody's leave, and the thing it rewrote would be
+  the record HR will be argued from.
+*/
+app.post('/api/leave/crosscheck', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const parsed = attendance.parse((req.body || {}).text || '');
+      if (!parsed.ok) {
+        return res.status(400).json({ ok: false, error: parsed.error });
+      }
+
+      const roster = await leaveStore.people();
+      const recorded = await leaveStore.recordedInPeriod(
+        parsed.period.from, parsed.period.to);
+
+      const out = attendance.compare(parsed, recorded, roster);
+      res.json({ ok: true, period: out.period, types: parsed.types,
+                 changes: out.changes, agreed: out.agreed,
+                 unknown: out.unknown, notInFile: out.notInFile,
+                 problems: out.problems, people: parsed.people.length });
+    } catch (err) {
+      fail(res, err, 'could not read that attendance file');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/leave/crosscheck/apply - adopt the file's figures. LEAVE ACCESS.
+// ---------------------------------------------------------------------------
+/*
+  THE FILE IS RE-READ AND RE-COMPARED HERE, and the browser's list of
+  differences is not trusted.
+
+  It would be easier to take the rows the screen is showing. But those
+  were worked out minutes ago, against figures somebody else may have
+  changed since - and they arrive over the wire, where a stale page or a
+  mangled request would quietly adopt the wrong numbers. The file is the
+  input; the differences are derived from it twice, and the second time
+  is the one that gets written.
+*/
+app.post('/api/leave/crosscheck/apply', requireAuth, requireLeave,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const parsed = attendance.parse(body.text || '');
+      if (!parsed.ok) {
+        return res.status(400).json({ ok: false, error: parsed.error });
+      }
+
+      const roster = await leaveStore.people();
+      const recorded = await leaveStore.recordedInPeriod(
+        parsed.period.from, parsed.period.to);
+      const out = attendance.compare(parsed, recorded, roster);
+
+      const done = await leaveStore.applyCrosscheck(
+        out.period, out.changes, req.user.employeeId, body.name);
+
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+
+      res.json({ ok: true, batch: done.batch, undone: done.undone,
+                 written: done.written, period: done.period,
+                 message: 'Adopted the file for ' + done.period.from +
+                   ' to ' + done.period.to + '. ' + done.undone +
+                   ' typed row' + (done.undone === 1 ? '' : 's') +
+                   ' undone, ' + done.written + ' official figure' +
+                   (done.written === 1 ? '' : 's') + ' written.' });
+    } catch (err) {
+      fail(res, err, 'could not adopt that attendance file');
     }
   });
 

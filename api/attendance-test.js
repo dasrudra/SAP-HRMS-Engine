@@ -1,0 +1,295 @@
+/*
+ * attendance-test.js - HR's month-end file, and the crosscheck it feeds.
+ *
+ *     node attendance-test.js        with the server running
+ *
+ * ---------------------------------------------------------------------------
+ * THE ONE FACT THE WHOLE DESIGN TURNS ON
+ * ---------------------------------------------------------------------------
+ *
+ * The export has ONE ROW PER PERSON with TOTALS for a period. It says
+ * "late six times between January and November". It does not say which
+ * six days. So there is no matching an event in the file to an event in
+ * the database, and "skip the ones we already have" cannot be written.
+ *
+ * What the file can settle is a total, and where that disagrees with
+ * what was typed, the file wins - it is the attendance machine's own
+ * count and the one that will be argued from. The typed rows are UNDONE
+ * rather than deleted, so both figures stay visible.
+ *
+ * Two halves below: the parser and the comparison, driven directly with
+ * no server; then the whole thing over HTTP against real rows.
+ */
+
+/*
+  THE TIMEZONE THIS SYSTEM ACTUALLY RUNS IN, SET BEFORE ANYTHING READS
+  A DATE.
+
+  TVL-EAS-0004 is in Dhaka, six hours ahead of UTC, and that is the only
+  place the date bug below can be seen: new Date('1/1/2027') is parsed
+  in the machine's own timezone and read back in UTC, so in Dhaka the
+  first of January becomes the thirty-first of December - while on a UTC
+  build server it comes back correct and the test passes.
+
+  A date test that only holds in UTC is a test that passes everywhere
+  except the machine it is for. Set here, before the first require, so
+  the check bites wherever it is run.
+*/
+process.env.TZ = 'Asia/Dhaka';
+
+require('dotenv').config();
+const attendance = require('./attendance');
+const auth = require('./auth');
+const db = require('./db');
+const fs = require('fs');
+
+const B = 'http://127.0.0.1:3000';
+let bad = 0, total = 0;
+const chk = (t, ok, d) => {
+  total++;
+  if (!ok) bad++;
+  console.log((ok ? '  ok   ' : '  FAIL ') + t + (d !== undefined ? '   ' + d : ''));
+};
+
+console.log('');
+console.log('  attendance-test');
+
+// =========================================================================
+console.log('');
+console.log('  The parser, with no server and no database');
+// =========================================================================
+const SAMPLE = [
+  'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly',
+  '20000011\tOne Person\t1/1/2027\t11/30/2027\t0\t9\t2\t0\t6\t6',
+  '20000012\tTwo Person\t1/1/2027\t11/30/2027\t3\t10\t9\t0\t20\t13'
+].join('\r\n');
+
+const sample = attendance.parse(SAMPLE);
+chk('A TAB SEPARATED FILE IS READ', sample.ok, sample.error || '');
+chk('  M/D/YYYY becomes YYYY-MM-DD, without going through Date',
+    sample.period.from === '2027-01-01' && sample.period.to === '2027-11-30',
+    JSON.stringify(sample.period));
+
+/*
+  THE DATE TRAP, ASSERTED. new Date('1/1/2027') is parsed in the
+  machine's timezone and read back in UTC, which east of Greenwich turns
+  the first of January into the thirty-first of December - and this
+  system runs in Dhaka. The parser does it by hand; this is the check
+  that it stayed that way.
+*/
+chk('  AND THE FIRST OF A MONTH DOES NOT SLIDE INTO THE LAST OF THE ONE BEFORE',
+    attendance.isoDate('1/1/2027') === '2027-01-01' &&
+    attendance.isoDate('12/31/2027') === '2027-12-31',
+    attendance.isoDate('1/1/2027') + ' / ' + attendance.isoDate('12/31/2027'));
+
+chk('  every column maps to a leave type',
+    sample.types.map(t => t.key).join(',') === 'EL,CL,SL,LWP,LA,EE',
+    sample.types.map(t => t.column + '->' + t.key).join(' '));
+/*
+  AND HALF-DAY IS NOT ONE OF THEM.
+
+  Asserted on the MAPPING TABLE, not on this sample's types. parse()
+  only reports columns the file actually has, so a half-day entry added
+  to COLUMNS would be invisible here - a sweep that added one left this
+  check passing while half-days were being undone in the database.
+  COLUMNS is the thing that decides, so COLUMNS is what gets checked.
+*/
+chk('  AND HALF-DAY IS NOT ONE OF THEM, in the mapping table itself',
+    !attendance.COLUMNS.some(c => c.key === 'HD') &&
+    !sample.types.some(t => t.key === 'HD'),
+    attendance.COLUMNS.map(c => c.key).join(','));
+chk('  the figures come through',
+    JSON.stringify(sample.people[0].totals) ===
+    JSON.stringify({ EL: 0, CL: 9, SL: 2, LWP: 0, LA: 6, EE: 6 }),
+    JSON.stringify(sample.people[0].totals));
+
+const notAFile = attendance.parse('hello\nworld');
+chk('SOMETHING THAT IS NOT THE EXPORT IS REFUSED WITH A SENTENCE',
+    !notAFile.ok && /no EmployeeID/.test(notAFile.error || ''),
+    notAFile.error);
+
+/*
+  ONE PERIOD PER FILE. Every row in HR's export carries the same two
+  dates. If they ever do not, the file is two reports stapled together,
+  and adopting it would overwrite one period with another's figures.
+*/
+const twoPeriods = attendance.parse([
+  'EmployeeID\tStart Date\tEnd Date\tLate',
+  '20000011\t1/1/2027\t1/31/2027\t2',
+  '20000012\t2/1/2027\t2/28/2027\t3'
+].join('\n'));
+chk('A FILE COVERING TWO PERIODS KEEPS THE FIRST AND SAYS SO',
+    twoPeriods.ok && twoPeriods.people.length === 1 &&
+    twoPeriods.problems.length === 1 && /covers/.test(twoPeriods.problems[0]),
+    JSON.stringify(twoPeriods.problems));
+
+const roster = [{ employee_id: '20000011', name: 'One Person' }];
+const cmp = attendance.compare(sample, { '20000011': { LA: 6, CL: 4 } }, roster);
+chk('A MATCHING FIGURE IS NOT A DIFFERENCE',
+    !cmp.changes.some(c => c.key === 'LA') &&
+    cmp.agreed.some(c => c.key === 'LA'), 'late 6 vs 6');
+chk('  and one that differs is',
+    cmp.changes.some(c => c.key === 'CL' && c.recorded === 4 && c.file === 9),
+    JSON.stringify(cmp.changes.filter(c => c.key === 'CL')));
+chk('SOMEBODY IN THE FILE WHO IS NOT ON THE DIRECTORY IS NAMED, NOT IMPORTED',
+    cmp.unknown.length === 1 && cmp.unknown[0].employeeId === '20000012',
+    JSON.stringify(cmp.unknown));
+
+/*
+  AND THE REVERSE. The directory has 36 people; a file could arrive with
+  34. Treating the two it does not mention as nil for the period would
+  wipe their record, and the file never said that.
+*/
+const short = attendance.compare(sample, {},
+  roster.concat([{ employee_id: '20000099', name: 'Not In It' }]));
+chk('SOMEBODY ON THE DIRECTORY WHO IS NOT IN THE FILE IS LEFT UNTOUCHED',
+    short.notInFile.length === 1 &&
+    short.notInFile[0].employeeId === '20000099' &&
+    !short.changes.some(c => c.employeeId === '20000099'),
+    JSON.stringify(short.notInFile));
+
+// =========================================================================
+console.log('');
+console.log('  The whole thing, over HTTP, against real rows');
+// =========================================================================
+(async()=>{
+ const can=(await db.query("SELECT employee_id,role FROM account WHERE leave_access LIMIT 1"))[0];
+ const tok=auth.signToken(can.employee_id,can.role);
+ const api=async(m,p,b,t)=>{const r=await fetch(B+p,{method:m,
+   headers:Object.assign({Authorization:'Bearer '+(t===undefined?tok:t)},b?{'Content-Type':'application/json'}:{}),
+   body:b?JSON.stringify(b):undefined}); let j=null;try{j=await r.json();}catch(e){}
+   return {status:r.status,body:j};};
+
+ // Build a file in HR's format from the real one, but for OUR test people
+ const real=fs.readFileSync('/tmp/claude-0/-home-user-SAP-HRMS-Engine/4ac2f217-39a6-5de0-a194-590ccc09c3ac/scratchpad/xls/att.xls','utf8');
+ const lines=real.split(/\r?\n/).filter(l=>l.trim());
+ const head=lines[0].split('\t');
+ const people=(await api('GET','/api/leave/people')).body.people.slice(0,3);
+ const col=n=>head.indexOf(n);
+ const mk=(id,name,vals)=>{const c=lines[1].split('\t').slice();
+   c[col('EmployeeID')]=id; c[col('Name')]=name;
+   c[col('Start Date')]='1/1/2027'; c[col('End Date')]='11/30/2027';
+   Object.keys(vals).forEach(k=>{c[col(k)]=String(vals[k]);});
+   return c.join('\t');};
+
+ const MARK='XCHK-TEST';
+ await api('POST','/api/leave/add',{employeeId:people[0].employee_id,dateFrom:'2027-03-04',leaveType:'LA',qty:5,status:'Approved',remarks:MARK});
+ await api('POST','/api/leave/add',{employeeId:people[1].employee_id,dateFrom:'2027-03-05',leaveType:'CL',qty:2,status:'Approved',remarks:MARK});
+ await api('POST','/api/leave/add',{employeeId:people[2].employee_id,dateFrom:'2027-03-06',leaveType:'EE',qty:3,status:'Approved',remarks:MARK});
+ // a half-day that must NOT be touched
+ await api('POST','/api/leave/add',{employeeId:people[0].employee_id,dateFrom:'2027-03-07',leaveType:'HD',qty:2,status:'Approved',remarks:MARK+' halfday'});
+
+ /*
+   THE FILE IS BUILT FROM WHAT IS ACTUALLY RECORDED, NOT FROM NOTHING.
+
+   The first version of this wrote a file of zeros with three figures in
+   it and expected everything else to agree - which only holds on an
+   empty database. On a machine with a year of leave in it, every one of
+   those zeros is a disagreement, and the import correctly undoes a
+   year's rows to honour them. The test called that a failure; it was
+   the feature.
+
+   So the file states the CURRENT total for every person and every type,
+   and then moves exactly three figures. Everything else agrees by
+   construction, on any database, including his.
+ */
+ const PFROM='2027-01-01', PTO='2027-11-30';
+ const base = {};
+ (await api('GET','/api/leave/rows?year=2027')).body.rows.forEach(r => {
+   if (r.status!=='Approved' || r.undone || r.leave_type==='HD') return;
+   if (r.date_from < PFROM || r.date_from > PTO) return;
+   base[r.employee_id] = base[r.employee_id] || {};
+   base[r.employee_id][r.leave_type] = (base[r.employee_id][r.leave_type]||0) + r.qty;
+ });
+ const COL={EL:'E/L',CL:'C/L',SL:'S/L',LWP:'LWOP',LA:'Late',EE:'Early'};
+ const asIs = id => {
+   const v={}; Object.keys(COL).forEach(k=>{ v[COL[k]] = (base[id]||{})[k] || 0; });
+   return v;
+ };
+ const have = (id,k) => ((base[id]||{})[k] || 0);
+
+ const f0 = asIs(people[0].employee_id); f0['Late'] = have(people[0].employee_id,'LA') + 3;
+ const f1 = asIs(people[1].employee_id);                         // every figure as-is
+ const f2 = asIs(people[2].employee_id); f2['Early'] = 0;        // down to nothing
+
+ const file=[lines[0],
+   mk(people[0].employee_id,people[0].name,f0),
+   mk(people[1].employee_id,people[1].name,f1),
+   mk(people[2].employee_id,people[2].name,f2),
+   mk('99999999','Somebody Else',asIs('nobody'))
+ ].join('\r\n');
+
+ const look=await api('POST','/api/leave/crosscheck',{text:file});
+ chk('THE FILE IS READ', look.status===200&&look.body.ok, JSON.stringify(look.body).slice(0,120));
+ const r=look.body;
+ chk('  the period comes from the file', r.period.from==='2027-01-01'&&r.period.to==='2027-11-30', JSON.stringify(r.period));
+ chk('  NOTHING WAS WRITTEN BY LOOKING',
+     (await api('GET','/api/leave/rows?year=2027')).body.rows.filter(x=>/Attendance file/.test(x.remarks)).length===0);
+
+ const find=(id,k)=>r.changes.filter(c=>c.employeeId===id&&c.key===k)[0];
+ chk('A DIFFERENCE IS FOUND where the file is higher',
+     !!find(people[0].employee_id,'LA') &&
+     find(people[0].employee_id,'LA').difference===3,
+     JSON.stringify(find(people[0].employee_id,'LA')));
+ chk('AND WHERE THE FILE SAYS NONE and we have three',
+     !!find(people[2].employee_id,'EE') && find(people[2].employee_id,'EE').file===0,
+     JSON.stringify(find(people[2].employee_id,'EE')));
+ chk('A FILE THAT AGREES PRODUCES NO DIFFERENCES AT ALL',
+     !r.changes.some(c=>c.employeeId===people[1].employee_id) &&
+     r.agreed.filter(a=>a.employeeId===people[1].employee_id).length===6,
+     r.changes.filter(c=>c.employeeId===people[1].employee_id).length+' changes for that person');
+ chk('SOMEBODY NOT ON THE DIRECTORY IS NAMED, NOT IMPORTED',
+     r.unknown.length===1 && r.unknown[0].employeeId==='99999999', JSON.stringify(r.unknown));
+ chk('AND THE DIRECTORY PEOPLE NOT IN THE FILE ARE LEFT ALONE',
+     r.notInFile.length > 0, r.notInFile.length + ' untouched');
+ chk('HALF-DAYS ARE NOT IN THE COMPARISON AT ALL',
+     !r.changes.concat(r.agreed).some(c=>c.key==='HD'), 'no HD rows');
+
+ // apply
+ const go=await api('POST','/api/leave/crosscheck/apply',{text:file,name:'EAS_Att_Summary.xls'});
+ chk('ADOPTING ANSWERS', go.status===200&&go.body.ok, JSON.stringify(go.body).slice(0,150));
+
+ const rows=(await api('GET','/api/leave/rows?year=2027')).body.rows;
+ const mine=id=>rows.filter(x=>x.employee_id===id);
+ const counts=(id,k)=>mine(id).filter(x=>x.leave_type===k&&x.status==='Approved'&&!x.undone)
+   .reduce((s,x)=>s+x.qty,0);
+
+ chk('  THE FIGURE IS NOW THE FILE’S', counts(people[0].employee_id,'LA')===8,
+     'late = '+counts(people[0].employee_id,'LA'));
+ chk('  the typed row is UNDONE, not deleted',
+     mine(people[0].employee_id).some(x=>x.remarks===MARK&&x.undone&&x.undone.by===can.employee_id),
+     JSON.stringify(mine(people[0].employee_id).filter(x=>x.remarks===MARK).map(x=>x.undone)));
+ chk('  A FILE FIGURE OF ZERO WRITES NO ROW, it just undoes',
+     counts(people[2].employee_id,'EE')===0 &&
+     !mine(people[2].employee_id).some(x=>/Attendance file/.test(x.remarks)&&x.leave_type==='EE'),
+     'early = '+counts(people[2].employee_id,'EE'));
+ chk('  EVERY FIGURE THAT MATCHED WAS LEFT COMPLETELY ALONE',
+     counts(people[1].employee_id,'CL')===have(people[1].employee_id,'CL') &&
+     mine(people[1].employee_id).every(x=>x.remarks!==MARK||!x.undone),
+     'casual = '+counts(people[1].employee_id,'CL')+' vs '+
+     have(people[1].employee_id,'CL'));
+ chk('  AND THE HALF-DAY IS UNTOUCHED',
+     counts(people[0].employee_id,'HD')===2, 'half-days = '+counts(people[0].employee_id,'HD'));
+ chk('  the whole import is ONE batch, so it can be undone in one press',
+     rows.filter(x=>/Attendance file/.test(x.remarks)).every(x=>x.batch===go.body.batch) &&
+     go.body.batch, 'batch '+go.body.batch);
+ chk('  and the official row says where it came from',
+     rows.some(x=>/Attendance file 2027-01-01 to 2027-11-30/.test(x.remarks)),
+     (rows.filter(x=>/Attendance/.test(x.remarks))[0]||{}).remarks);
+
+ // running it twice must find nothing
+ const again=await api('POST','/api/leave/crosscheck',{text:file});
+ chk('RUNNING IT AGAIN FINDS NOTHING TO DO', again.body.changes.length===0,
+     again.body.changes.length+' differences');
+
+ // cleanup
+ for(const x of (await api('GET','/api/leave/rows?year=2027')).body.rows
+     .filter(x=>String(x.remarks).indexOf(MARK)===0||/Attendance file/.test(x.remarks))){
+   await api('POST','/api/leave/delete',{id:x.id});
+ }
+ const left=(await api('GET','/api/leave/rows?year=2027')).body.rows
+   .filter(x=>String(x.remarks).indexOf(MARK)===0||/Attendance file/.test(x.remarks)).length;
+ chk('nothing this run made is left behind', left===0, left+' rows');
+ console.log(''); console.log('  '+(total-bad)+' passed, '+bad+' failed');
+ await db.pool.end(); process.exit(bad?1:0);
+})();

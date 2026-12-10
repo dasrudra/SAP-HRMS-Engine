@@ -159,7 +159,11 @@
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
+/* Under the legend it sits in a narrow column beside a chart, so it is
+   held to a readable measure. The crosscheck card gives it the width of
+   the card, where 46ch would be four lines in a very wide box. */
 .lv-scale-note { margin: 9px 0 0; max-width: 46ch; }
+.card-body > .lv-scale-note { max-width: 78ch; margin: 10px 0 0; }
 
 
 /* =========================================================================
@@ -602,3 +606,16 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
 .lv-move i { font-style: normal; color: #b08432; font-size: 13px; }
 /* The figure that has not happened. Amber, never the page's own ink. */
 .lv-move b.lv-would { color: #a96c0b; }
+
+
+/* ---- the month-end crosscheck ---- */
+.lv-x-head {
+  font-size: 12.5px; color: var(--text-dim); margin: 11px 0 2px;
+  font-variant-numeric: tabular-nums;
+}
+.lv-up { color: var(--red-ink); font-weight: 700; }
+.lv-dn { color: var(--green-ink); font-weight: 700; }
+#lvXTable td b.lv-would { color: #a96c0b; }
+.lv-note.is-good {
+  background: var(--green-bg); border-color: #cfe0c6; color: var(--green-ink);
+}

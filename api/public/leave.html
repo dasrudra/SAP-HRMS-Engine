@@ -221,6 +221,49 @@
       </div>
     </div>
 
+    <!-- ===================================================================
+         THE MONTH-END CROSSCHECK
+         ===================================================================
+         HR's export is one row per person with TOTALS for a period - it
+         carries no date against any single late arrival, so there is no
+         matching an event in it to an event here. The only question it
+         can answer is "what is this person's total for this period", and
+         where that disagrees with what was typed, it wins.
+
+         Two steps on purpose. Nothing is written until the differences
+         have been looked at: an import that applied itself on upload
+         would be one mis-clicked file away from rewriting a year.
+    -->
+    <div class="card">
+      <div class="card-head">
+        Month-end crosscheck
+        <span class="head-note">HR's attendance file</span>
+      </div>
+      <div class="card-body">
+        <div class="lv-filebar">
+          <input id="lvXFile" type="file" class="lv-file-in"
+                 accept=".xls,.xlsx,.txt,.csv,.tsv">
+          <label class="lv-file-btn" for="lvXFile">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                 stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round"
+                 aria-hidden="true">
+              <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <path d="M12 18v-7M9 14l3-3 3 3"/>
+            </svg>
+            Choose the attendance file
+          </label>
+          <span class="lv-file-nm" id="lvXName">No file chosen</span>
+        </div>
+        <p class="lv-tiny lv-scale-note">
+          The file HR sends is one row per person with totals for a whole
+          period. Nothing is written until you have seen the differences.
+          Half-days are not in it, so they are never touched.
+        </p>
+        <div id="lvXOut"></div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-head">
         <span id="lvPanelTitle">Individual status</span>
@@ -1129,14 +1172,31 @@
       const first = g.kids[0];
       const open = !!state.openBatches[g.batch];
       const total = g.kids.reduce(function (s, x) { return s + x.qty; }, 0);
+      /*
+        A BATCH CAN HOLD MORE THAN ONE TYPE NOW.
+
+        "All employees" writes one type to everybody, so the collapsed
+        row printed the first kid's type and "N each" and both were true.
+        A crosscheck batch is one row per person PER TYPE at whatever
+        figure the file gave, so the first kid describes only the first
+        kid - it would have said "Earned Leave, 3 each" over a batch of
+        six types and thirty different quantities.
+      */
+      const kinds = {};
+      g.kids.forEach(function (x) { kinds[x.leave_type] = true; });
+      const mixed = Object.keys(kinds).length > 1;
+      const sameQty = g.kids.every(function (x) { return x.qty === first.qty; });
       return '<tr class="lv-batch' + (first.undone ? ' is-undone' : '') + '">' +
         '<td class="lv-dates">' + dateCell(first) + '</td>' +
         '<td><button class="lv-open" type="button" data-open="' + g.batch +
           '" title="' + (open ? 'Collapse' : 'Show everybody in this batch') +
           '">' + (open ? '&#x2212;' : '+') + '</button> <b>' +
           g.kids.length + ' employees</b></td>' +
-        '<td>' + escapeHtml(first.typeName) + '</td>' +
-        '<td class="lv-num">' + num(first.qty) + ' each' +
+        '<td>' + (mixed
+          ? '<span class="lv-muted">' + Object.keys(kinds).length +
+            ' types</span>'
+          : escapeHtml(first.typeName)) + '</td>' +
+        '<td class="lv-num">' + (sameQty ? num(first.qty) + ' each' : 'mixed') +
           '<br><span class="lv-muted" style="font-size:10px">' + num(total) +
           ' in total</span></td>' +
         '<td>' + statPill(first.status) + '</td>' +
@@ -1463,6 +1523,145 @@
     }
   }
 
+  // =======================================================================
+  // THE MONTH-END CROSSCHECK
+  // =======================================================================
+  /*
+    The file is held HERE, as text, from the moment it is read until it
+    is adopted - and it is the text, not the comparison, that is sent to
+    be applied. The server reads it again and works the differences out
+    for itself, so a page left open while somebody else records leave
+    cannot adopt figures that were true half an hour ago.
+  */
+  const cross = { text: '', name: '', report: null };
+
+  async function crosscheckPick() {
+    const input = document.getElementById('lvXFile');
+    const file = input && input.files && input.files[0];
+    const out = document.getElementById('lvXOut');
+    const nm = document.getElementById('lvXName');
+    if (!file) { nm.textContent = 'No file chosen'; out.innerHTML = ''; return; }
+
+    nm.textContent = file.name + '  ' + kb(file.size);
+    nm.classList.add('is-on');
+    out.innerHTML = '<p class="empty">Reading it...</p>';
+
+    try {
+      cross.text = await file.text();
+      cross.name = file.name;
+      const got = await post('/api/leave/crosscheck', { text: cross.text });
+      cross.report = got;
+      renderCrosscheck(got);
+    } catch (err) {
+      cross.text = ''; cross.report = null;
+      out.innerHTML = '<div class="lv-note is-warn"><b>Could not read it.</b> ' +
+        escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  function renderCrosscheck(r) {
+    const out = document.getElementById('lvXOut');
+    let html = '';
+
+    html += '<div class="lv-x-head">' +
+      '<b>' + escapeHtml(r.period.from) + '</b> to <b>' +
+      escapeHtml(r.period.to) + '</b>' +
+      '<span class="lv-muted"> &#xb7; ' + r.people + ' people in the file' +
+      ' &#xb7; ' + r.agreed.length + ' figures already match</span></div>';
+
+    (r.problems || []).forEach(function (p) {
+      html += '<div class="lv-note is-warn">' + escapeHtml(p) + '</div>';
+    });
+    if (r.unknown.length) {
+      html += '<div class="lv-note is-warn"><b>' + r.unknown.length +
+        ' in the file are not on the directory</b> and were skipped: ' +
+        r.unknown.slice(0, 6).map(function (u) {
+          return escapeHtml(u.name) + ' (' + escapeHtml(u.employeeId) + ')';
+        }).join(', ') + (r.unknown.length > 6 ? ' and others' : '') + '</div>';
+    }
+    if (r.notInFile.length) {
+      html += '<div class="lv-note"><b>' + r.notInFile.length +
+        ' on the directory are not in the file</b> and were left untouched: ' +
+        r.notInFile.slice(0, 6).map(function (u) {
+          return escapeHtml(u.name);
+        }).join(', ') + (r.notInFile.length > 6 ? ' and others' : '') +
+        '. Not being mentioned is not the same as nil.</div>';
+    }
+
+    if (!r.changes.length) {
+      html += '<div class="lv-note is-good"><b>Everything agrees.</b> ' +
+        'Nothing to adopt, and nothing was written.</div>';
+      out.innerHTML = html;
+      return;
+    }
+
+    html += '<div class="lv-peek" style="margin-top:12px">' +
+      '<div class="lv-peek-h"><span class="lv-peek-pill">NOT SAVED YET</span>' +
+      r.changes.length + ' figure' + (r.changes.length === 1 ? '' : 's') +
+      ' differ. Adopting takes the file\'s number and undoes what was ' +
+      'typed - undone rows stay in the list and can be restored.' +
+      '</div></div>';
+
+    html += '<div class="table-wrap lv-scroll" style="margin-top:10px">' +
+      '<table id="lvXTable"><thead><tr>' +
+      '<th>Employee</th><th>Type</th><th class="lv-num">Recorded</th>' +
+      '<th class="lv-num">File</th><th class="lv-num">Change</th>' +
+      '</tr></thead><tbody>' +
+      r.changes.map(function (c) {
+        const up = c.difference > 0;
+        return '<tr><td class="name">' + escapeHtml(c.name) + '</td>' +
+          '<td>' + escapeHtml(c.type) + '</td>' +
+          '<td class="lv-num">' + num(c.recorded) + '</td>' +
+          '<td class="lv-num"><b class="lv-would">' + num(c.file) +
+            '</b></td>' +
+          '<td class="lv-num ' + (up ? 'lv-up' : 'lv-dn') + '">' +
+            (up ? '+' : '') + num(c.difference) + '</td></tr>';
+      }).join('') + '</tbody></table></div>';
+
+    html += '<div class="lv-rowflex" style="margin-top:12px">' +
+      '<button class="btn btn-primary" id="lvXApply">Adopt the file\'s ' +
+      'figures</button>' +
+      '<span class="lv-tiny">The file wins. ' + r.changes.length +
+      ' row' + (r.changes.length === 1 ? '' : 's') + ' will change.</span>' +
+      '</div>';
+
+    out.innerHTML = html;
+    document.getElementById('lvXApply')
+      .addEventListener('click', crosscheckApply);
+  }
+
+  async function crosscheckApply() {
+    const button = document.getElementById('lvXApply');
+    const r = cross.report;
+    if (!r || !cross.text) return;
+
+    if (!window.confirm('Adopt the attendance file for ' + r.period.from +
+        ' to ' + r.period.to + '?\n\n' + r.changes.length +
+        ' figure(s) will be replaced by the file\'s. What was typed is ' +
+        'undone, not deleted, and stays in Leave transactions.')) return;
+
+    button.disabled = true;
+    button.textContent = 'Adopting...';
+    try {
+      const done = await post('/api/leave/crosscheck/apply',
+        { text: cross.text, name: cross.name });
+      document.getElementById('lvXFile').value = '';
+      document.getElementById('lvXName').textContent = 'No file chosen';
+      document.getElementById('lvXName').classList.remove('is-on');
+      cross.text = ''; cross.report = null;
+      document.getElementById('lvXOut').innerHTML =
+        '<div class="lv-note is-good"><b>Done.</b> ' +
+        escapeHtml(done.message) + '</div>';
+      await refresh();
+      easShell.say(done.message);
+    } catch (err) {
+      /* The file stays loaded, so the button can simply be pressed again. */
+      button.disabled = false;
+      button.textContent = 'Adopt the file\'s figures';
+      easShell.say('Not adopted. ' + err.message);
+    }
+  }
+
   async function removeOne(body, confirmWith) {
     if (confirmWith && !window.confirm(confirmWith)) return;
     try {
@@ -1567,6 +1766,9 @@
   });
 
   document.getElementById('lvAdd').addEventListener('click', addRow);
+
+  document.getElementById('lvXFile')
+    .addEventListener('change', crosscheckPick);
 
   document.getElementById('lvFile').addEventListener('change', showPicked);
   document.getElementById('lvFileClear').addEventListener('click', clearPicked);

@@ -652,6 +652,148 @@ async function remove(what, by) {
 }
 
 
+/*
+  ---------------------------------------------------------------------------
+  THE MONTH-END CROSSCHECK
+  ---------------------------------------------------------------------------
+
+  HR exports one row per person with TOTALS for a period - see the long
+  note at the top of attendance.js for why that rules out matching events
+  by date, and why the file therefore wins outright where it disagrees.
+
+  Two halves, and they are deliberately separate calls: recordedInPeriod
+  reads, applyCrosscheck writes, and the screen shows the comparison
+  between them so that nothing is written before somebody has looked at
+  it. A month-end import that applied itself on upload would be one
+  mis-clicked file away from rewriting a year.
+*/
+
+/**
+ * What the system counts inside a period, per person, per type.
+ *
+ * THE SAME RULE THE BALANCES USE - Approved and not undone, which is
+ * leave.counts(). A pending row is not in anybody's total, so it is not
+ * in this comparison either, and a row somebody already undid must not
+ * come back into it.
+ *
+ * HALF-DAYS ARE NOT FILTERED OUT HERE, AND DO NOT NEED TO BE.
+ *
+ * The first version had `AND leave_type <> 'HD'` on this query, which
+ * read well and could not change a thing: compare() walks the types the
+ * FILE has, and the file has no half-day column, so a half-day total
+ * coming back from here is never looked at. A mutation sweep removing
+ * that line broke nothing, which is how it was found.
+ *
+ * The protection is real, it just lives somewhere else - attendance.js
+ * COLUMNS has no HD entry, so no comparison and no undo can ever name
+ * that type. A line here that cannot fail is worse than no line: it
+ * tells the next reader the guard is in the SQL, and they will believe
+ * it.
+ */
+async function recordedInPeriod(from, to) {
+  const out = await db.query(`
+    SELECT employee_id, leave_type, SUM(qty)::float8 AS total
+      FROM leave_tx
+     WHERE date_from >= $1::date
+       AND date_from <= $2::date
+       AND status = 'Approved'
+       AND undone_at IS NULL
+     GROUP BY employee_id, leave_type`, [String(from), String(to)]);
+
+  const by = {};
+  out.forEach(function (r) {
+    const id = String(r.employee_id);
+    if (!by[id]) by[id] = {};
+    by[id][r.leave_type] = Number(r.total) || 0;
+  });
+  return by;
+}
+
+
+/**
+ * Adopt the file's figures for the differences given.
+ *
+ * ALL OR NOTHING, in one transaction, for the same reason add() is: a
+ * half-applied crosscheck leaves a ledger in which some people have been
+ * corrected and some have not, with nothing on screen saying which.
+ *
+ * Each difference is two statements. The typed rows for that person and
+ * that type inside the period are UNDONE - not deleted, so what was
+ * recorded by hand stays visible beside what replaced it and either can
+ * be restored. Then one row carrying the official figure is written.
+ *
+ * A FILE FIGURE OF ZERO WRITES NO ROW. The old rows are undone and the
+ * total is zero, which is what the file said. A zero-quantity row would
+ * fail the qty CHECK, and rightly - "nothing happened" is the absence of
+ * a record, not a record of nothing.
+ *
+ * ONE BATCH FOR THE WHOLE IMPORT, so a file uploaded in error is one
+ * press of Undo batch away from being taken back.
+ */
+async function applyCrosscheck(period, changes, by, label) {
+  const list = (changes || []).filter(function (c) {
+    return c && c.employeeId && c.key;
+  });
+  if (!list.length) {
+    return { ok: false, error: 'There is nothing to adopt - every figure ' +
+      'in that file already matches what is recorded.' };
+  }
+
+  const from = String(period.from);
+  const to = String(period.to);
+  const note = 'Attendance file ' + from + ' to ' + to +
+               (label ? ' (' + String(label).slice(0, 80) + ')' : '');
+
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const seq = await client.query("SELECT nextval('leave_batch_seq') AS n");
+    const batchId = Number(seq.rows[0].n);
+
+    let undone = 0;
+    let written = 0;
+
+    for (const c of list) {
+      const gone = await client.query(`
+        UPDATE leave_tx
+           SET undone_at = now(), undone_by = $4
+         WHERE employee_id = $1
+           AND leave_type = $2
+           AND date_from >= $3::date
+           AND date_from <= $5::date
+           AND status = 'Approved'
+           AND undone_at IS NULL
+        RETURNING id`,
+        [String(c.employeeId), String(c.key), from, String(by), to]);
+      undone += gone.rows.length;
+
+      const qty = Number(c.file) || 0;
+      if (qty > 0) {
+        await client.query(INSERT_SQL, [
+          String(c.employeeId), to, null, String(c.key), qty, 'Approved',
+          note, batchId, String(by), null
+        ]);
+        written += 1;
+      }
+    }
+
+    await client.query('COMMIT');
+    console.log('  Crosscheck ' + from + '..' + to + ': undid ' + undone +
+                ', wrote ' + written + ' as batch ' + batchId +
+                ', by ' + by);
+
+    return { ok: true, batch: batchId, undone: undone, written: written,
+             period: { from: from, to: to } };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+
 /**
  * Take a record back, or put it back.
  *
@@ -828,6 +970,8 @@ module.exports = {
   add: add,
   remove: remove,
   undo: undo,
+  recordedInPeriod: recordedInPeriod,
+  applyCrosscheck: applyCrosscheck,
   fileBytes: fileBytes,
   fileBelongsTo: fileBelongsTo,
   sweepFiles: sweepFiles,
