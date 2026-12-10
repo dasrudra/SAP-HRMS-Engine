@@ -647,6 +647,64 @@ async function main() {
         /run-on-boot\.js --install/.test(echoed),
         'it reports a direct start as an ordinary success');
 
+  // =======================================================================
+  console.log('');
+  console.log('  Nothing points outside the project');
+  // =======================================================================
+  /*
+    A TEST THAT NEEDS A FILE NOBODY COMMITTED ONLY WORKS WHERE IT WAS
+    WRITTEN.
+
+    attendance-test.js shipped reading HR's export from an absolute path
+    under /tmp - a directory that existed on the machine the test was
+    written on and nowhere else. On TVL-EAS-0004 it died with ENOENT
+    before one assertion in that half had run, and the failure named a
+    path nobody could make sense of.
+
+    One mistake is a mistake; the same mistake twice is a missing check.
+    So every .js file in this folder is read, and any absolute path that
+    is not inside the project fails here - where it is one line to read
+    - rather than on somebody else's machine at the moment they needed
+    the suite to work.
+  */
+  const sources = fs.readdirSync(__dirname)
+    .filter(function (f) { return /\.js$/.test(f); });
+
+  /*
+    WHAT IS OPENED, NOT WHAT IS MENTIONED.
+
+    The first version of this flagged any absolute path in a quoted
+    string anywhere, and backup-test.js failed it at once - for a line
+    asserting on the TEXT of a Windows error message, "mkdir 'G:\My
+    Drive\Backups'", which is data about a sentence and not a file
+    anybody opens.
+
+    A check that cries wolf gets deleted by the third person who hits
+    it. So this one asks the narrow question that matches the bug: is an
+    absolute path being handed STRAIGHT to a call that touches the disk.
+  */
+  const OPENS = 'readFileSync|writeFileSync|appendFileSync|readdirSync|' +
+                'existsSync|statSync|unlinkSync|createReadStream|' +
+                'createWriteStream|readFile|writeFile|openSync';
+  const ABSOLUTE = '\\/(?:tmp|home|root|var|mnt|media|Users)\\/|[A-Za-z]:\\\\';
+  const stray = new RegExp(
+    '(?:' + OPENS + ')\\s*\\(\\s*[\'"`](?:' + ABSOLUTE + ')', 'g');
+
+  const strays = [];
+  sources.forEach(function (f) {
+    /* block comments out first, so prose explaining a path is not code */
+    const text = fs.readFileSync(path.join(__dirname, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    text.split('\n').forEach(function (line, i) {
+      if (/^\s*\/\//.test(line)) return;
+      const hit = line.match(stray);
+      if (hit) strays.push(f + ':' + (i + 1) + '  ' + hit[0].slice(0, 48));
+    });
+  });
+
+  check('NO FILE HERE OPENS AN ABSOLUTE PATH OUTSIDE THE PROJECT',
+        strays.length === 0, strays.slice(0, 4).join('   '));
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');

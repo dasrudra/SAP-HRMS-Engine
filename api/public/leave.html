@@ -1535,6 +1535,81 @@
   */
   const cross = { text: '', name: '', report: null };
 
+  /**
+   * HR's report as tab separated text, whatever shape it arrived in.
+   *
+   * TWO SHAPES, AND BOTH HAVE NOW ARRIVED:
+   *
+   *   EAS_Att_Summary_Jan-Nov-26.xls    tab separated text with an
+   *                                     Excel name. Windows calls it a
+   *                                     spreadsheet; it never was one.
+   *   EAS_Att_Summary_Jan-Nov-26.xlsx   a real workbook - a ZIP of XML,
+   *                                     which .text() reads as mojibake.
+   *
+   * The server only ever sees text, so the conversion happens here. A
+   * real workbook starts with the two bytes PK, which is the signature
+   * of every ZIP ever written, and that is what decides - not the
+   * extension, which has already lied once.
+   *
+   * raw: true on purpose. A date in a workbook is a serial number and
+   * SheetJS would format it using the cell's display format, which is
+   * whatever HR's machine happened to be set to. The number is handed
+   * over untouched and attendance.js turns it into a date, so the
+   * answer does not depend on somebody else's regional settings.
+   */
+  async function readSheet(file) {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const isZip = head[0] === 0x50 && head[1] === 0x4b;      /* "PK" */
+    if (!isZip) return file.text();
+
+    await loadSheetReader();
+    const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()),
+                         { type: 'array' });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    if (!sheet) throw new Error('That workbook has no sheets in it.');
+    return XLSX.utils.sheet_to_csv(sheet, { FS: '\t', raw: true });
+  }
+
+  /**
+   * Fetch SheetJS, the first time a workbook is actually picked.
+   *
+   * NOT A SCRIPT TAG IN THE HEAD. The library is 861 KB and the
+   * crosscheck runs once a month; a tag would make every visit to this
+   * screen pay for it, including the thirty days nobody opens a file.
+   *
+   * Loaded once and remembered - the promise itself is cached, so two
+   * quick picks share one request rather than racing to append two
+   * copies of the same script.
+   */
+  let sheetReader = null;
+  function loadSheetReader() {
+    if (typeof XLSX !== 'undefined') return Promise.resolve();
+    if (sheetReader) return sheetReader;
+
+    sheetReader = new Promise(function (resolve, reject) {
+      const tag = document.createElement('script');
+      tag.src = 'vendor/xlsx.full.min.js';
+      tag.onload = function () {
+        if (typeof XLSX === 'undefined') {
+          reject(new Error('The spreadsheet reader loaded but did not ' +
+            'start. Reload the page and try again.'));
+          return;
+        }
+        resolve();
+      };
+      tag.onerror = function () {
+        /* the promise is cleared so a later try is not stuck with this */
+        sheetReader = null;
+        reject(new Error('That is a real .xlsx workbook and the reader ' +
+          'for it is not on this machine. In the api folder run: ' +
+          'node vendor.js - or ask HR for the file saved as Tab ' +
+          'delimited text, which needs no reader at all.'));
+      };
+      document.head.appendChild(tag);
+    });
+    return sheetReader;
+  }
+
   async function crosscheckPick() {
     const input = document.getElementById('lvXFile');
     const file = input && input.files && input.files[0];
@@ -1547,7 +1622,7 @@
     out.innerHTML = '<p class="empty">Reading it...</p>';
 
     try {
-      cross.text = await file.text();
+      cross.text = await readSheet(file);
       cross.name = file.name;
       const got = await post('/api/leave/crosscheck', { text: cross.text });
       cross.report = got;

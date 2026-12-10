@@ -41,7 +41,6 @@ require('dotenv').config();
 const attendance = require('./attendance');
 const auth = require('./auth');
 const db = require('./db');
-const fs = require('fs');
 
 const B = 'http://127.0.0.1:3000';
 let bad = 0, total = 0;
@@ -81,6 +80,52 @@ chk('  AND THE FIRST OF A MONTH DOES NOT SLIDE INTO THE LAST OF THE ONE BEFORE',
     attendance.isoDate('1/1/2027') === '2027-01-01' &&
     attendance.isoDate('12/31/2027') === '2027-12-31',
     attendance.isoDate('1/1/2027') + ' / ' + attendance.isoDate('12/31/2027'));
+
+/*
+  AND THE SAME FILE AS A REAL WORKBOOK.
+
+  HR sends this report in two shapes and both have arrived: tab
+  separated text with an .xls name, and a genuine .xlsx. In the workbook
+  a date is an Excel serial - the first of January 2026 is the number
+  46023 - and nothing in the cell says so.
+
+  The browser converts the workbook to tab separated text before it is
+  sent, so what reaches the parser differs only in the date columns.
+  That is exactly what is driven here.
+*/
+const SERIAL = [
+  'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly',
+  '20000011\tOne Person\t46023\t46356\t0\t9\t2\t0\t6\t6'
+].join('\r\n');
+
+const serial = attendance.parse(SERIAL);
+chk('A WORKBOOK\u2019S SERIAL DATES ARE READ AS DATES',
+    serial.ok && serial.period.from === '2026-01-01' &&
+    serial.period.to === '2026-11-30',
+    JSON.stringify(serial.period || serial.error));
+
+/*
+  Day zero is 1899-12-30 and not 1900-01-01, because Lotus 1-2-3
+  believed 1900 was a leap year and Excel copied the bug on purpose.
+  Counting from the 30th absorbs the phantom 29th of February 1900. Off
+  by one here is off by one on every date this system will ever import.
+*/
+chk('  from the right day zero, which is not the first of January 1900',
+    attendance.isoDate('46023') === '2026-01-01' &&
+    attendance.isoDate('1') === '' &&
+    attendance.isoDate('44927') === '2023-01-01',
+    attendance.isoDate('44927'));
+
+/*
+  THE RANGE CHECK, WHICH IS NOT DECORATION. Nearly every column in this
+  file is a small integer - Present is 260, Holiday is 63, Late is 6.
+  Without a bound a stray 63 in a date column reads as the fourth of
+  March 1900 and quietly becomes the period that gets rewritten.
+*/
+chk('  AND A COUNT IS NEVER MISTAKEN FOR A DATE',
+    ['63', '260', '0', '6', '1900'].every(n => attendance.isoDate(n) === ''),
+    ['63', '260', '0', '6', '1900'].map(n => n + '->' +
+      JSON.stringify(attendance.isoDate(n))).join(' '));
 
 chk('  every column maps to a leave type',
     sample.types.map(t => t.key).join(',') === 'EL,CL,SL,LWP,LA,EE',
@@ -160,17 +205,42 @@ console.log('  The whole thing, over HTTP, against real rows');
    body:b?JSON.stringify(b):undefined}); let j=null;try{j=await r.json();}catch(e){}
    return {status:r.status,body:j};};
 
- // Build a file in HR's format from the real one, but for OUR test people
- const real=fs.readFileSync('/tmp/claude-0/-home-user-SAP-HRMS-Engine/4ac2f217-39a6-5de0-a194-590ccc09c3ac/scratchpad/xls/att.xls','utf8');
- const lines=real.split(/\r?\n/).filter(l=>l.trim());
- const head=lines[0].split('\t');
+ /*
+   HR'S COLUMNS, WRITTEN OUT HERE, AND NOT READ FROM A FILE ON DISK.
+
+   The first version of this read the real export to borrow its header,
+   from an absolute path that existed on one machine and nowhere else.
+   On TVL-EAS-0004 it died with ENOENT before a single assertion in this
+   half had run. A test that needs a file nobody committed is a test
+   that only works where it was written.
+
+   So the real thirty-nine columns are a literal, in HR's own order and
+   spelling. Fidelity is kept - the parser still has to find its six
+   among thirty-nine, in the positions they really occupy - and the
+   suite now runs anywhere the repository does.
+ */
+ const HEAD = ['EmployeeID','Name','Joining','Designation','Company','Unit',
+   'Department','Section','S/Section','Floor','WorkingSection',
+   'Start Date','End Date','Present','Absent','ADP','Holiday','W/H','D/O',
+   'E/L','C/L','S/L','*SL','SPL','LWOP','M/L','LWW','LO','PLO','S',
+   'WorkHours','W/Hour','Over Time','OTHours','Late','Early','Grade',
+   'Status','Disciplinary Count'];
+
  const people=(await api('GET','/api/leave/people')).body.people.slice(0,3);
- const col=n=>head.indexOf(n);
- const mk=(id,name,vals)=>{const c=lines[1].split('\t').slice();
-   c[col('EmployeeID')]=id; c[col('Name')]=name;
+ const col=n=>HEAD.indexOf(n);
+ const mk=(id,name,vals)=>{
+   const c=HEAD.map(()=> '0');
+   c[col('Name')]=name; c[col('EmployeeID')]=id;
+   c[col('Joining')]='1/1/2020'; c[col('Designation')]='Officer';
+   c[col('Company')]='TVL'; c[col('Unit')]='TVL';
+   c[col('Department')]='Enterprise Applications Services';
+   c[col('Section')]='Enterprise Applications Services';
+   c[col('Grade')]='Bank(YO)'; c[col('Status')]='';
+   c[col('W/Hour')]='2070:00:00'; c[col('Over Time')]='0:00:00';
    c[col('Start Date')]='1/1/2027'; c[col('End Date')]='11/30/2027';
    Object.keys(vals).forEach(k=>{c[col(k)]=String(vals[k]);});
    return c.join('\t');};
+ const lines=[HEAD.join('\t')];
 
  const MARK='XCHK-TEST';
  await api('POST','/api/leave/add',{employeeId:people[0].employee_id,dateFrom:'2027-03-04',leaveType:'LA',qty:5,status:'Approved',remarks:MARK});

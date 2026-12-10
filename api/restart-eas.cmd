@@ -131,13 +131,18 @@ powershell -NoProfile -Command "$ps=Get-CimInstance Win32_Process -Filter 'Name=
 rem  Now wait for Task Scheduler itself. Get-ScheduledTask returns a State
 rem  enum - Ready, Running, Disabled - which is the same word on every
 rem  Windows, unlike the schtasks /query text, which is translated.
-echo         waiting for the scheduler to let go
+rem  SILENT WHEN THERE IS NOTHING TO SAY. The usual case is that the
+rem  scheduler has already let go by the time this runs, and a line
+rem  reporting that it says Ready is one more thing to read on a screen
+rem  somebody is scanning for the one line that matters. It speaks only
+rem  when it actually has to wait, and when the wait did not work.
 set /a SETTLE=0
 
 :settle
 set "TSTATE="
 for /f "usebackq delims=" %%s in (`powershell -NoProfile -Command "try{[string](Get-ScheduledTask -TaskName '%TASK%').State}catch{'Unknown'}"`) do set "TSTATE=%%s"
 if /i not "!TSTATE!"=="Running" goto settled
+if !SETTLE!==0 echo         waiting for the scheduler to let go
 set /a SETTLE+=1
 if !SETTLE! GEQ 15 goto settled
 ping -n 3 127.0.0.1 >nul
@@ -145,7 +150,6 @@ goto settle
 
 :settled
 if /i "!TSTATE!"=="Running" echo         it STILL says Running - the start below will probably be ignored
-if /i not "!TSTATE!"=="Running" echo         it says !TSTATE!
 
 rem --- 3. kill whatever still holds the port --------------------------------
 echo   [3/5] freeing port %PORT%
@@ -218,12 +222,13 @@ goto dead
 
 
 rem --------------------------------------------------------------------------
+rem  The success message is one line. What a 401 from an unauthenticated
+rem  call means is worth knowing once and is in the header of this file;
+rem  printing the explanation on every restart for the rest of the year
+rem  buries the word that is actually being looked for.
 :good
 echo.
 echo   Running, and it has the leave routes.
-echo.
-echo   401 from /api/leave/boot with no token is the right answer: the
-echo   route is there and it refused an unauthenticated caller.
 echo.
 popd
 exit /b 0

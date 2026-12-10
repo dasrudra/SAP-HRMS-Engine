@@ -85,8 +85,47 @@ const COLUMNS = [
  * same fix.
  */
 function isoDate(text) {
-  const t = String(text || '').trim();
+  const t = String(text === undefined || text === null ? '' : text).trim();
   if (!t) return '';
+
+  /*
+    AN EXCEL SERIAL NUMBER, WHICH IS WHAT A REAL .xlsx ACTUALLY HOLDS.
+    
+    HR sends this report in two shapes, and both have now arrived:
+
+      EAS_Att_Summary_Jan-Nov-26.xls   tab separated text, dates as
+                                       "1/1/2026"
+      EAS_Att_Summary_Jan-Nov-26.xlsx  a real workbook, dates as 46023
+
+    A spreadsheet stores a date as the number of days since its own day
+    zero and leaves the formatting to the display. 46023 IS the first of
+    January 2026; nothing in the cell says so.
+
+    Day zero is 1899-12-30, not 1900-01-01: Lotus 1-2-3 believed 1900
+    was a leap year, Excel copied the bug deliberately for
+    compatibility, and every spreadsheet since has carried it. Counting
+    from the 30th absorbs the phantom 29th of February 1900.
+
+    Date.UTC and toISOString are both UTC, so this particular use of
+    Date cannot shift a day the way `new Date('1/1/2026')` does - that
+    one parses in local time and reads back in UTC, which in Dhaka turns
+    the first of January into the thirty-first of December.
+
+    THE RANGE CHECK IS NOT DECORATION. Most columns in this file are
+    small integers: Present is 260, Holiday is 63, Late is 6. Without a
+    bound, a stray "63" in a date column would be read as the fourth of
+    March 1900 and quietly become the period. 20000 to 60000 is 1954 to
+    2064, which is every date this system will ever be given and no
+    count it will ever see.
+  */
+  if (/^\d{4,5}(\.\d+)?$/.test(t)) {
+    const n = Math.floor(Number(t));
+    if (n >= 20000 && n <= 60000) {
+      return new Date(Date.UTC(1899, 11, 30) + n * 86400000)
+        .toISOString().slice(0, 10);
+    }
+    return '';
+  }
 
   let m = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
   if (m) {

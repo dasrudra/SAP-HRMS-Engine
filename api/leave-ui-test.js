@@ -1253,6 +1253,105 @@ async function main() {
 
     // =====================================================================
     console.log('');
+    console.log('  HR sends two shapes of file, and both have to open');
+    // =====================================================================
+    /*
+      THE EXTENSION HAS ALREADY LIED ONCE.
+
+      EAS_Att_Summary_Jan-Nov-26.xls is tab separated TEXT. The next one
+      HR sent, with the same name and .xlsx, is a real workbook - a ZIP
+      of XML, which .text() reads as mojibake and the parser refuses
+      with "that does not look like the attendance export".
+
+      So the page decides on the CONTENT, not the name: a real workbook
+      begins with the two bytes PK, the signature of every ZIP ever
+      written. These drive both branches through the actual card.
+
+      SheetJS itself is stubbed. It is a pinned library that uploads.html
+      has used for a year, and the thing worth testing is this page's
+      own wiring - that a ZIP is recognised, handed over, and that what
+      comes back is what gets posted. A stub also means the check runs
+      on a machine where node vendor.js has not been run.
+    */
+    const sheetTsv = [
+      'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly',
+      '20000011\tNot On The Directory\t46023\t46356\t0\t0\t0\t0\t0\t0'
+    ].join('\n');
+
+    await page.evaluate(function (tsv) {
+      window.__sheetCalls = [];
+      window.XLSX = {
+        read: function (bytes, opts) {
+          window.__sheetCalls.push({ bytes: bytes.length, opts: opts });
+          return { SheetNames: ['Sheet1'], Sheets: { Sheet1: {} } };
+        },
+        utils: {
+          sheet_to_csv: function (sheet, opts) {
+            window.__sheetCalls.push({ csv: opts });
+            return tsv;
+          }
+        }
+      };
+    }, sheetTsv);
+
+    /* a file whose first two bytes are PK, as a workbook's are */
+    await page.setInputFiles('#lvXFile', {
+      name: 'EAS_Att_Summary.xlsx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+                             Buffer.alloc(200)])
+    });
+    await page.waitForTimeout(2000);
+
+    const sheet = await page.evaluate(function () {
+      return {
+        calls: window.__sheetCalls || [],
+        out: (document.getElementById('lvXOut') || {}).textContent || ''
+      };
+    });
+
+    check('A REAL .xlsx IS RECOGNISED BY ITS CONTENT AND HANDED TO THE READER',
+          sheet.calls.length === 2 && sheet.calls[0].opts &&
+          sheet.calls[0].opts.type === 'array',
+          JSON.stringify(sheet.calls));
+
+    /*
+      raw: true MATTERS. A date in a workbook is a serial number, and
+      without this SheetJS formats it using the cell's own display
+      format - whatever HR's machine was set to. The number is handed
+      over untouched and attendance.js turns it into a date, so the
+      period does not depend on somebody else's regional settings.
+    */
+    check('  AS NUMBERS, NOT AS SOMEBODY ELSE\u2019S DATE FORMAT',
+          sheet.calls[1] && sheet.calls[1].csv &&
+          sheet.calls[1].csv.raw === true && sheet.calls[1].csv.FS === '\t',
+          JSON.stringify(sheet.calls[1]));
+
+    check('  AND THE SERIAL DATES COME OUT AS THE RIGHT PERIOD',
+          /2026-01-01/.test(sheet.out) && /2026-11-30/.test(sheet.out),
+          sheet.out.replace(/\s+/g, ' ').slice(0, 150));
+
+    /* and the text shape still goes straight through, untouched */
+    await page.evaluate(function () { window.__sheetCalls = []; });
+    await page.setInputFiles('#lvXFile', {
+      name: 'EAS_Att_Summary.xls',
+      mimeType: 'text/plain',
+      buffer: Buffer.from(
+        'EmployeeID\tName\tStart Date\tEnd Date\tLate\n' +
+        '20000012\tAlso Not Here\t1/1/2026\t11/30/2026\t4\n')
+    });
+    await page.waitForTimeout(1800);
+
+    const plain = await page.evaluate(function () {
+      return { calls: (window.__sheetCalls || []).length,
+               out: (document.getElementById('lvXOut') || {}).textContent || '' };
+    });
+    check('AND TAB SEPARATED TEXT NEVER GOES NEAR THE READER',
+          plain.calls === 0 && /2026-01-01/.test(plain.out),
+          plain.calls + ' calls: ' + plain.out.replace(/\s+/g, ' ').slice(0, 110));
+
+    // =====================================================================
+    console.log('');
     console.log('  Nothing was left behind');
     // =====================================================================
   } catch (err) {
