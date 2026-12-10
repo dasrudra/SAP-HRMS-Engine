@@ -680,10 +680,21 @@ async function remove(what, by) {
  * Unioned with the usual range by the screen, so an empty 2027 is still
  * there to record into on the first of January.
  */
-async function yearsWithRows() {
-  const out = await db.query(`
-    SELECT DISTINCT EXTRACT(YEAR FROM date_from)::int AS y
-      FROM leave_tx ORDER BY y`);
+async function yearsWithRows(employeeId) {
+  /*
+    One person's years, or everybody's. The Leave status card on the
+    portal needs the first - it takes no employee id and shows a person
+    only their own record, so offering them a year that is only somebody
+    else's would open an empty card with no way to tell why.
+  */
+  const out = employeeId
+    ? await db.query(`
+        SELECT DISTINCT EXTRACT(YEAR FROM date_from)::int AS y
+          FROM leave_tx WHERE employee_id = $1 ORDER BY y`,
+        [String(employeeId)])
+    : await db.query(`
+        SELECT DISTINCT EXTRACT(YEAR FROM date_from)::int AS y
+          FROM leave_tx ORDER BY y`);
   return out.map(function (r) { return Number(r.y); });
 }
 

@@ -377,6 +377,77 @@ console.log('  The whole thing, over HTTP, against real rows');
  chk('RUNNING IT AGAIN FINDS NOTHING TO DO', again.body.changes.length===0,
      again.body.changes.length+' differences');
 
+ // =====================================================================
+ console.log('');
+ console.log('  December arrives on its own, and adds to the year');
+ // =====================================================================
+ /*
+   HR SENDS DECEMBER AS ITS OWN FILE, not as a fresh Jan-Dec one.
+
+   That makes the period the whole of the safety here. A Jan-Nov file
+   writes its official rows dated 2026-11-30, the period end; a
+   December file covers 2026-12-01 to 2026-12-31, which does not
+   include that date - so the earlier rows are outside it, are not
+   undone, and the year total becomes the sum of the two.
+
+   If the undo ever widened beyond the file's own period - to the whole
+   year, say - December would silently wipe eleven months the moment it
+   was adopted, and the figure left on screen would look perfectly
+   reasonable. Hence both halves: December's own figures land, and
+   January to November is still there underneath.
+ */
+ const DHEAD = 'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly';
+ const drow = (f, to, v) => [dwho.employee_id, dwho.name, f, to,
+   v.EL || 0, v.CL || 0, v.SL || 0, 0, v.LA || 0, v.EE || 0].join('\t');
+ const dwho = people[0];
+
+ /* 46023 is 2026-01-01, 46356 is 2026-11-30, 46357 and 46387 December */
+ const janNov = [DHEAD, drow(46023, 46356, { CL: 9, SL: 2, LA: 6, EE: 6 })].join('\r\n');
+ await api('POST','/api/leave/crosscheck/apply',{text:janNov,name:'Jan-Nov.xlsx'});
+
+ const decOnly = [DHEAD, drow(46357, 46387, { CL: 1, LA: 3 })].join('\r\n');
+ const decLook = await api('POST','/api/leave/crosscheck',{text:decOnly});
+ chk('A DECEMBER FILE IS READ AS DECEMBER, NOT AS THE YEAR',
+     decLook.body.ok && decLook.body.period.from==='2026-12-01' &&
+     decLook.body.period.to==='2026-12-31',
+     JSON.stringify(decLook.body.period||decLook.body.error));
+ chk('  and only December\u2019s own figures differ',
+     decLook.body.changes.length===2 &&
+     decLook.body.changes.every(c=>c.recorded===0),
+     decLook.body.changes.map(c=>c.key+' '+c.recorded+'->'+c.file).join(', '));
+
+ const decGo = await api('POST','/api/leave/crosscheck/apply',{text:decOnly,name:'Dec.xlsx'});
+ chk('ADOPTING DECEMBER UNDOES NOTHING FROM JANUARY TO NOVEMBER',
+     decGo.body.ok && decGo.body.undone===0 && decGo.body.written===2,
+     JSON.stringify(decGo.body.message||decGo.body.error));
+
+ const dpos=(await api('GET','/api/leave/person/'+dwho.employee_id+'?year=2026')).body.position;
+ const dline=k=>dpos.lines.filter(l=>l.key===k)[0];
+ const dct=k=>dpos.counted.filter(c=>c.key===k)[0];
+ chk('  SO THE YEAR IS THE TWO FILES ADDED TOGETHER',
+     dline('CL').spent===10 && dline('SL').spent===2 &&
+     dct('LA').total===9 && dct('EE').total===6,
+     'CL '+dline('CL').spent+' SL '+dline('SL').spent+
+     ' Late '+dct('LA').total+' Early '+dct('EE').total);
+
+ const d2026=(await api('GET','/api/leave/rows?year=2026')).body.rows;
+ chk('  with nothing struck through',
+     d2026.filter(r=>r.undone).length===0,
+     d2026.filter(r=>r.undone).length+' undone of '+d2026.length);
+
+ /*
+   AND THE PORTAL CARD CAN REACH THE YEAR. /api/leave/me takes no
+   employee id and shows a person only their own record, so the picker
+   is built from the years that person really has rows in - otherwise
+   a whole year of late arrivals sits there with no way to open it.
+ */
+ const meTok = auth.signToken(dwho.employee_id, 'USER');
+ const me = await api('GET','/api/leave/me?year=2026', undefined, meTok);
+ chk('THE LEAVE STATUS CARD IS OFFERED THE YEARS IT CAN SHOW',
+     me.status===200 && Array.isArray(me.body.years) &&
+     me.body.years.indexOf(2026)!==-1,
+     JSON.stringify(me.body.years));
+
  /*
    CLEANUP SWEEPS EVERY YEAR THIS COULD HAVE TOUCHED, NOT JUST 2027.
 

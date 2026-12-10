@@ -2919,6 +2919,21 @@ app.get('/api/leave/me', requireAuth, async function (req, res) {
                /* so the card's year picker offers the years the record can
                   actually hold, rather than guessing from the one it got */
                firstYear: leave.FIRST_YEAR,
+               /*
+                 AND THE YEARS THIS PERSON ACTUALLY HAS ROWS IN.
+
+                 The card's picker counted upwards from FIRST_YEAR, which
+                 was right while nothing existed before it. The attendance
+                 files carry 2026, so a person could have a whole year of
+                 late arrivals on record and no way to look at it - the
+                 picker offered 2027 and nothing else.
+
+                 Their own years, not everybody's: this route takes no
+                 employee id and shows a person only their own record, so
+                 offering a year that is somebody else's would open an
+                 empty card with nothing to explain it.
+               */
+               years: await leaveStore.yearsWithRows(req.user.employeeId),
                person: mine.person, position: mine.position, rows: mine.rows,
                limits: leave.LIMIT, types: leave.TYPES });
   } catch (err) {

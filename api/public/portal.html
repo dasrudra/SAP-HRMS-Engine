@@ -7740,17 +7740,40 @@
    * Leave screen offers - a person should not be able to ask for a year
    * the record cannot hold.
    */
-  function fillLeaveYears(shown, first) {
+  /**
+   * The years this person can be shown.
+   *
+   * It used to count upwards from FIRST_YEAR and stop, which was right
+   * while nothing existed before it. The attendance files carry 2026 -
+   * a whole year of late arrivals and sick leave - and the picker
+   * offered 2027 and nothing else, so there was no way to reach any of
+   * it. The year somebody's record is actually in has to be on the list.
+   *
+   * `has` is the years this person really has rows in, from
+   * /api/leave/me. Unioned with the usual range so an empty 2027 is
+   * still there to look at.
+   */
+  function fillLeaveYears(shown, first, has) {
     const sel = document.getElementById('lvsYear');
     if (!sel) return;
     const from = Number(first) || Number(shown);
     const to = Math.max(from, new Date().getFullYear() + 1, Number(shown));
-    let html = '';
-    for (let y = from; y <= to; y++) {
-      html += '<option value="' + y + '"' +
-              (y === Number(shown) ? ' selected' : '') + '>' + y + '</option>';
-    }
-    sel.innerHTML = html;
+
+    const set = {};
+    for (let y = from; y <= to; y++) set[y] = true;
+    (has || []).forEach(function (y) {
+      if (Number(y)) set[Number(y)] = true;
+    });
+    set[Number(shown)] = true;
+
+    const years = Object.keys(set).map(Number).sort(function (a, b) {
+      return a - b;
+    });
+
+    sel.innerHTML = years.map(function (y) {
+      return '<option value="' + y + '"' +
+             (y === Number(shown) ? ' selected' : '') + '>' + y + '</option>';
+    }).join('');
     sel.value = String(shown);
   }
 
@@ -7790,7 +7813,7 @@
     */
     if (!out.known) {
       document.getElementById('lvsName').textContent = 'Leave status';
-      fillLeaveYears(out.year, out.firstYear || out.year);
+      fillLeaveYears(out.year, out.firstYear || out.year, out.years);
       document.getElementById('lvsBody').innerHTML =
         '<div class="lvs-big"><div><div class="lvs-lab">Nothing to show</div>' +
         '<div style="font-size:13px;color:#7a6c58;padding-top:6px">' +
@@ -7806,7 +7829,7 @@
       who.employeeId + (who.module ? ' · ' + who.module : '') +
       (who.designation ? ' · ' + who.designation : '');
     LEAVE_YEAR = String(out.year);
-    fillLeaveYears(out.year, out.firstYear || out.year);
+    fillLeaveYears(out.year, out.firstYear || out.year, out.years);
 
     /*
       THE PHOTOGRAPH FROM THIS MACHINE, NOT FROM DRIVE.
