@@ -668,6 +668,90 @@ console.log('  The whole thing, over HTTP, against real rows');
    passing. A test that can leave a row behind in a year it never looks
    at is a test that poisons the next run, including its own.
  */
+ // =====================================================================
+ console.log('');
+ console.log('  A file on many people is not one person\u2019s to download');
+ // =====================================================================
+ /*
+   THE LEAK THIS CLOSES.
+
+   The rule was "you may open a file hanging off one of your own rows".
+   A month-end import breaks it. HR's export covers the WHOLE COMPANY
+   and is attached to a row for every one of the thirty-six people in
+   it, so by that rule each of them could fetch it - and with it
+   everybody else's leave, sickness and lateness.
+
+   It showed up as a paper-clip on the Leave status card, which exists
+   precisely so a person sees their own record and nobody else's.
+
+   So: a file hanging off MORE THAN ONE person's rows is not personal
+   data. The owner-of-the-row door is shut on it and only leave_access
+   opens it. A file on exactly one person's rows is still theirs.
+ */
+ const lkWho = people.slice(0, 3);
+ const lkText = [DHEAD].concat(lkWho.map((w, i) =>
+   [w.employee_id, w.name, 47119, 47452, i, 3, 1, 0, 2, 2].join('\t'))).join('\r\n');
+ const lkGo = await api('POST', '/api/leave/crosscheck/apply',
+   { text: lkText, name: 'EVERYBODY.xlsx ' + MARK,
+     file: { name: 'EVERYBODY.xlsx', mime: 'application/vnd.ms-excel',
+             data: Buffer.from('the whole company').toString('base64') } });
+
+ const lkAdd = await api('POST', '/api/leave/add', {
+   employeeId: lkWho[0].employee_id, dateFrom: '2029-08-12', leaveType: 'SL',
+   qty: 2, status: 'Approved', remarks: MARK + ' own certificate',
+   attachment: { name: 'my-certificate.pdf', mime: 'application/pdf',
+                 data: Buffer.from('%PDF mine').toString('base64') } });
+
+ const lkRows = (await api('GET', '/api/leave/rows?year=2029')).body.rows;
+ const shared = lkRows.filter(r => r.batch === (lkGo.body && lkGo.body.batch) && r.file)[0];
+ const personal = lkRows.filter(r => lkAdd.body && (lkAdd.body.ids || []).indexOf(r.id) !== -1 && r.file)[0];
+ const asThem = auth.signToken(lkWho[0].employee_id, 'USER');
+ const open = async (row, t) => row
+   ? (await api('GET', '/api/leave/file/' + row.file.id, null, t)).status : 0;
+
+ chk('A COMPANY-WIDE FILE IS NOT REACHABLE BY SOMEBODY IN IT',
+     !!shared && (await open(shared, asThem)) === 404,
+     shared ? String(await open(shared, asThem)) : '(no shared file written)');
+ chk('  but the two who keep the record can still open it',
+     !!shared && (await open(shared, tok)) === 200,
+     shared ? String(await open(shared, tok)) : '-');
+ chk('  AND A FILE ON ONE PERSON\u2019S ROW IS STILL THEIRS',
+     !!personal && (await open(personal, asThem)) === 200,
+     personal ? String(await open(personal, asThem)) : '(no personal file written)');
+
+ /*
+   BOTH DIRECTIONS, AND THIS IS THE ONE THAT WAS MISSING.
+
+   The three above all ask whether somebody who SHOULD see a file can.
+   Cut the rule down to "is this file on exactly one person's rows" and
+   every one of them still passed - while a medical certificate on one
+   person's row became readable by anybody who asked for it by number.
+   Found by removing that half of the rule and watching the suite stay
+   green, which is the only way a one-sided check ever gets found.
+ */
+ /*
+   THE STRANGER IS CHOSEN BY PROVING THEY ARE ONE.
+
+   The first draft took the next person in the list, who turned out to
+   be one of the two with leave access - so the 200 it got back was
+   correct and the assertion was wrong about its own fixture. Picking
+   by position cannot tell the difference. This asks the server: a
+   stranger is somebody /api/leave/people turns away.
+ */
+ let asOther = null, otherId = '';
+ for (const w of people) {
+   if (w.employee_id === lkWho[0].employee_id) continue;
+   const t = auth.signToken(w.employee_id, 'USER');
+   if ((await api('GET', '/api/leave/people', null, t)).status === 403) {
+     asOther = t; otherId = w.employee_id; break;
+   }
+ }
+ chk('  AND A STRANGER CANNOT OPEN THAT ONE PERSON\u2019S CERTIFICATE',
+     !!personal && !!asOther && (await open(personal, asOther)) === 404,
+     !asOther ? '(nobody in the list is a stranger)'
+              : personal ? otherId + ' got ' + (await open(personal, asOther))
+                         : '(no personal file written)');
+
  const YEARS = [2026, 2027, 2029];
 
  for (const y of YEARS) {

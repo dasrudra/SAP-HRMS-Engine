@@ -619,3 +619,95 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
 .lv-note.is-good {
   background: var(--green-bg); border-color: #cfe0c6; color: var(--green-ink);
 }
+
+
+/* =========================================================================
+   THE LEDGER
+   =========================================================================
+   It was the one part of this screen still drawn as a plain table - a hard
+   navy slab over grey rows - while everything above it had been given a
+   warm surface and the leave colours. It is also the part people spend the
+   most time reading.
+
+   Scoped to #lvLedger, because the same base table is used by every other
+   screen in the system and none of them asked for this.
+*/
+#lvLedger thead th {
+  background: linear-gradient(180deg, #2f3d52, #26303f);
+  color: #e8eef7;
+  letter-spacing: .1em; font-size: 9.5px;
+  padding: 11px 16px;
+  border-bottom: 2px solid var(--lv-clip);
+}
+#lvLedger tbody td {
+  padding: 11px 16px;
+  border-top: 1px solid var(--lv-warm-edge);
+  background: #fff;
+}
+#lvLedger tbody tr:nth-child(even) td { background: var(--lv-warm); }
+#lvLedger tbody tr:hover td { background: #fdf4e9; }
+
+
+/* The date, with the day of the month given the weight. */
+#lvLedger .lv-dates {
+  font-weight: 600; letter-spacing: -.01em; white-space: nowrap;
+}
+#lvLedger .lv-dates em {
+  display: block; font-style: normal; font-size: 10px;
+  color: var(--lv-warm-ink); font-weight: 500; margin-top: 1px;
+}
+#lvLedger td.name { font-weight: 600; }
+/* td only. The same class is on the header cell, and at 14px/700 the
+   word QTY came out larger than the column heading beside it. */
+#lvLedger td.lv-num { font-size: 14px; font-weight: 700; }
+#lvLedger td.lv-num .lv-muted { font-size: 10px; font-weight: 500; }
+
+/*
+  COLUMN WIDTHS, because the content will not settle on its own.
+
+  Left to itself the browser gave Remarks almost everything and squeezed
+  the rest: "21 employees" broke across two lines, "mixed / 106 in
+  total" across three, and every name in the batch wrapped. Remarks is
+  the one column that can take whatever is left, so it is the only one
+  without a width.
+*/
+#lvLedger th:nth-child(1), #lvLedger td:nth-child(1) { width: 124px; }
+#lvLedger th:nth-child(2), #lvLedger td:nth-child(2) { width: 190px; }
+#lvLedger th:nth-child(3), #lvLedger td:nth-child(3) { width: 160px; }
+#lvLedger th:nth-child(4), #lvLedger td:nth-child(4) { width: 96px; }
+#lvLedger th:nth-child(5), #lvLedger td:nth-child(5) { width: 104px; }
+#lvLedger th:nth-child(7), #lvLedger td:nth-child(7) { width: 172px; }
+#lvLedger td:nth-child(2) { white-space: nowrap; overflow: hidden;
+                            text-overflow: ellipsis; }
+#lvLedger td:nth-child(4) { white-space: nowrap; }
+
+/* The type, in the colour its bar uses upstairs. */
+.lv-ty {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-weight: 600; white-space: nowrap;
+}
+.lv-ty i {
+  width: 8px; height: 8px; border-radius: 50%; flex: none;
+  box-shadow: 0 0 0 2.5px rgba(0, 0, 0, .05);
+}
+.lv-ty.is-many { color: var(--lv-warm-ink); font-weight: 700; }
+
+/* A batch is one entry covering many people, so it is marked as one
+   rather than left to look like an ordinary row that happens to be odd. */
+#lvLedger tr.lv-batch > td { background: #fff8ef; }
+#lvLedger tr.lv-batch:hover > td { background: #fdf0df; }
+#lvLedger tr.lv-batch > td:first-child {
+  box-shadow: inset 3px 0 0 var(--lv-clip);
+}
+#lvLedger tr.lv-kid > td { background: #fcfaf7; font-size: 12.5px; }
+#lvLedger tr.lv-kid > td:first-child {
+  box-shadow: inset 3px 0 0 var(--lv-warm-edge);
+}
+
+.lv-open {
+  border: 1px solid var(--lv-warm-edge); background: #fff;
+  color: var(--lv-clip); cursor: pointer;
+  width: 20px; height: 20px; border-radius: 6px; line-height: 1;
+  font-size: 13px; font-weight: 700; padding: 0;
+}
+.lv-open:hover { background: var(--lv-clip-bg); border-color: #e3bb97; }

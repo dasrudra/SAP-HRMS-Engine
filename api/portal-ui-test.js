@@ -368,15 +368,40 @@ async function main() {
   const tabs = await p.evaluate(function () {
     return Array.prototype.slice.call(document.querySelectorAll('.portal-tab'))
       .map(function (t) {
-        return { view: t.dataset.view, label: t.textContent.trim(),
+        return { view: t.dataset.view || null, id: t.id || null,
+                 label: t.textContent.trim(),
                  off: t.disabled, title: t.title };
       });
   });
+  /*
+    THE ORIGINAL'S TABS IN THE ORIGINAL'S ORDER, AND NOTHING LOST -
+    but not an exact list, because this bar is allowed to grow.
+
+    It was an exact list, and Leave status broke it: a button with no
+    data-view, because it opens the person's own card instead of
+    navigating to a view, so it read as `null` on the end. That is a
+    tab arriving, which is the one reason this check should not fire.
+
+    An exact list fails for the right reason and the wrong reason with
+    the same message, so it gets edited rather than read. Split in two:
+    the ported tabs must still appear in order with none missing and
+    none reordered, and anything extra must be named here. A tab nobody
+    added still fails, as loudly as one going missing.
+  */
+  const PORTED = ['home', 'about', 'team', 'kpi1', 'partners',
+                  'learnings', 'projects', 'objective', 'links'];
+  const ADDED_SINCE = ['leaveTab'];      /* no data-view: opens a card */
+  const tabKeys = tabs.map(function (t) { return t.view || t.id || null; });
   check('every tab the original has is here, in the original\'s order',
-        JSON.stringify(tabs.map(function (t) { return t.view; })) ===
-        JSON.stringify(['home', 'about', 'team', 'kpi1', 'partners',
-                        'learnings', 'projects', 'objective', 'links']),
-        JSON.stringify(tabs.map(function (t) { return t.view; })));
+        JSON.stringify(tabKeys.filter(function (k) {
+          return PORTED.indexOf(k) !== -1; })) === JSON.stringify(PORTED),
+        JSON.stringify(tabKeys));
+  check('  and every tab that is not the original\'s is one we added on ' +
+        'purpose',
+        tabKeys.every(function (k) {
+          return PORTED.indexOf(k) !== -1 || ADDED_SINCE.indexOf(k) !== -1; }),
+        JSON.stringify(tabKeys.filter(function (k) {
+          return PORTED.indexOf(k) === -1 && ADDED_SINCE.indexOf(k) === -1; })));
   /*
     CUSTOMERS ON THE TAB, `partners` IN THE data-view. Portal.html: "The
     word people read changed; the name the screen is addressed by did not,
@@ -1550,13 +1575,22 @@ async function main() {
         /\/portal\.html$/.test(p.url().split('?')[0]) &&
         (await p.textContent('#portalWho')) === ADMIN_ID,
         p.url());
+  /*
+    Counted against the two lists above and not against the literal 9,
+    which Leave status turned into a 10 and which the next tab would
+    turn into an 11. What is being asserted here is that the KPI
+    dashboard's sidebar did not come back with us, not how many tabs
+    the portal has.
+  */
+  const backTabs = await p.evaluate(function () {
+    return document.querySelectorAll('.portal-tab').length;
+  });
   check('the tab bar is the portal\'s again, and the sidebar is gone',
-        (await p.evaluate(function () {
-          return document.querySelectorAll('.portal-tab').length;
-        })) === 9 &&
+        backTabs === PORTED.length + ADDED_SINCE.length &&
         (await p.evaluate(function () {
           return document.querySelectorAll('.nav-item').length;
-        })) === 0);
+        })) === 0,
+        backTabs + ' tabs, expected ' + (PORTED.length + ADDED_SINCE.length));
 
 
   // =======================================================================
@@ -3203,15 +3237,28 @@ async function main() {
         'Learnings library and does not pretend to be',
         kn.newBtn === true);
   /*
-    THE ATTACHMENT FIELD IS HIDDEN, and it is checked because a half-wired
-    file picker is exactly the kind of thing that ships. addKnowledgeChunk
-    put a file in Drive in four-megabyte pieces; there is no Drive client
-    here and createKnowledge never writes the files column. So there is no
-    control to press rather than one that loses somebody's file.
+    THE ATTACHMENT FIELD IS OFFERED NOW, AND THIS CHECK WAS INVERTED.
+
+    It read "the attachment field is hidden, because there is nowhere to
+    put a file yet" - true when the only place to put one was Drive, and
+    /api/knowledge/chunk did not exist. It does now, backed by bytea in
+    db/26-knowledge-file.sql, the way the messenger's screenshots are.
+
+    The field went live; this check kept asserting its absence, and
+    failed for having been right once. It is the opposite assertion
+    that is worth making, so this is now the opposite assertion: the
+    control is there, and it accepts more than one file, because the
+    bug that started all of this was two uploads going quietly nowhere.
   */
-  check('the attachment field is hidden, because there is nowhere to put a ' +
-        'file yet',
-        kn.filesHidden === true);
+  check('THE ATTACHMENT FIELD IS OFFERED, now that there is somewhere to ' +
+        'put a file',
+        kn.filesHidden === false,
+        'hidden: ' + kn.filesHidden);
+  check('  and it takes more than one file at a time',
+        (await p.evaluate(function () {
+          const f = document.getElementById('knFFiles');
+          return !!f && f.multiple === true;
+        })) === true);
 
   /* ---- posting one, through the page ---- */
   const posted = await p.evaluate(async function (title) {
@@ -3425,6 +3472,149 @@ async function main() {
           const text = await res.text();
           return res.ok && text.indexOf('.portal-tiles') !== -1;
         }));
+
+  // =======================================================================
+  console.log('');
+  console.log('  The Leave status lvCard');
+  // =======================================================================
+  /*
+    NOTHING TESTED THIS CARD'S FACE, and two changes to it went in
+    unguarded because of that.
+
+    Swapping its headline to lead with what was used, and taking the
+    paper-clip off it, both passed every suite in the project without a
+    single assertion reading the lvCard. Found by reverting the headline
+    on purpose and watching the whole project stay green.
+
+    The clip is the one that matters. HR's month-end export is attached
+    to a row for all thirty-six people, so a clip on a lvCard whose entire
+    reason for existing is "your own record and nobody else's" offered
+    everybody's leave, sickness and lateness to anybody who clicked it.
+    The route refuses that file now - attendance-test drives both
+    directions - but a clip that 404s on a card is still a wrong card,
+    and nothing here would have noticed it come back.
+
+    A ROW WITH AN ATTACHMENT IS PLANTED FIRST. Without one "there are no
+    clips" is true of a lvCard with nothing on it at all, which is the
+    shape of check that passes for years and protects nothing.
+  */
+  /*
+    WRITTEN BY ONE ACCOUNT AND READ BY ANOTHER, deliberately.
+
+    ADMIN_ID runs the rest of this file but has no leave access, so its
+    first attempt at planting a row came back 403 and left the card
+    empty - and an empty card satisfies "there are no clips" perfectly
+    well. The row is recorded by an account that may record leave, and
+    the card is then opened by the ORDINARY PERSON it belongs to, which
+    is the only reader the card was built for.
+  */
+  const LVMARK = 'PORTALUI-LEAVE';
+  const lvCan = (await db.query(
+    "SELECT employee_id, role FROM account " +
+    "WHERE leave_access = true OR role = 'MASTER' LIMIT 1"))[0];
+  const lvWriteTok = lvCan ? signToken(lvCan.employee_id, lvCan.role) : null;
+  const lvPeople = lvWriteTok ? await (await fetch(BASE + '/api/leave/people',
+    { headers: { Authorization: 'Bearer ' + lvWriteTok } })).json() : { people: [] };
+  const lvWho = (lvPeople.people || [])[0] || null;
+  const lvTok = lvWho ? signToken(lvWho.employee_id, 'USER') : null;
+  const lvPost = function (path, body) {
+    return fetch(BASE + path, { method: 'POST',
+      headers: { Authorization: 'Bearer ' + lvWriteTok,
+                 'Content-Type': 'application/json' },
+      body: JSON.stringify(body) });
+  };
+  const lvAdded = lvWho ? await lvPost('/api/leave/add', {
+    employeeId: lvWho.employee_id, dateFrom: '2029-04-18', leaveType: 'SL',
+    qty: 2, status: 'Approved', remarks: LVMARK + ' with a certificate',
+    attachment: { name: 'medical.pdf', mime: 'application/pdf',
+                  data: Buffer.from('%PDF planted').toString('base64') } })
+    : { status: 0 };
+
+  const lvPage = await context.newPage();
+  await lvPage.goto(BASE + '/portal.html');
+  await lvPage.evaluate(function (t) { sessionStorage.setItem('easToken', t); },
+                        lvTok);
+  await lvPage.goto(BASE + '/portal.html');
+  await lvPage.waitForTimeout(1200);
+  await lvPage.click('#leaveTab');
+  await lvPage.waitForTimeout(1800);
+  await lvPage.selectOption('#lvsYear', '2029').catch(function () {});
+  await lvPage.waitForTimeout(1200);
+
+  const lvCard = await lvPage.evaluate(function () {
+    const big = document.querySelector('.lvs-big');
+    if (!big) return null;
+    const num = function (el) {
+      return el ? Number((el.textContent || '').replace(/[^\d.-]/g, '')) : NaN;
+    };
+    const blocks = Array.prototype.slice.call(big.children).map(function (d) {
+      const lab = d.querySelector('.lvs-lab');
+      return { label: lab ? lab.textContent.trim().toLowerCase() : '',
+               n: num(d.querySelector('.lvs-n') || d.querySelector('b')),
+               big: !!d.querySelector('.lvs-n') };
+    });
+    return {
+      blocks: blocks,
+      allowance: num(big.querySelector('.lvs-sub')),
+      clips: document.querySelectorAll(
+        '.lvs-clip, [data-leavefile], #portalLeave a[href*="/api/leave/file/"]')
+        .length,
+      rows: document.querySelectorAll('.lvs-row').length,
+      recent: (document.querySelector('.lvs-recent') || { textContent: '' })
+        .textContent.replace(/\s+/g, ' ').trim()
+    };
+  });
+
+  check('THE CARD OPENS, with the signed-in person\'s own figures on it',
+        !!lvCard && lvCard.blocks.length >= 2,
+        lvCard ? JSON.stringify(lvCard.blocks) : '(no lvCard)');
+
+  if (lvCard) {
+    const bigBlock = lvCard.blocks.filter(function (x) { return x.big; });
+    check('  and the big number is what they have USED, not what is left',
+          bigBlock.length === 1 && bigBlock[0].label === 'days used',
+          JSON.stringify(lvCard.blocks.map(function (x) {
+            return (x.big ? 'BIG ' : '') + x.label; })));
+
+    /*
+      THE SUBTRACTION, which is what catches the headline being put back
+      the way it was. With the remainder in both slots the card reads
+      "40 used, 40 left of 40" - two plausible numbers that do not add
+      up, and no label is wrong, so only the arithmetic finds it.
+    */
+    const used = (lvCard.blocks.filter(function (x) {
+      return x.label === 'days used'; })[0] || {}).n;
+    const left = (lvCard.blocks.filter(function (x) {
+      return x.label === 'days left'; })[0] || {}).n;
+    check('  AND THEY ADD UP: used + left = the allowance it names',
+          Math.abs((used + left) - lvCard.allowance) < 0.01,
+          used + ' + ' + left + ' != ' + lvCard.allowance);
+
+    /*
+      AND NO PAPER-CLIP. The row planted above has a file on it, so this
+      is asked of a card that has something to show and is not showing
+      it, rather than of an empty one.
+    */
+    check('AND NO ATTACHMENT IS OFFERED ON IT, though the row below has one',
+          lvCard.clips === 0 && lvCard.rows > 0,
+          lvCard.clips + ' clip(s) over ' + lvCard.rows + ' row(s)');
+  }
+
+  for (const r of await (await fetch(BASE + '/api/leave/rows?year=2029',
+         { headers: { Authorization: 'Bearer ' + lvWriteTok } })).json()
+         .then(function (j) {
+           return (j.rows || []).filter(function (x) {
+             return String(x.remarks).indexOf(LVMARK) === 0; }); })) {
+    await lvPost('/api/leave/delete', { id: r.id });
+  }
+  const lvLeft = await (await fetch(BASE + '/api/leave/rows?year=2029',
+    { headers: { Authorization: 'Bearer ' + lvWriteTok } })).json()
+    .then(function (j) {
+      return (j.rows || []).filter(function (x) {
+        return String(x.remarks).indexOf(LVMARK) === 0; }).length; });
+  check('  and the row planted for it is gone again',
+        lvLeft === 0 && lvAdded.status === 200,
+        'added ' + lvAdded.status + ', ' + lvLeft + ' left');
 
   await context.close();
   await b.close();

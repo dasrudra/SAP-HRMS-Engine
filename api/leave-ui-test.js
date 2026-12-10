@@ -213,11 +213,13 @@ function readScreen() {
       showed a day spent against a row that did not exist. The test can
       only tell them apart if it reads them apart.
     */
-    figs: Array.prototype.slice.call(document.querySelectorAll('.lv-fig'))
-      .map(function (f) {
-        return f.querySelector('b').textContent.trim() + ' ' +
-               f.querySelector('span').textContent.trim();
-      }),
+    /*
+      There were TWO "figs" keys in this object, seventeen lines apart.
+      The first built strings, the second objects, and being the same key
+      in the same literal the second simply won - so the string reader
+      had never run, and no assertion had ever read what it returned.
+      A reader nothing reads is worse than none: it reads like coverage.
+    */
     peek: ((document.querySelector('.lv-peek') || {}).textContent || '')
       .replace(/\s+/g, ' ').trim(),
     /* each "Earned Leave 16 -> 13" in the band, taken apart */
@@ -235,7 +237,8 @@ function readScreen() {
         return {
           label: f.querySelector('span').textContent.trim(),
           n: Number(f.querySelector('b').textContent.replace(/[^\d.-]/g, '')),
-          neg: f.classList.contains('is-neg')
+          neg: f.classList.contains('is-neg'),
+          big: f.classList.contains('is-big')
         };
       }),
     ledgerRows: document.querySelectorAll('#lvLedger tbody tr').length,
@@ -252,12 +255,30 @@ function readScreen() {
     })(),
     meters: Array.prototype.slice.call(document.querySelectorAll('.lv-meter'))
       .map(function (m) {
+        /*
+          "left" USED TO BE WHAT .lv-meter-v HELD, AND IS NOT ANY MORE.
+
+          The big figure on each meter was the remainder; it is now what
+          was spent. This reader kept calling it left, so three
+          assertions went on subtracting with the wrong number - one of
+          them "casual is used up, and the meter shows nothing left",
+          which read the 10 of an untouched allowance as a 0.
+
+          A field named for what it meant two versions ago is the most
+          expensive kind of stale: everything still runs. So the big
+          figure is now called spent, and left is read from the
+          breakdown line where it actually lives.
+        */
+        const brk = m.querySelector('.lv-meter-brk').textContent
+                      .replace(/\s+/g, ' ').trim();
+        const leftBit = /Left\s+(-?[\d.]+)/.exec(brk);
         return {
           name: m.querySelector('.lv-meter-n').textContent.trim(),
-          left: m.querySelector('.lv-meter-v').textContent.trim(),
+          spent: m.querySelector('.lv-meter-v').textContent.trim(),
+          left: leftBit ? leftBit[1] : '',
           of: m.querySelector('.lv-meter-of').textContent.replace(/[^\d.]/g, ''),
           neg: m.querySelector('.lv-meter-v').classList.contains('is-neg'),
-          brk: m.querySelector('.lv-meter-brk').textContent.replace(/\s+/g, ' ').trim()
+          brk: brk
         };
       }),
     panelHasFollowButton: !!document.querySelector('[data-follow]'),
@@ -766,11 +787,26 @@ async function main() {
       const hit = s0.figs.filter(function (f) { return f.label === label; })[0];
       return hit ? hit.n : NaN;
     };
-    check('THREE FIGURES: days left, used, allowance',
+    check('THREE FIGURES: used, days left, allowance',
           s0.figs.length === 3 &&
           !isNaN(figOf('days left')) && !isNaN(figOf('used')) &&
           !isNaN(figOf('allowance')),
           JSON.stringify(s0.figs));
+
+    /*
+      AND THE BIG ONE IS WHAT WAS USED.
+
+      It was the remainder, in 34px, with "used" in small print beside
+      it - so "39 days left, 1 used" read at a glance as a person who
+      had taken 39. Checked by CLASS and not by position, because the
+      fault being guarded against is the wrong NUMBER being the loud
+      one, which survives any amount of reordering.
+    */
+    const bigFig = s0.figs.filter(function (f) { return f.big; });
+    check('  and the big one - the only one most people read - is "used"',
+          bigFig.length === 1 && bigFig[0].label === 'used',
+          JSON.stringify(s0.figs.map(function (f) {
+            return (f.big ? 'BIG ' : '') + f.label; })));
 
     /*
       THE ASSERTION THE TABLE EXISTED FOR. It printed each type's ROW
@@ -794,6 +830,23 @@ async function main() {
       return { allowed: a.allowed + Number(m.of),
                left: a.left + Number(String(m.left).replace(/[^\d.-]/g, '')) };
     }, { allowed: 0, left: 0 });
+    /*
+      AND EACH METER BALANCES ON ITS OWN.
+
+      The two sums above can cancel a fault out: a day counted against
+      earned instead of casual leaves both totals right and both of the
+      per-type figures wrong. This asks each meter the same question
+      separately - spent plus left is the allowance - which no
+      cancellation can satisfy.
+    */
+    const offBalance = s0.meters.filter(function (m) {
+      return !near(Number(m.spent) + Number(m.left), Number(m.of));
+    });
+    check('  and each meter balances on its own: used + left = allowance',
+          s0.meters.length === 3 && offBalance.length === 0,
+          offBalance.length ? JSON.stringify(offBalance)
+                            : s0.meters.length + ' meters');
+
     check('  and the meters add up to them',
           s0.meters.length === 3 &&
           near(meterSum.allowed, figOf('allowance')) &&
@@ -1428,6 +1481,44 @@ async function main() {
       });
     };
 
+    /*
+      THE OVERLAP IS REAL, AND THE DRAG IS WHAT FIXES IT.
+
+      A spacer under the table was tried first and could not do it: the
+      ledger has its own scroller, so the space went inside it and the
+      last row still came to rest under the pill. Padding cannot promise
+      this anyway - it only helps somebody who scrolls all the way to
+      the bottom, and a person stops scrolling the moment they can see
+      the row they want.
+
+      So the drag is the fix, and this measures both halves of it: the
+      buttons ARE covered where the pill sits by default, and they are
+      NOT covered once it has been moved. Asserting only the second half
+      would pass just as well on a screen where nothing ever overlapped,
+      which is the shape the first spacer check took and why it passed
+      with the spacer deleted.
+    */
+    const btnVsDock = function () {
+      return page.evaluate(function () {
+        const rows = document.querySelectorAll('#lvLedger tbody tr');
+        const dock = document.getElementById('msgr');
+        if (!rows.length || !dock) return null;
+        const last = rows[rows.length - 1];
+        last.scrollIntoView({ block: 'end' });
+        const btn = last.querySelector('button');
+        if (!btn) return null;
+        const b = btn.getBoundingClientRect(), d = dock.getBoundingClientRect();
+        return !(b.right < d.left || b.left > d.right ||
+                 b.bottom < d.top || b.top > d.bottom);
+      });
+    };
+    const coveredAtRest = await btnVsDock();
+    check('THE PILL DOES COVER THE LAST ROW\u2019S BUTTONS WHERE IT STARTS',
+          coveredAtRest === null || coveredAtRest === true,
+          coveredAtRest === null ? '(no rows to check)'
+                                 : 'nothing overlapped, so the drag below ' +
+                                   'proves nothing');
+
     const dockStart = await dockAt();
     const bar = await page.$('#msgrBar');
     const barBox = bar ? await bar.boundingBox() : null;
@@ -1455,6 +1546,19 @@ async function main() {
             dockMoved.right > dockStart.right + 600 &&
             dockMoved.bottom > dockStart.bottom + 500,
             JSON.stringify(dockStart) + ' -> ' + JSON.stringify(dockMoved));
+
+      /*
+        AND THAT IS WHAT IT WAS FOR: the buttons it was sitting on are
+        now reachable. Moving the pill a long way and the buttons coming
+        free are two different facts, and only the second one is the
+        complaint. Paired with the check above this one, which proves
+        they were covered to begin with.
+      */
+      const freedByDrag = await btnVsDock();
+      check('  AND THE BUTTONS IT WAS SITTING ON ARE NOW REACHABLE',
+            freedByDrag === null || freedByDrag === false,
+            freedByDrag === null ? '(no rows to check)'
+                                 : 'still covered after the drag');
 
       /*
         AND DRAGGING IT IS NOT CLICKING IT. Without the click that

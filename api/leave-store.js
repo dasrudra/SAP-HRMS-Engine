@@ -952,10 +952,27 @@ async function sweepFiles() {
  * So: your own rows, or you are one of the two who may see everybody's.
  */
 async function fileBelongsTo(fileId, employeeId) {
+  /*
+    AND IT HAS TO BE THEIRS ALONE.
+
+    "One of your own rows" was the whole test, and a month-end import
+    breaks it: that file is HR's export for the WHOLE COMPANY, and it is
+    attached to a row for every one of the thirty-six people in it. By
+    the old rule, every one of them could fetch it - and with it
+    everybody else's leave, sickness and lateness.
+
+    So a file that hangs off more than one person's rows is not personal
+    data and is not reachable this way. The caller falls through to the
+    leave_access check in server.js, which is the right gate for it:
+    those two people are the ones HR sent the file to.
+  */
   const out = await db.query(
-    'SELECT 1 FROM leave_tx WHERE file_id = $1 AND employee_id = $2 LIMIT 1',
+    `SELECT COUNT(DISTINCT employee_id)::int AS people,
+            COUNT(*) FILTER (WHERE employee_id = $2)::int AS mine
+       FROM leave_tx WHERE file_id = $1`,
     [Number(fileId), String(employeeId)]);
-  return out.length > 0;
+  const row = out[0] || { people: 0, mine: 0 };
+  return Number(row.people) === 1 && Number(row.mine) > 0;
 }
 
 

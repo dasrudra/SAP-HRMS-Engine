@@ -1042,10 +1042,21 @@
         '</div>' +
       '</div>' +
       '<div class="lv-id-figs">' +
-        '<div class="lv-fig is-big' + (show.totals.left < 0 ? ' is-neg' : '') +
-          '"><b>' + num(show.totals.left) + '</b><span>days left</span></div>' +
-        '<div class="lv-fig"><b>' + num(show.totals.spent) +
+        /*
+          USED FIRST, AND IT IS THE BIG ONE.
+
+          This trio read "39 days left / 1 used / 40 allowance", and the
+          one figure set in 34px - the only one most people read - was
+          the remainder. The question actually brought to this screen is
+          "how much has this person taken", so that is the figure that
+          gets the size, and the remainder moves into the slot "used"
+          had. The over-spend warning travels with the remainder, since
+          that is the number that can go below zero.
+        */
+        '<div class="lv-fig is-big"><b>' + num(show.totals.spent) +
           '</b><span>used</span></div>' +
+        '<div class="lv-fig' + (show.totals.left < 0 ? ' is-neg' : '') +
+          '"><b>' + num(show.totals.left) + '</b><span>days left</span></div>' +
         '<div class="lv-fig"><b>' + num(show.totals.allowed) +
           '</b><span>allowance</span></div>' +
       '</div>' +
@@ -1055,9 +1066,22 @@
       const over = l.spent > l.allowed;
       const fill = l.allowed > 0 ? Math.min(100, (l.spent / l.allowed) * 100)
                                  : (l.spent > 0 ? 100 : 0);
+      /*
+        THE BIG NUMBER IS WHAT WAS TAKEN, NOT WHAT IS LEFT.
+
+        It used to be the balance, with "taken" in small print below -
+        and reading "Earned Leave 1 / 16" the first thing anybody
+        thought was that one day had been used. It had not: fifteen had.
+        The two numbers were the wrong way round for the question people
+        actually bring to this screen.
+
+        So the figure at the top is the one being asked about, and the
+        remainder moves to where "taken" used to sit.
+      */
       const brk = [];
       brk.push('<span>Allowance <b>' + num(l.allowed) + '</b></span>');
-      brk.push('<span>Taken <b>' + num(l.taken) + '</b></span>');
+      brk.push('<span>Left <b' + (l.negative ? ' class="lv-neg"' : '') + '>' +
+               num(l.left) + '</b></span>');
       if (l.key === 'CL' && l.fromHalfDays > 0) {
         brk.push('<span>Half-days <b>' + num(l.fromHalfDays) + '</b></span>');
       }
@@ -1069,7 +1093,7 @@
         '<div class="lv-meter-t"><span class="lv-meter-n">' +
           escapeHtml(l.name) + '</span>' +
           '<span class="lv-meter-v' + (l.negative ? ' is-neg' : '') + '">' +
-            num(l.left) + '</span>' +
+            num(l.spent) + '</span>' +
           '<span class="lv-meter-of">/ ' + num(l.allowed) + '</span></div>' +
         '<div class="lv-meter-bar"><i class="' + (over ? 'is-over' : '') +
           '" style="width:' + fill.toFixed(1) + '%;background:' +
@@ -1199,9 +1223,9 @@
           '">' + (open ? '&#x2212;' : '+') + '</button> <b>' +
           g.kids.length + ' employees</b></td>' +
         '<td>' + (mixed
-          ? '<span class="lv-muted">' + Object.keys(kinds).length +
+          ? '<span class="lv-ty is-many">' + Object.keys(kinds).length +
             ' types</span>'
-          : escapeHtml(first.typeName)) + '</td>' +
+          : typeChip(first)) + '</td>' +
         '<td class="lv-num">' + (sameQty ? num(first.qty) + ' each' : 'mixed') +
           '<br><span class="lv-muted" style="font-size:10px">' + num(total) +
           ' in total</span></td>' +
@@ -1217,7 +1241,7 @@
         return '<tr class="lv-kid' + (k.undone ? ' is-undone' : '') +
           '"><td></td>' +
           '<td style="padding-left:22px">' + escapeHtml(k.name) + '</td>' +
-          '<td class="lv-muted">' + escapeHtml(k.typeName) + '</td>' +
+          '<td>' + typeChip(k) + '</td>' +
           '<td class="lv-num">' + num(k.qty) + '</td><td></td>' +
           '<td>' + undoneTag(k) + '</td>' +
           '<td class="lv-acts">' + undoBtn({ id: k.id }, k) +
@@ -1243,7 +1267,7 @@
     return '<tr' + (r.undone ? ' class="is-undone"' : '') + '>' +
       '<td class="lv-dates">' + dateCell(r) + '</td>' +
       '<td class="name">' + escapeHtml(r.name) + '</td>' +
-      '<td>' + escapeHtml(r.typeName) + '</td>' +
+      '<td>' + typeChip(r) + '</td>' +
       '<td class="lv-num">' + num(r.qty) + ' <span class="lv-muted" ' +
         'style="font-size:10px">' + escapeHtml(oneOf(r.unit)) + '</span></td>' +
       '<td>' + statPill(r.status) + '</td>' +
@@ -1328,6 +1352,25 @@
   /** 'days' for three of them, 'day' for one. */
   function oneOf(unit) {
     return String(unit).replace(/s$/, '');
+  }
+
+  /**
+   * The leave type as a chip in its own colour.
+   *
+   * The same three hues the bars, the meters and the month chart use, so
+   * a row in the ledger and a bar in the summary are recognisably about
+   * the same thing. The ledger was the one part of this screen still
+   * drawn as plain text in a plain table, and it is the part people
+   * spend the most time reading.
+   *
+   * The dot carries the colour and the text stays near-black: six
+   * coloured words in a column is harder to read than six black ones
+   * with a coloured mark beside them.
+   */
+  function typeChip(r) {
+    return '<span class="lv-ty"><i style="background:' +
+      (HUE[r.leave_type] || 'var(--ty-ct)') + '"></i>' +
+      escapeHtml(r.typeName) + '</span>';
   }
 
   function statPill(s) {
