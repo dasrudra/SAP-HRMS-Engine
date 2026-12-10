@@ -918,8 +918,40 @@
     const after = (state.preview && !state.preview.forEverybody &&
                    state.preview.after && state.preview.after[state.look])
       ? state.preview.after[state.look] : null;
-    const show = (state.touched && onForm && after && f.qty > 0 &&
-                  f.status === 'Approved') ? after : who;
+
+    /*
+      =====================================================================
+      THE FIGURES ON THIS CARD ARE WHAT IS SAVED. ALWAYS.
+      =====================================================================
+
+      They were not, and it was the worst bug on the screen.
+
+      The panel used to swap its whole contents for the PROJECTED figures
+      the moment the form was touched - so with nothing recorded at all,
+      an empty Leave transactions table below it, and no button pressed,
+      the card read:
+
+          39 DAYS LEFT   1 USED   40 ALLOWANCE
+          EARNED LEAVE 15 / 16   Allowance 16   Taken 1
+
+      Every one of those numbers was a guess about a row that did not
+      exist. The only thing saying so was one small line underneath -
+      "After this row: Earned Leave 16 -> 15" - and a sentence in the
+      heading. The big figures, the ones an eye lands on and a person
+      quotes to their boss, were fiction.
+
+      That is not a presentation problem. Picking somebody from the
+      dropdown is enough to touch the form, so simply LOOKING UP a
+      colleague showed you their leave with a phantom day already spent.
+
+      So: `show` is `who`, and there is no branch. The projection has not
+      been thrown away - it is worth having, it is the thing that stops a
+      half-day spill surprising somebody - but it is drawn as its own
+      band, clearly marked and visibly separate, below figures that are
+      true. The preview is now additive. It can no longer replace the
+      truth, because nothing reads from `after` except the preview band.
+    */
+    const show = who;
 
     let html = '';
 
@@ -997,26 +1029,42 @@
       '</div>';
     }).join('') + '</div>';
 
-    /* what the row in the boxes would change */
-    if (show === after) {
+    /*
+      WHAT THE ROW IN THE BOXES WOULD DO, as its own band.
+
+      Shown under the same conditions the swap used to use, so nothing
+      about WHEN it appears has changed - only that it now appears BESIDE
+      the real figures instead of in place of them, and says in as many
+      words that it has not happened.
+    */
+    const projecting = state.touched && onForm && after && f.qty > 0 &&
+                       f.status === 'Approved';
+    if (projecting) {
       const moves = [];
       (after.lines || []).forEach(function (l, i) {
         const was = who.lines[i];
         if (was && l.left !== was.left) {
-          moves.push(escapeHtml(l.name) + ' <b>' + num(was.left) +
-                     ' &#x2192; ' + num(l.left) + '</b>');
+          moves.push('<span class="lv-move">' + escapeHtml(l.name) +
+            ' <b>' + num(was.left) + '</b>' +
+            '<i>&#x2192;</i><b class="lv-would">' + num(l.left) + '</b></span>');
         }
       });
       (after.counted || []).forEach(function (c, i) {
         const was = who.counted[i];
         if (was && c.total !== was.total) {
-          moves.push(escapeHtml(c.name) + ' <b>' + num(was.total) +
-                     ' &#x2192; ' + num(c.total) + '</b>');
+          moves.push('<span class="lv-move">' + escapeHtml(c.name) +
+            ' <b>' + num(was.total) + '</b>' +
+            '<i>&#x2192;</i><b class="lv-would">' + num(c.total) + '</b></span>');
         }
       });
       if (moves.length) {
-        html += '<div class="lv-note"><b>After this row:</b> ' +
-                moves.join(' &#xb7; ') + '</div>';
+        html += '<div class="lv-peek">' +
+          '<div class="lv-peek-h">' +
+            '<span class="lv-peek-pill">NOT SAVED YET</span>' +
+            'If you press Add row, this is what would change' +
+          '</div>' +
+          '<div class="lv-peek-b">' + moves.join('') + '</div>' +
+        '</div>';
       }
     }
 

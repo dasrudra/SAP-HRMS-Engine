@@ -204,6 +204,30 @@ function readScreen() {
       figures still have to balance, and they still have to agree with the
       meters underneath them.
     */
+    /*
+      THE FIGURES AND THE PREVIEW, READ SEPARATELY.
+
+      They used to be the same thing on screen, which is the whole of the
+      bug the assertions below exist for: the panel swapped its figures
+      for the projection the moment the form was touched, so the card
+      showed a day spent against a row that did not exist. The test can
+      only tell them apart if it reads them apart.
+    */
+    figs: Array.prototype.slice.call(document.querySelectorAll('.lv-fig'))
+      .map(function (f) {
+        return f.querySelector('b').textContent.trim() + ' ' +
+               f.querySelector('span').textContent.trim();
+      }),
+    peek: ((document.querySelector('.lv-peek') || {}).textContent || '')
+      .replace(/\s+/g, ' ').trim(),
+    /* each "Earned Leave 16 -> 13" in the band, taken apart */
+    moves: Array.prototype.slice.call(document.querySelectorAll('.lv-move'))
+      .map(function (m) {
+        const n = m.querySelectorAll('b');
+        return { name: (m.textContent || '').split(/\d/)[0].trim(),
+                 from: Number((n[0] || {}).textContent),
+                 to: Number((n[1] || {}).textContent) };
+      }),
     idName: txt('.lv-id-nm'),
     idSub: txt('.lv-id-sub'),
     figs: Array.prototype.slice.call(document.querySelectorAll('.lv-fig'))
@@ -1160,20 +1184,72 @@ async function main() {
     // =====================================================================
     await page.reload();
     await page.waitForTimeout(2200);
-    const quiet = await page.evaluate(function () {
-      return document.getElementById('lvPanel').textContent;
-    });
+    const quiet = await look(page);
     check('nothing is projected on a fresh load',
-          quiet.indexOf('After this row') === -1);
+          !quiet.peek, quiet.peek);
 
+    /*
+      =====================================================================
+      AND THE FIGURES DO NOT MOVE UNTIL THE BUTTON IS PRESSED
+      =====================================================================
+
+      THE WORST BUG THIS SCREEN HAS HAD, and nothing here would have
+      caught it.
+
+      The panel swapped its whole contents for the projection the moment
+      the form was touched. With nothing recorded, an empty ledger below
+      it and no button pressed, the card read:
+
+          39 DAYS LEFT   1 USED   40 ALLOWANCE
+          EARNED LEAVE 15 / 16   Allowance 16   Taken 1
+
+      Every figure was a guess about a row that did not exist. Picking
+      somebody from the dropdown is enough to touch the form, so merely
+      LOOKING UP a colleague showed their leave with a phantom day
+      already spent.
+
+      The old assertions passed throughout. They asked whether the words
+      "After this row" were on the page - which they were - and never
+      once asked what the numbers said. A test that checks a caption
+      while the figures beside it lie is worse than no test, because it
+      reports the screen as working.
+
+      So this one reads the figures, before and after, and requires them
+      to be IDENTICAL. The projection is checked separately, as a band
+      that must appear and must say it has not been saved.
+    */
     await page.fill('#lvQty', '3');
-    await page.waitForTimeout(1300);
-    const moved = await page.evaluate(function () {
-      return document.getElementById('lvPanel').textContent;
+    await page.waitForTimeout(1400);
+    const moved = await look(page);
+
+    check('THE FIGURES DO NOT MOVE UNTIL THE BUTTON IS PRESSED',
+          JSON.stringify(moved.figs) === JSON.stringify(quiet.figs) &&
+          moved.figs.length === 3,
+          'was ' + JSON.stringify(quiet.figs) +
+          ', now ' + JSON.stringify(moved.figs));
+
+    check('  nor do the meters',
+          JSON.stringify(moved.meters) === JSON.stringify(quiet.meters) &&
+          moved.meters.length === 3,
+          'was ' + JSON.stringify(quiet.meters) +
+          ', now ' + JSON.stringify(moved.meters));
+
+    /*
+      THE ARITHMETIC, NOT A STRING. The first version of this looked for
+      "16" in the band, which is only there for somebody who has taken
+      nothing - so it failed the moment the test person had a day
+      against them, for no fault at all. Three days typed must move some
+      line down by three, whatever it started at.
+    */
+    const byThree = moved.moves.filter(function (m) {
+      return Math.abs(m.from - m.to - 3) < 0.001;
     });
     check('TYPING A QUANTITY SHOWS WHAT THE ROW WOULD DO',
-          moved.indexOf('After this row') !== -1,
-          moved.replace(/\s+/g, ' ').slice(0, 120));
+          /would change/i.test(moved.peek) && byThree.length === 1,
+          JSON.stringify(moved.moves) + ' from ' + JSON.stringify(moved.peek));
+
+    check('  SAYING IN AS MANY WORDS THAT IT HAS NOT HAPPENED',
+          /NOT SAVED YET/.test(moved.peek), moved.peek);
 
     // =====================================================================
     console.log('');

@@ -556,3 +556,49 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
   border-color: #cfe0c6; background: var(--green-bg); color: var(--green-ink);
 }
 .btn.lv-redo:hover { background: #dcefd4; border-color: #b6d4a9; }
+
+
+/* =========================================================================
+   THE PREVIEW BAND
+   =========================================================================
+   What the row being typed WOULD do, drawn beside the real figures
+   instead of in place of them.
+
+   The panel used to swap its whole contents for the projection, so a
+   card with nothing recorded read "39 DAYS LEFT  1 USED" with an empty
+   ledger underneath it. Every number was a guess about a row that did
+   not exist, and the only thing saying so was a small line below.
+
+   This band is therefore deliberately NOT in the page's own palette. It
+   is amber, it is dashed, and it carries the words NOT SAVED YET -
+   because the one thing it must never be mistaken for is a figure.
+*/
+.lv-peek {
+  margin-top: 13px; border-radius: 10px;
+  border: 1.5px dashed #e3bb7a;
+  background: linear-gradient(180deg, #fffaf0, #fff7e8);
+  padding: 10px 13px;
+}
+.lv-peek-h {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  font-size: 11.5px; color: #8a6a2f; font-weight: 600;
+}
+.lv-peek-pill {
+  display: inline-block; padding: 2px 9px; border-radius: 999px;
+  background: #f0b429; color: #3d2c06;
+  font-size: 9.5px; font-weight: 800; letter-spacing: .09em;
+}
+.lv-peek-b {
+  display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 9px;
+}
+.lv-move {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  font-size: 11.5px; color: var(--text-dim);
+}
+.lv-move b {
+  font-size: 14px; font-weight: 700; color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.lv-move i { font-style: normal; color: #b08432; font-size: 13px; }
+/* The figure that has not happened. Amber, never the page's own ink. */
+.lv-move b.lv-would { color: #a96c0b; }
