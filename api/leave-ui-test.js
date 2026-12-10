@@ -1273,12 +1273,17 @@ async function main() {
       comes back is what gets posted. A stub also means the check runs
       on a machine where node vendor.js has not been run.
     */
-    const sheetTsv = [
-      'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly',
-      '20000011\tNot On The Directory\t46388\t46721\t0\t0\t0\t0\t0\t0'
-    ].join('\n');
+    /*
+      THE GRID OF RAW VALUES, which is what the fixed conversion asks
+      for: serial numbers, not formatted text. 46388 is 2027-01-01.
+    */
+    const sheetGrid = [
+      ['EmployeeID', 'Name', 'Start Date', 'End Date',
+       'E/L', 'C/L', 'S/L', 'LWOP', 'Late', 'Early'],
+      ['20000011', 'Not On The Directory', 46388, 46721, 0, 0, 0, 0, 0, 0]
+    ];
 
-    await page.evaluate(function (tsv) {
+    await page.evaluate(function (grid) {
       window.__sheetCalls = [];
       window.XLSX = {
         read: function (bytes, opts) {
@@ -1286,13 +1291,26 @@ async function main() {
           return { SheetNames: ['Sheet1'], Sheets: { Sheet1: {} } };
         },
         utils: {
-          sheet_to_csv: function (sheet, opts) {
-            window.__sheetCalls.push({ csv: opts });
-            return tsv;
+          sheet_to_json: function (sheet, opts) {
+            window.__sheetCalls.push({ json: opts });
+            return grid;
+          },
+          /*
+            STILL HERE, AND IT MUST NOT BE CALLED.
+
+            sheet_to_csv is what the page used to use, and it has no raw
+            option whatever is passed to it - so it wrote each cell's
+            FORMATTED text, a date came out as "1/1/26", and the whole
+            upload was refused for having no readable Start Date. If
+            anything reaches for it again, the count below says so.
+          */
+          sheet_to_csv: function () {
+            window.__sheetCalls.push({ csv: 'THE OLD WAY' });
+            return '';
           }
         }
       };
-    }, sheetTsv);
+    }, sheetGrid);
 
     /* a file whose first two bytes are PK, as a workbook's are */
     await page.setInputFiles('#lvXFile', {
@@ -1322,9 +1340,20 @@ async function main() {
       over untouched and attendance.js turns it into a date, so the
       period does not depend on somebody else's regional settings.
     */
-    check('  AS NUMBERS, NOT AS SOMEBODY ELSE\u2019S DATE FORMAT',
-          sheet.calls[1] && sheet.calls[1].csv &&
-          sheet.calls[1].csv.raw === true && sheet.calls[1].csv.FS === '\t',
+    /*
+      AS RAW VALUES, AND THROUGH THE FUNCTION THAT HONOURS raw.
+
+      This used to assert raw:true on sheet_to_csv, which takes no such
+      option - so the assertion passed while the page was handing back
+      formatted text and every real upload was refused. It now checks
+      that the call goes to sheet_to_json with header:1 and raw:true,
+      and that nothing touched sheet_to_csv at all.
+    */
+    check('  AS RAW VALUES, NOT AS SOMEBODY ELSE\u2019S DATE FORMAT',
+          sheet.calls[1] && sheet.calls[1].json &&
+          sheet.calls[1].json.raw === true &&
+          sheet.calls[1].json.header === 1 &&
+          !sheet.calls.some(function (c) { return c.csv; }),
           JSON.stringify(sheet.calls[1]));
 
     /*

@@ -127,9 +127,33 @@ function isoDate(text) {
     return '';
   }
 
-  let m = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  /*
+    M/D/YYYY, and M/D/YY, because both arrive.
+
+    The two-digit form is how Excel displays a date under an m/d/yy
+    format, and it reached the parser once already: the browser was
+    converting the workbook with sheet_to_csv, which has no raw option
+    and writes each cell's FORMATTED text - so 46023 arrived as "1/1/26"
+    and the whole file was refused for having no readable Start Date.
+
+    That conversion is fixed and hands over the serial now. This stays
+    anyway: the tab separated export HR also sends is plain text written
+    by the same Excel, and nothing stops it carrying two-digit years
+    either.
+
+    The pivot is Excel's own: 00-29 is this century, 30-99 the last.
+    Guessing is unavoidable with two digits, and guessing the same way
+    the program that wrote the file guesses is the only defensible
+    choice.
+  */
+  let m = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})$/);
   if (m) {
-    return m[3] + '-' + String(m[1]).padStart(2, '0') + '-' +
+    let year = m[3];
+    if (year.length === 2) {
+      const n = Number(year);
+      year = String(n <= 29 ? 2000 + n : 1900 + n);
+    }
+    return year + '-' + String(m[1]).padStart(2, '0') + '-' +
            String(m[2]).padStart(2, '0');
   }
   m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
@@ -324,39 +348,4 @@ function compare(parsed, recorded, roster) {
 }
 
 
-/**
- * Is this file for a period the system does not keep leave for?
- *
- * WHY THIS IS WORTH A FUNCTION.
- *
- * Leave is recorded from January 2027 - leave.js FIRST_YEAR - and the
- * only attendance file in existence right now covers January to
- * November 2026. It is the obvious thing to reach for when trying the
- * crosscheck out for the first time.
- *
- * Loaded, every figure in it disagrees: there are no 2027 rows to
- * compare against, so the system reads nil for all thirty-six people
- * and the file reads hundreds. The screen would offer to "adopt" all of
- * it, and adopting would write two hundred rows dated 2026-11-30 into a
- * record that is supposed to begin the following January - where they
- * would count towards nothing, show up in no year anybody opens, and
- * take an hour to find.
- *
- * Nothing about that is a bug in the import. It would do exactly what
- * it was told. It is simply a question the file cannot usefully answer,
- * and the moment to say so is before the button exists, not after.
- *
- * The END of the period is what decides. A file running from December
- * 2026 into 2027 still has something to say about 2027.
- */
-function tooEarly(period, firstYear) {
-  const endsIn = Number(String((period && period.to) || '').slice(0, 4));
-  if (!endsIn || !firstYear) return null;
-  if (endsIn >= Number(firstYear)) return null;
-  return 'That file covers ' + period.from + ' to ' + period.to +
-    ', and this system records leave from January ' + firstYear +
-    ' onwards. There is nothing in it to crosscheck.';
-}
-
-
-module.exports = { COLUMNS, isoDate, figure, parse, compare, tooEarly };
+module.exports = { COLUMNS, isoDate, figure, parse, compare };

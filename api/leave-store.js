@@ -669,6 +669,26 @@ async function remove(what, by) {
 */
 
 /**
+ * Every year that actually has leave in it.
+ *
+ * The year picker used to count upwards from FIRST_YEAR, which was
+ * right while nothing existed before it. The attendance files carry
+ * real history - January to November 2026, with December to follow -
+ * and a row in a year the picker does not offer is a row nobody can
+ * open.
+ *
+ * Unioned with the usual range by the screen, so an empty 2027 is still
+ * there to record into on the first of January.
+ */
+async function yearsWithRows() {
+  const out = await db.query(`
+    SELECT DISTINCT EXTRACT(YEAR FROM date_from)::int AS y
+      FROM leave_tx ORDER BY y`);
+  return out.map(function (r) { return Number(r.y); });
+}
+
+
+/**
  * What the system counts inside a period, per person, per type.
  *
  * THE SAME RULE THE BALANCES USE - Approved and not undone, which is
@@ -971,6 +991,7 @@ module.exports = {
   remove: remove,
   undo: undo,
   recordedInPeriod: recordedInPeriod,
+  yearsWithRows: yearsWithRows,
   applyCrosscheck: applyCrosscheck,
   fileBytes: fileBytes,
   fileBelongsTo: fileBelongsTo,

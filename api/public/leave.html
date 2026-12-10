@@ -236,7 +236,7 @@
     -->
     <div class="card">
       <div class="card-head">
-        Month-end crosscheck
+        Monthly Data
         <span class="head-note">HR's attendance file</span>
       </div>
       <div class="card-body">
@@ -255,11 +255,6 @@
           </label>
           <span class="lv-file-nm" id="lvXName">No file chosen</span>
         </div>
-        <p class="lv-tiny lv-scale-note">
-          The file HR sends is one row per person with totals for a whole
-          period. Nothing is written until you have seen the differences.
-          Half-days are not in it, so they are never touched.
-        </p>
         <div id="lvXOut"></div>
       </div>
     </div>
@@ -458,14 +453,25 @@
     const boot = state.boot;
 
     /*
-      THE YEARS ON OFFER START AT 2027, because the record does: "No 2026
-      data here. Will be maintained from January 2027." Next year is
-      offered too, so leave booked in advance has somewhere to go.
+      THE YEARS ON OFFER ARE THE ONES THAT CAN HOLD SOMETHING.
+
+      This used to count upwards from 2027 and stop there, because the
+      typed record starts then. The attendance files carry real history -
+      January to November 2026, with December to follow - and a row in a
+      year the picker does not offer is a row nobody can open.
+
+      So: every year the database actually has rows in, plus the usual
+      range from 2027 to next year, which keeps an empty 2027 there to
+      record into on the first of January.
     */
     const first = boot.firstYear;
     const last = Math.max(first, Number(String(boot.today).slice(0, 4)) + 1);
-    const years = [];
-    for (let y = first; y <= last; y++) years.push(y);
+    const set = {};
+    for (let y = first; y <= last; y++) set[y] = true;
+    (boot.years || []).forEach(function (y) { set[Number(y)] = true; });
+    const years = Object.keys(set).map(Number).sort(function (a, b) {
+      return a - b;
+    });
     const yearSel = document.getElementById('lvYear');
     yearSel.innerHTML = years.map(function (y) {
       return '<option value="' + y + '"' +
@@ -1551,11 +1557,21 @@
    * of every ZIP ever written, and that is what decides - not the
    * extension, which has already lied once.
    *
-   * raw: true on purpose. A date in a workbook is a serial number and
-   * SheetJS would format it using the cell's display format, which is
-   * whatever HR's machine happened to be set to. The number is handed
-   * over untouched and attendance.js turns it into a date, so the
-   * answer does not depend on somebody else's regional settings.
+   * sheet_to_json, NOT sheet_to_csv, AND THAT WAS A REAL BUG.
+   *
+   * sheet_to_csv has no `raw` option - it takes rawNumbers - so the
+   * `raw: true` passed to it did nothing at all, and it wrote each
+   * cell's FORMATTED text. A date cell formatted m/d/yy came out as
+   * "1/1/26", the parser wanted four digits of year, and the whole file
+   * was refused with "Row 2 has no readable Start Date".
+   *
+   * sheet_to_json does honour raw, and with header:1 it gives back the
+   * rows as arrays of the underlying values - the serial number 46023,
+   * not somebody's idea of how to print it. The tab separated text is
+   * then joined here, which is what the server wants anyway.
+   *
+   * The point of all this: what period a figure lands in must not
+   * depend on how HR's copy of Excel happens to be configured.
    */
   async function readSheet(file) {
     const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
@@ -1567,7 +1583,17 @@
                          { type: 'array' });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     if (!sheet) throw new Error('That workbook has no sheets in it.');
-    return XLSX.utils.sheet_to_csv(sheet, { FS: '\t', raw: true });
+
+    const grid = XLSX.utils.sheet_to_json(
+      sheet, { header: 1, raw: true, defval: '', blankrows: false });
+
+    return grid.map(function (row) {
+      return (row || []).map(function (cell) {
+        /* a tab inside a cell would invent a column downstream */
+        return String(cell === null || cell === undefined ? '' : cell)
+          .replace(/[\t\r\n]+/g, ' ');
+      }).join('\t');
+    }).join('\n');
   }
 
   /**
