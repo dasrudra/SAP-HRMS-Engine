@@ -168,6 +168,31 @@ chk('A FILE COVERING TWO PERIODS KEEPS THE FIRST AND SAYS SO',
     twoPeriods.problems.length === 1 && /covers/.test(twoPeriods.problems[0]),
     JSON.stringify(twoPeriods.problems));
 
+/*
+  A FILE FOR A PERIOD THE RECORD DOES NOT COVER.
+
+  Leave is kept from January 2027, and the only attendance file that
+  exists today runs January to November 2026 - the obvious thing to
+  reach for when trying this out for the first time. Loaded, every
+  figure in it disagrees, because there are no 2027 rows to compare
+  against; adopting would write two hundred rows dated 2026-11-30 into
+  a record that begins the following January, counting towards nothing
+  and visible in no year anybody opens.
+*/
+const early = attendance.tooEarly({ from: '2026-01-01', to: '2026-11-30' }, 2027);
+chk('A FILE THAT ENDS BEFORE THE RECORD BEGINS IS REFUSED',
+    !!early && /January 2027/.test(early), JSON.stringify(early));
+
+/*
+  THE END OF THE PERIOD DECIDES, NOT THE START. A file running from
+  December 2026 into 2027 still has something to say about 2027, and
+  refusing it would be refusing the first real crosscheck of the year.
+*/
+chk('  but one that RUNS INTO the first year is not',
+    attendance.tooEarly({ from: '2026-12-01', to: '2027-01-31' }, 2027) === null &&
+    attendance.tooEarly({ from: '2027-01-01', to: '2027-11-30' }, 2027) === null,
+    JSON.stringify(attendance.tooEarly({ from: '2026-12-01', to: '2027-01-31' }, 2027)));
+
 const roster = [{ employee_id: '20000011', name: 'One Person' }];
 const cmp = attendance.compare(sample, { '20000011': { LA: 6, CL: 4 } }, roster);
 chk('A MATCHING FIGURE IS NOT A DIFFERENCE',
@@ -352,13 +377,68 @@ console.log('  The whole thing, over HTTP, against real rows');
  chk('RUNNING IT AGAIN FINDS NOTHING TO DO', again.body.changes.length===0,
      again.body.changes.length+' differences');
 
- // cleanup
- for(const x of (await api('GET','/api/leave/rows?year=2027')).body.rows
-     .filter(x=>String(x.remarks).indexOf(MARK)===0||/Attendance file/.test(x.remarks))){
-   await api('POST','/api/leave/delete',{id:x.id});
+ /*
+   AND THE APPLY ROUTE REFUSES AN EARLY FILE ON ITS OWN.
+
+   Posted straight at apply, with no look first - which is what a page
+   left open on a stale report does, and what anything other than the
+   screen would do. The look route refusing it is not a defence if the
+   route that writes will take it anyway.
+
+   The sweep found this gap: removing the check from apply broke no
+   test, because every file this suite posted to it was for 2027.
+ */
+ /*
+   A REAL PERSON FROM THE DIRECTORY, ON PURPOSE. With a stranger's id
+   the file produces no differences at all, so it would be refused for
+   having nothing to adopt rather than for being early - and the check
+   would pass with the guard deleted. This one has figures that really
+   would be written.
+ */
+ const early2026 = [
+   'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly',
+   people[0].employee_id + '\t' + people[0].name + '\t46023\t46356\t0\t9\t2\t0\t6\t6'
+ ].join('\r\n');
+
+ const beforeEarly = (await db.query(
+   "SELECT count(*)::int n FROM leave_tx WHERE remarks LIKE 'Attendance file%'"))[0].n;
+ const refused = await api('POST','/api/leave/crosscheck/apply',{text:early2026});
+ chk('APPLY REFUSES AN EARLY FILE WITHOUT BEING ASKED TO LOOK FIRST',
+     refused.status===400 && /January 2027/.test(refused.body.error||''),
+     refused.status+' '+JSON.stringify(refused.body).slice(0,110));
+ const afterEarly = (await db.query(
+   "SELECT count(*)::int n FROM leave_tx WHERE remarks LIKE 'Attendance file%'"))[0].n;
+ chk('  AND WROTE NOTHING WHILE REFUSING', afterEarly===beforeEarly,
+     beforeEarly+' -> '+afterEarly);
+
+ /*
+   CLEANUP SWEEPS EVERY YEAR THIS COULD HAVE TOUCHED, NOT JUST 2027.
+
+   It used to ask only for 2027, the year the suite writes in - which is
+   exactly the assumption the check above exists to disprove. A
+   crosscheck that lost its period guard writes rows dated the END OF
+   WHATEVER PERIOD THE FILE GAVE, which for the file that prompted all
+   of this is November 2026.
+
+   Those rows then sat in the database, counted towards nothing, and
+   quietly made the next run of this suite AGREE with the very file it
+   was supposed to disagree with - so the check reported itself as
+   passing. A test that can leave a row behind in a year it never looks
+   at is a test that poisons the next run, including its own.
+ */
+ const MINE = x => String(x.remarks).indexOf(MARK) === 0 ||
+                   /Attendance file/.test(x.remarks);
+ const YEARS = [2026, 2027];
+
+ for (const y of YEARS) {
+   for (const x of (await api('GET','/api/leave/rows?year='+y)).body.rows.filter(MINE)) {
+     await api('POST','/api/leave/delete',{id:x.id});
+   }
  }
- const left=(await api('GET','/api/leave/rows?year=2027')).body.rows
-   .filter(x=>String(x.remarks).indexOf(MARK)===0||/Attendance file/.test(x.remarks)).length;
+ let left = 0;
+ for (const y of YEARS) {
+   left += (await api('GET','/api/leave/rows?year='+y)).body.rows.filter(MINE).length;
+ }
  chk('nothing this run made is left behind', left===0, left+' rows');
  console.log(''); console.log('  '+(total-bad)+' passed, '+bad+' failed');
  await db.pool.end(); process.exit(bad?1:0);

@@ -324,4 +324,39 @@ function compare(parsed, recorded, roster) {
 }
 
 
-module.exports = { COLUMNS, isoDate, figure, parse, compare };
+/**
+ * Is this file for a period the system does not keep leave for?
+ *
+ * WHY THIS IS WORTH A FUNCTION.
+ *
+ * Leave is recorded from January 2027 - leave.js FIRST_YEAR - and the
+ * only attendance file in existence right now covers January to
+ * November 2026. It is the obvious thing to reach for when trying the
+ * crosscheck out for the first time.
+ *
+ * Loaded, every figure in it disagrees: there are no 2027 rows to
+ * compare against, so the system reads nil for all thirty-six people
+ * and the file reads hundreds. The screen would offer to "adopt" all of
+ * it, and adopting would write two hundred rows dated 2026-11-30 into a
+ * record that is supposed to begin the following January - where they
+ * would count towards nothing, show up in no year anybody opens, and
+ * take an hour to find.
+ *
+ * Nothing about that is a bug in the import. It would do exactly what
+ * it was told. It is simply a question the file cannot usefully answer,
+ * and the moment to say so is before the button exists, not after.
+ *
+ * The END of the period is what decides. A file running from December
+ * 2026 into 2027 still has something to say about 2027.
+ */
+function tooEarly(period, firstYear) {
+  const endsIn = Number(String((period && period.to) || '').slice(0, 4));
+  if (!endsIn || !firstYear) return null;
+  if (endsIn >= Number(firstYear)) return null;
+  return 'That file covers ' + period.from + ' to ' + period.to +
+    ', and this system records leave from January ' + firstYear +
+    ' onwards. There is nothing in it to crosscheck.';
+}
+
+
+module.exports = { COLUMNS, isoDate, figure, parse, compare, tooEarly };

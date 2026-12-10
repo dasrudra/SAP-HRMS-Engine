@@ -1275,7 +1275,7 @@ async function main() {
     */
     const sheetTsv = [
       'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly',
-      '20000011\tNot On The Directory\t46023\t46356\t0\t0\t0\t0\t0\t0'
+      '20000011\tNot On The Directory\t46388\t46721\t0\t0\t0\t0\t0\t0'
     ].join('\n');
 
     await page.evaluate(function (tsv) {
@@ -1327,8 +1327,23 @@ async function main() {
           sheet.calls[1].csv.raw === true && sheet.calls[1].csv.FS === '\t',
           JSON.stringify(sheet.calls[1]));
 
+    /*
+      THE REPORT, NOT JUST THE DATES.
+
+      This first asked only whether 2026-01-01 and 2026-11-30 appeared
+      anywhere in the card. The period guard added later refuses a file
+      that ends before the record begins - and its refusal QUOTES both
+      of those dates back. So the check carried on passing over a file
+      that had been rejected and never compared at all.
+
+      The serials below are 2027, which the system does keep, and the
+      assertion now wants the line only a successful read draws: the
+      period followed by how many people were in the file.
+    */
     check('  AND THE SERIAL DATES COME OUT AS THE RIGHT PERIOD',
-          /2026-01-01/.test(sheet.out) && /2026-11-30/.test(sheet.out),
+          /2027-01-01/.test(sheet.out) && /2027-11-30/.test(sheet.out) &&
+          /people in the file/.test(sheet.out) &&
+          !/Could not read it/.test(sheet.out),
           sheet.out.replace(/\s+/g, ' ').slice(0, 150));
 
     /* and the text shape still goes straight through, untouched */
@@ -1338,7 +1353,7 @@ async function main() {
       mimeType: 'text/plain',
       buffer: Buffer.from(
         'EmployeeID\tName\tStart Date\tEnd Date\tLate\n' +
-        '20000012\tAlso Not Here\t1/1/2026\t11/30/2026\t4\n')
+        '20000012\tAlso Not Here\t1/1/2027\t11/30/2027\t4\n')
     });
     await page.waitForTimeout(1800);
 
@@ -1347,7 +1362,8 @@ async function main() {
                out: (document.getElementById('lvXOut') || {}).textContent || '' };
     });
     check('AND TAB SEPARATED TEXT NEVER GOES NEAR THE READER',
-          plain.calls === 0 && /2026-01-01/.test(plain.out),
+          plain.calls === 0 && /2027-01-01/.test(plain.out) &&
+          /people in the file/.test(plain.out),
           plain.calls + ' calls: ' + plain.out.replace(/\s+/g, ' ').slice(0, 110));
 
     // =====================================================================

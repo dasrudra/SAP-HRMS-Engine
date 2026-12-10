@@ -3090,6 +3090,9 @@ app.post('/api/leave/crosscheck', requireAuth, requireLeave,
       if (!parsed.ok) {
         return res.status(400).json({ ok: false, error: parsed.error });
       }
+      /* see attendance.js tooEarly - refused before a button exists */
+      const early = attendance.tooEarly(parsed.period, leave.FIRST_YEAR);
+      if (early) return res.status(400).json({ ok: false, error: early });
 
       const roster = await leaveStore.people();
       const recorded = await leaveStore.recordedInPeriod(
@@ -3128,6 +3131,14 @@ app.post('/api/leave/crosscheck/apply', requireAuth, requireLeave,
       if (!parsed.ok) {
         return res.status(400).json({ ok: false, error: parsed.error });
       }
+      /*
+        CHECKED HERE TOO, and not only on the way in. This route re-reads
+        the file rather than trusting the browser's list, which is the
+        whole reason it exists - so it has to re-ask every question the
+        other route asked, including this one.
+      */
+      const early = attendance.tooEarly(parsed.period, leave.FIRST_YEAR);
+      if (early) return res.status(400).json({ ok: false, error: early });
 
       const roster = await leaveStore.people();
       const recorded = await leaveStore.recordedInPeriod(
