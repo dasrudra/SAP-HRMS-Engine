@@ -328,6 +328,31 @@ console.log('  The whole thing, over HTTP, against real rows');
  const lines=[HEAD.join('\t')];
 
  const MARK='XCHK-TEST';
+ /*
+   ONLY WHAT THIS SUITE WROTE. THIS WAS DANGEROUS.
+
+   The cleanup used to take every row whose remarks began "Attendance
+   file" - which is every month-end import anybody has ever adopted.
+   Run on the machine that actually keeps the record, it would have
+   deleted a year of real figures that nothing here put there, and the
+   only sign would have been the numbers going quiet.
+
+   Every adoption this suite makes now signs its own name: the file
+   label it sends carries the MARK, which the server copies into the
+   remarks of each row it writes. So the sweep can ask for rows this
+   run is responsible for, and a real import sitting beside them is
+   never in question.
+ */
+ const MINE = x => String(x.remarks).indexOf(MARK) !== -1;
+
+ /*
+   AND THE NARROWER ONE: rows written by an IMPORT this suite made,
+   rather than typed by it. The two were briefly the same predicate and
+   three assertions broke at once - "nothing was written by looking" is
+   about import rows, and the typed rows it sets up as a starting
+   position carry the mark too.
+ */
+ const IMPORTED = x => MINE(x) && /Attendance file/.test(x.remarks);
  await api('POST','/api/leave/add',{employeeId:people[0].employee_id,dateFrom:'2027-03-04',leaveType:'LA',qty:5,status:'Approved',remarks:MARK});
  await api('POST','/api/leave/add',{employeeId:people[1].employee_id,dateFrom:'2027-03-05',leaveType:'CL',qty:2,status:'Approved',remarks:MARK});
  await api('POST','/api/leave/add',{employeeId:people[2].employee_id,dateFrom:'2027-03-06',leaveType:'EE',qty:3,status:'Approved',remarks:MARK});
@@ -379,7 +404,7 @@ console.log('  The whole thing, over HTTP, against real rows');
  const r=look.body;
  chk('  the period comes from the file', r.period.from==='2027-01-01'&&r.period.to==='2027-11-30', JSON.stringify(r.period));
  chk('  NOTHING WAS WRITTEN BY LOOKING',
-     (await api('GET','/api/leave/rows?year=2027')).body.rows.filter(x=>/Attendance file/.test(x.remarks)).length===0);
+     (await api('GET','/api/leave/rows?year=2027')).body.rows.filter(x=>IMPORTED(x)).length===0);
 
  const find=(id,k)=>r.changes.filter(c=>c.employeeId===id&&c.key===k)[0];
  chk('A DIFFERENCE IS FOUND where the file is higher',
@@ -415,7 +440,7 @@ console.log('  The whole thing, over HTTP, against real rows');
      'HD rows: ' + r.changes.concat(r.agreed).filter(c=>c.key==='HD').length);
 
  // apply
- const go=await api('POST','/api/leave/crosscheck/apply',{text:file,name:'EAS_Att_Summary.xls'});
+ const go=await api('POST','/api/leave/crosscheck/apply',{text:file,name:'EAS_Att_Summary.xls '+MARK});
  chk('ADOPTING ANSWERS', go.status===200&&go.body.ok, JSON.stringify(go.body).slice(0,150));
 
  const rows=(await api('GET','/api/leave/rows?year=2027')).body.rows;
@@ -430,7 +455,7 @@ console.log('  The whole thing, over HTTP, against real rows');
      JSON.stringify(mine(people[0].employee_id).filter(x=>x.remarks===MARK).map(x=>x.undone)));
  chk('  A FILE FIGURE OF ZERO WRITES NO ROW, it just undoes',
      counts(people[2].employee_id,'EE')===0 &&
-     !mine(people[2].employee_id).some(x=>/Attendance file/.test(x.remarks)&&x.leave_type==='EE'),
+     !mine(people[2].employee_id).some(x=>IMPORTED(x)&&x.leave_type==='EE'),
      'early = '+counts(people[2].employee_id,'EE'));
  chk('  EVERY FIGURE THAT MATCHED WAS LEFT COMPLETELY ALONE',
      counts(people[1].employee_id,'CL')===have(people[1].employee_id,'CL') &&
@@ -443,7 +468,7 @@ console.log('  The whole thing, over HTTP, against real rows');
      'half-days = '+counts(people[0].employee_id,'HD') + ', undone rows ' +
      mine(people[0].employee_id).filter(x=>x.undone).length);
  chk('  the whole import is ONE batch, so it can be undone in one press',
-     rows.filter(x=>/Attendance file/.test(x.remarks)).every(x=>x.batch===go.body.batch) &&
+     rows.filter(x=>IMPORTED(x)).every(x=>x.batch===go.body.batch) &&
      go.body.batch, 'batch '+go.body.batch);
  chk('  and the official row says where it came from',
      rows.some(x=>/Attendance file 2027-01-01 to 2027-11-30/.test(x.remarks)),
@@ -465,17 +490,29 @@ console.log('  The whole thing, over HTTP, against real rows');
  */
  const rwho = people[1];
  const RH = 'EmployeeID\tName\tStart Date\tEnd Date\tE/L\tC/L\tS/L\tLWOP\tLate\tEarly';
- const rfile = cl => [RH, [rwho.employee_id, rwho.name, 46023, 46356,
+ /*
+   A YEAR NO REAL FILE WILL EVER COVER.
+
+   These assert absolute figures - nine and a half casual days, one
+   half-day - which only hold if nothing else has written for that
+   person in that period. On the machine that keeps the record, 2026
+   already holds a real month-end import, and a test that happens to
+   want the same numbers for the same person silently finds nothing to
+   adopt and then asserts against somebody else's data.
+
+   2029 belongs to nobody. 47119 is 2029-01-01 and 47452 is 2029-11-30.
+ */
+ const rfile = cl => [RH, [rwho.employee_id, rwho.name, 47119, 47452,
    0, cl, 0, 0, 0, 0].join('\t')].join('\r\n');
  const rpos = async () => {
-   const q = (await api('GET','/api/leave/person/'+rwho.employee_id+'?year=2026')).body.position;
+   const q = (await api('GET','/api/leave/person/'+rwho.employee_id+'?year=2029')).body.position;
    return { CL: q.lines.filter(l=>l.key==='CL')[0].spent,
             HD: q.counted.filter(c=>c.key==='HD')[0].total };
  };
 
  const bytes = Buffer.from('PK\u0003\u0004 a pretend workbook');
  const first = await api('POST','/api/leave/crosscheck/apply',
-   { text: rfile(9.5), name: 'Att-Nov.xlsx',
+   { text: rfile(9.5), name: 'Att-Nov.xlsx ' + MARK,
      file: { name: 'Att-Nov.xlsx', mime: 'application/vnd.ms-excel',
              data: bytes.toString('base64') } });
  chk('ADOPTING 9.5 CASUAL GIVES NINE DAYS AND A HALF-DAY',
@@ -487,7 +524,7 @@ console.log('  The whole thing, over HTTP, against real rows');
      twice.body.changes.length === 0,
      twice.body.changes.map(c=>c.key+' '+c.recorded+'->'+c.file).join(', '));
 
- await api('POST','/api/leave/crosscheck/apply',{ text: rfile(7), name: 'Att-Nov-fixed.xlsx' });
+ await api('POST','/api/leave/crosscheck/apply',{ text: rfile(7), name: 'Att-Nov-fixed.xlsx ' + MARK });
  chk('A CORRECTED FILE REPLACES THE FIGURE, AND TAKES THE HALF-DAY BACK',
      JSON.stringify(await rpos()) === JSON.stringify({CL:7,HD:0}),
      JSON.stringify(await rpos()));
@@ -502,7 +539,7 @@ console.log('  The whole thing, over HTTP, against real rows');
    when somebody asks to see it - six months on, the only copy may be
    in a mailbox.
  */
- const kept = (await api('GET','/api/leave/rows?year=2026')).body.rows
+ const kept = (await api('GET','/api/leave/rows?year=2029')).body.rows
    .filter(r => r.batch === first.body.batch && r.file)[0];
  chk('THE UPLOADED FILE IS KEPT AGAINST THE ROWS IT WROTE',
      !!kept && kept.file.name === 'Att-Nov.xlsx',
@@ -540,27 +577,34 @@ console.log('  The whole thing, over HTTP, against real rows');
    v.EL || 0, v.CL || 0, v.SL || 0, 0, v.LA || 0, v.EE || 0].join('\t');
  const dwho = people[0];
 
- /* 46023 is 2026-01-01, 46356 is 2026-11-30, 46357 and 46387 December */
- const janNov = [DHEAD, drow(46023, 46356, { CL: 9, SL: 2, LA: 6, EE: 6 })].join('\r\n');
- await api('POST','/api/leave/crosscheck/apply',{text:janNov,name:'Jan-Nov.xlsx'});
+ /*
+   2029 AGAIN, AND FOR THE SAME REASON. A real Jan-to-Nov import for
+   this person in 2026 makes the one below find nothing to adopt, and
+   the batch it then asserts about does not exist.
 
- const decOnly = [DHEAD, drow(46357, 46387, { CL: 1, LA: 3 })].join('\r\n');
+   47119 is 2029-01-01, 47452 is 2029-11-30, 47453 and 47483 December.
+ */
+ const janNov = [DHEAD, drow(47119, 47452, { CL: 9, SL: 2, LA: 6, EE: 6 })].join('\r\n');
+ const janNovGo = await api('POST','/api/leave/crosscheck/apply',
+   {text:janNov,name:'Jan-Nov.xlsx '+MARK});
+
+ const decOnly = [DHEAD, drow(47453, 47483, { CL: 1, LA: 3 })].join('\r\n');
  const decLook = await api('POST','/api/leave/crosscheck',{text:decOnly});
  chk('A DECEMBER FILE IS READ AS DECEMBER, NOT AS THE YEAR',
-     decLook.body.ok && decLook.body.period.from==='2026-12-01' &&
-     decLook.body.period.to==='2026-12-31',
+     decLook.body.ok && decLook.body.period.from==='2029-12-01' &&
+     decLook.body.period.to==='2029-12-31',
      JSON.stringify(decLook.body.period||decLook.body.error));
  chk('  and only December\u2019s own figures differ',
      decLook.body.changes.length===2 &&
      decLook.body.changes.every(c=>c.recorded===0),
      decLook.body.changes.map(c=>c.key+' '+c.recorded+'->'+c.file).join(', '));
 
- const decGo = await api('POST','/api/leave/crosscheck/apply',{text:decOnly,name:'Dec.xlsx'});
+ const decGo = await api('POST','/api/leave/crosscheck/apply',{text:decOnly,name:'Dec.xlsx '+MARK});
  chk('ADOPTING DECEMBER UNDOES NOTHING FROM JANUARY TO NOVEMBER',
      decGo.body.ok && decGo.body.undone===0 && decGo.body.written===2,
      JSON.stringify(decGo.body.message||decGo.body.error));
 
- const dpos=(await api('GET','/api/leave/person/'+dwho.employee_id+'?year=2026')).body.position;
+ const dpos=(await api('GET','/api/leave/person/'+dwho.employee_id+'?year=2029')).body.position;
  const dline=k=>dpos.lines.filter(l=>l.key===k)[0];
  const dct=k=>dpos.counted.filter(c=>c.key===k)[0];
  chk('  SO THE YEAR IS THE TWO FILES ADDED TOGETHER',
@@ -570,23 +614,31 @@ console.log('  The whole thing, over HTTP, against real rows');
      ' Late '+dct('LA').total+' Early '+dct('EE').total);
 
  /*
-   THIS PERSON'S ROWS, NOT THE WHOLE YEAR.
+   THE ROWS THIS SECTION WROTE, AND NOTHING ELSE.
 
-   The first version counted every undone row in 2026 and wanted zero.
-   On a database that has had a real file adopted - and corrected - 2026
-   holds other people's superseded rows, which is exactly what undo is
-   for. It failed with "5 undone of 168" and nothing was wrong.
+   Narrowed twice, and both times for the same reason: the assertion
+   kept catching rows it was never about.
 
-   What this assertion is about is narrow: adopting DECEMBER must not
-   strike out the January-to-November rows of the person it just
-   touched. So it looks at that person, and at the rows the two files
-   here wrote.
+   First it counted every undone row in 2026 and wanted zero - but on a
+   database that has had a real file adopted and corrected, 2026 is full
+   of other people's superseded rows, which is what undo is for.
+
+   Then it counted every attendance row belonging to THIS person, and
+   failed on his machine with "5 undone of 11". Also right: the section
+   above this one adopts and corrects files for the same person, so by
+   the time December runs he already has undone rows that have nothing
+   to do with it.
+
+   The question is one thing only: did adopting December strike out the
+   rows the January-to-November file just wrote. So it asks about that
+   batch, by its number.
  */
- const dMine=(await api('GET','/api/leave/rows?year=2026')).body.rows
-   .filter(r=>r.employee_id===dwho.employee_id && /Attendance file/.test(r.remarks));
- chk('  with this person\u2019s earlier rows not struck through',
-     dMine.length>0 && dMine.filter(r=>r.undone).length===0,
-     dMine.filter(r=>r.undone).length+' undone of '+dMine.length+' for '+dwho.name);
+ const dBatch=(await api('GET','/api/leave/rows?year=2029')).body.rows
+   .filter(r=>r.batch===janNovGo.body.batch);
+ chk('  with the January-to-November batch not struck through',
+     dBatch.length>0 && dBatch.filter(r=>r.undone).length===0,
+     dBatch.filter(r=>r.undone).length+' undone of '+dBatch.length+
+     ' in batch '+janNovGo.body.batch);
 
  /*
    AND THE PORTAL CARD CAN REACH THE YEAR. /api/leave/me takes no
@@ -595,10 +647,10 @@ console.log('  The whole thing, over HTTP, against real rows');
    a whole year of late arrivals sits there with no way to open it.
  */
  const meTok = auth.signToken(dwho.employee_id, 'USER');
- const me = await api('GET','/api/leave/me?year=2026', undefined, meTok);
+ const me = await api('GET','/api/leave/me?year=2029', undefined, meTok);
  chk('THE LEAVE STATUS CARD IS OFFERED THE YEARS IT CAN SHOW',
      me.status===200 && Array.isArray(me.body.years) &&
-     me.body.years.indexOf(2026)!==-1,
+     me.body.years.indexOf(2029)!==-1,
      JSON.stringify(me.body.years));
 
  /*
@@ -616,9 +668,7 @@ console.log('  The whole thing, over HTTP, against real rows');
    passing. A test that can leave a row behind in a year it never looks
    at is a test that poisons the next run, including its own.
  */
- const MINE = x => String(x.remarks).indexOf(MARK) === 0 ||
-                   /Attendance file/.test(x.remarks);
- const YEARS = [2026, 2027];
+ const YEARS = [2026, 2027, 2029];
 
  for (const y of YEARS) {
    for (const x of (await api('GET','/api/leave/rows?year='+y)).body.rows.filter(MINE)) {
