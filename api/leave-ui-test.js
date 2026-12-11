@@ -191,6 +191,43 @@ function readScreen() {
                c.querySelector('.lv-count-n').textContent.replace(/\s+/g, ' ').trim();
       }),
     /*
+      WHAT THE FOUR COUNTED TILES WERE ACTUALLY PAINTED, in both the
+      places they appear - the summary card and the person's panel -
+      next to the surface each sits on. Read from the computed style
+      and not from the stylesheet, because the fault being guarded
+      against is a tile that is invisible on screen, and a rule that is
+      present but overridden leaves the stylesheet looking right.
+    */
+    paint: (function () {
+      /*
+        THE SURFACE BEHIND A TILE IS NOT ITS PARENT.
+
+        Both wrappers are transparent - the colour comes from the card
+        several levels up - so comparing a tile with its parent
+        compared transparent with transparent and called the distance
+        zero whatever the tiles looked like. This climbs until it finds
+        something actually painted, which is what the eye compares the
+        tile against.
+      */
+      const behind = function (el) {
+        let n = el ? el.parentElement : null;
+        while (n) {
+          const c = getComputedStyle(n).backgroundColor;
+          if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) return c;
+          n = n.parentElement;
+        }
+        return getComputedStyle(document.body).backgroundColor;
+      };
+      const look = function (sel) {
+        const els = Array.prototype.slice.call(document.querySelectorAll(sel));
+        return els.map(function (t) {
+          const cs = getComputedStyle(t);
+          return { flat: cs.backgroundColor, accent: cs.borderTopColor };
+        }).concat(els.length ? [{ host: behind(els[0]) }] : []);
+      };
+      return { summary: look('.lv-count'), panel: look('.lv-chip-ct') };
+    })(),
+    /*
       THE IDENTITY BAND ON THE PANEL.
 
       It replaces the employee-wise table that used to sit above the form -
@@ -256,26 +293,34 @@ function readScreen() {
     meters: Array.prototype.slice.call(document.querySelectorAll('.lv-meter'))
       .map(function (m) {
         /*
-          "left" USED TO BE WHAT .lv-meter-v HELD, AND IS NOT ANY MORE.
+          BOTH FIGURES ARE READ BY NAME, NOT BY PLACE.
 
-          The big figure on each meter was the remainder; it is now what
-          was spent. This reader kept calling it left, so three
-          assertions went on subtracting with the wrong number - one of
-          them "casual is used up, and the meter shows nothing left",
-          which read the 10 of an untouched allowance as a 0.
+          .lv-meter-v held the remainder, then the amount spent, then
+          the remainder again. The first of those swaps renamed nothing
+          here, so three assertions went on subtracting with the wrong
+          number - one of them "casual is used up, and the meter shows
+          nothing left", which read the 10 of an untouched allowance as
+          a 0 and passed.
 
-          A field named for what it meant two versions ago is the most
-          expensive kind of stale: everything still runs. So the big
-          figure is now called spent, and left is read from the
-          breakdown line where it actually lives.
+          A field named for what it meant one version ago is the most
+          expensive kind of stale, because everything still runs. So
+          neither number is taken from the position it happens to be
+          in: the breakdown line names them both, and whichever one is
+          large is read from the heading as `headline`.
         */
         const brk = m.querySelector('.lv-meter-brk').textContent
                       .replace(/\s+/g, ' ').trim();
-        const leftBit = /Left\s+(-?[\d.]+)/.exec(brk);
+        const bit = function (word) {
+          const hit = new RegExp(word + '\\s+(-?[\\d.]+)').exec(brk);
+          return hit ? hit[1] : '';
+        };
+        const headline = m.querySelector('.lv-meter-v').textContent.trim();
+        const taken = bit('Taken');
         return {
           name: m.querySelector('.lv-meter-n').textContent.trim(),
-          spent: m.querySelector('.lv-meter-v').textContent.trim(),
-          left: leftBit ? leftBit[1] : '',
+          headline: headline,
+          spent: taken !== '' ? taken : headline,
+          left: taken !== '' ? headline : bit('Left'),
           of: m.querySelector('.lv-meter-of').textContent.replace(/[^\d.]/g, ''),
           neg: m.querySelector('.lv-meter-v').classList.contains('is-neg'),
           brk: brk
@@ -787,24 +832,30 @@ async function main() {
       const hit = s0.figs.filter(function (f) { return f.label === label; })[0];
       return hit ? hit.n : NaN;
     };
-    check('THREE FIGURES: used, days left, allowance',
+    check('THREE FIGURES: days left, used, allowance',
           s0.figs.length === 3 &&
           !isNaN(figOf('days left')) && !isNaN(figOf('used')) &&
           !isNaN(figOf('allowance')),
           JSON.stringify(s0.figs));
 
     /*
-      AND THE BIG ONE IS WHAT WAS USED.
+      AND EXACTLY ONE OF THEM IS THE BIG ONE, AND IT IS THE REMAINDER.
 
-      It was the remainder, in 34px, with "used" in small print beside
-      it - so "39 days left, 1 used" read at a glance as a person who
-      had taken 39. Checked by CLASS and not by position, because the
-      fault being guarded against is the wrong NUMBER being the loud
-      one, which survives any amount of reordering.
+      This has now been both ways round: the remainder, then the amount
+      used, then the remainder again, each time at the request of the
+      person whose screen it is. The assertion is not here to defend
+      one of those choices - it is here so that WHICHEVER is chosen,
+      the panel and the status card cannot quietly disagree, and the
+      meters below cannot lead with the other one.
+
+      Checked by CLASS and not by position, because the fault being
+      guarded against is the wrong number being the loud one, which
+      survives any amount of reordering. The count matters as much as
+      the label: two big figures, or none, is the same bug.
     */
     const bigFig = s0.figs.filter(function (f) { return f.big; });
-    check('  and the big one - the only one most people read - is "used"',
-          bigFig.length === 1 && bigFig[0].label === 'used',
+    check('  and the big one - the only one most people read - is "days left"',
+          bigFig.length === 1 && bigFig[0].label === 'days left',
           JSON.stringify(s0.figs.map(function (f) {
             return (f.big ? 'BIG ' : '') + f.label; })));
 
@@ -830,6 +881,105 @@ async function main() {
       return { allowed: a.allowed + Number(m.of),
                left: a.left + Number(String(m.left).replace(/[^\d.-]/g, '')) };
     }, { allowed: 0, left: 0 });
+    /*
+      THE FOUR COUNTED TILES ARE VISIBLE, IN BOTH PLACES THEY APPEAR.
+
+      Half-day, Late, Early and LWP were a cream gradient with a cream
+      border on a cream card - the only thing between a tile and its
+      background was a one-pixel line a shade off it, so the four read
+      as one blank strip and the figures in them were missed. They are
+      the only record of lateness anybody has, and they were the least
+      visible thing on the screen.
+
+      Asked of the PAINTED colours, not the stylesheet, and asked in
+      both places, because they are styled by one shared rule and the
+      way that breaks is one of the two selectors ceasing to match -
+      which leaves the other looking perfectly correct.
+    */
+    /*
+      "A DIFFERENT COLOUR" IS NOT "A DIFFERENT SHADE", and the first
+      version of this check could not tell them apart.
+
+      It summed the per-channel distance and asked for 18. The cream
+      tile the complaint was about scores 30 against the cream card -
+      comfortably over - because three small differences add up to a
+      number that looks like a real one. Putting the cream back left
+      this passing, which is how it was found.
+
+      What separates them is WARMTH, red against blue. Cream on cream
+      is warm on warm: +19 against +12, a gap of 7. Slate on cream is
+      -11 against +12, a gap of 23. So both are asked for: a real
+      distance AND a real change of warmth. Any colour genuinely
+      different from the warm page clears both, in either direction -
+      this does not insist the tiles be blue, only that they not be
+      another shade of the page they sit on.
+    */
+    const rgbOf = function (c) {
+      const m = /(\d+)\D+(\d+)\D+(\d+)/.exec(c || '');
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    };
+    const gapOf = function (a, b) {
+      const x = rgbOf(a), y = rgbOf(b);
+      if (!x || !y) return -1;
+      return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]);
+    };
+    /* red minus blue: how warm a colour is, as a single number */
+    const warmGap = function (a, b) {
+      const x = rgbOf(a), y = rgbOf(b);
+      if (!x || !y) return -1;
+      return Math.abs((x[0] - x[2]) - (y[0] - y[2]));
+    };
+    ['summary', 'panel'].forEach(function (where) {
+      const all = (s0.paint || {})[where] || [];
+      const tiles = all.filter(function (t) { return !t.host; });
+      const host = (all.filter(function (t) { return t.host; })[0] || {}).host;
+      if (!tiles.length) {
+        check('the four counted tiles on the ' + where + ' stand out from it',
+              false, '(no tiles found - the selector has stopped matching)');
+        return;
+      }
+      const gap = gapOf(tiles[0].flat, host);
+      const warm = warmGap(tiles[0].flat, host);
+      check('THE COUNTED TILES ON THE ' + where.toUpperCase() +
+            ' STAND OUT FROM IT, not cream on cream',
+            tiles.length === 4 && gap >= 18 && warm >= 15,
+            tiles.length + ' tile(s), tile ' + tiles[0].flat + ' vs ' +
+            host + ', distance ' + gap + ', warmth gap ' + warm);
+      const acc = tiles.map(function (t) { return t.accent; });
+      check('  and each of the four has its own accent colour',
+            acc.length === 4 &&
+            acc.filter(function (a, i) { return acc.indexOf(a) === i; })
+              .length === 4,
+            JSON.stringify(acc));
+    });
+
+    /*
+      AND THE METERS LEAD WITH THE SAME QUANTITY THE BAND DOES.
+
+      This is the check that survives the next change of mind. Which
+      number is the big one has now been reversed twice, and each time
+      the risk was not the choice but doing it in one place and not the
+      other - a headline counting down over rows counting up, so the
+      reader works out which is which on every line.
+
+      Expressed without naming either: the big figure on a meter and
+      the big figure in the band carry the same meaning, so the meter's
+      breakdown must spell out the OTHER one. Band leads with the
+      remainder, so each meter prints "Taken"; lead with the amount
+      used instead and they must print "Left". Either is fine. One of
+      each is the bug.
+    */
+    const bigLabel = (bigFig[0] || {}).label;
+    const wantWord = bigLabel === 'days left' ? 'Taken' : 'Left';
+    const outOfStep = s0.meters.filter(function (m) {
+      return m.brk.indexOf(wantWord) === -1;
+    });
+    check('  AND THE METERS LEAD WITH THE SAME FIGURE THE BAND DOES',
+          s0.meters.length === 3 && outOfStep.length === 0,
+          'band leads with "' + bigLabel + '", so each meter should spell ' +
+          'out "' + wantWord + '": ' +
+          JSON.stringify(outOfStep.map(function (m) { return m.brk; })));
+
     /*
       AND EACH METER BALANCES ON ITS OWN.
 

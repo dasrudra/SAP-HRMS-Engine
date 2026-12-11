@@ -3560,8 +3560,46 @@ async function main() {
         '.lvs-clip, [data-leavefile], #portalLeave a[href*="/api/leave/file/"]')
         .length,
       rows: document.querySelectorAll('.lvs-row').length,
-      recent: (document.querySelector('.lvs-recent') || { textContent: '' })
-        .textContent.replace(/\s+/g, ' ').trim()
+      recent: document.querySelectorAll('.lvs-list, .lvs-list-h, .lvs-tag').length,
+      /*
+        THE FOUR COUNTS, AND WHAT COLOUR THEY ACTUALLY CAME OUT.
+
+        Read from the computed style rather than from the stylesheet,
+        because what is being asserted is what a person SEES. A rule
+        that is present but overridden, or scoped to a selector that no
+        longer matches, leaves the stylesheet looking right and the
+        screen looking exactly as wrong as before.
+      */
+      counts: Array.prototype.slice.call(document.querySelectorAll('.lvs-ct'))
+        .map(function (t) {
+          const cs = getComputedStyle(t);
+          return { bg: cs.backgroundColor, accent: cs.borderTopColor,
+                   n: (t.querySelector('b') || {}).textContent };
+        }),
+      /*
+        THE SURFACE BEHIND A TILE IS NOT ITS WRAPPER.
+
+        This read .lvs-body, which paints nothing - the colour comes
+        from the card several levels up - so every comparison was made
+        against rgba(0, 0, 0, 0). Parsed as black, that gave a distance
+        of 729 from any pale tile, which sailed past the threshold and
+        made the check read as a pass no matter what colour the tiles
+        were. Putting the cream back PASSED and the correct slate
+        FAILED: the check was not weak, it was inverted.
+
+        So: climb until something is actually painted. That is what the
+        eye compares the tile against.
+      */
+      cardBg: (function () {
+        let n = document.querySelector('.lvs-ct');
+        n = n ? n.parentElement : null;
+        while (n) {
+          const c = getComputedStyle(n).backgroundColor;
+          if (c && !/rgba\(0, 0, 0, 0\)|transparent/.test(c)) return c;
+          n = n.parentElement;
+        }
+        return getComputedStyle(document.body).backgroundColor;
+      })()
     };
   });
 
@@ -3571,8 +3609,8 @@ async function main() {
 
   if (lvCard) {
     const bigBlock = lvCard.blocks.filter(function (x) { return x.big; });
-    check('  and the big number is what they have USED, not what is left',
-          bigBlock.length === 1 && bigBlock[0].label === 'days used',
+    check('  and the big number is what they have LEFT, not what is used',
+          bigBlock.length === 1 && bigBlock[0].label === 'days left',
           JSON.stringify(lvCard.blocks.map(function (x) {
             return (x.big ? 'BIG ' : '') + x.label; })));
 
@@ -3586,6 +3624,10 @@ async function main() {
       return x.label === 'days used'; })[0] || {}).n;
     const left = (lvCard.blocks.filter(function (x) {
       return x.label === 'days left'; })[0] || {}).n;
+    /* both are on the card, whichever of them is the large one */
+    check('  and BOTH are on it - one without the other says nothing',
+          !isNaN(used) && !isNaN(left),
+          JSON.stringify(lvCard.blocks.map(function (x) { return x.label; })));
     check('  AND THEY ADD UP: used + left = the allowance it names',
           Math.abs((used + left) - lvCard.allowance) < 0.01,
           used + ' + ' + left + ' != ' + lvCard.allowance);
@@ -3598,6 +3640,75 @@ async function main() {
     check('AND NO ATTACHMENT IS OFFERED ON IT, though the row below has one',
           lvCard.clips === 0 && lvCard.rows > 0,
           lvCard.clips + ' clip(s) over ' + lvCard.rows + ' row(s)');
+
+    /*
+      AND NO "MOST RECENT" LIST. It showed the last four rows; on a
+      month-end import all four carried the same date, so the card
+      ended in four identical-looking lines. Taken off, and the
+      figures above drawn larger for the room.
+    */
+    check('AND NO "MOST RECENT" LIST - the figures are the whole card now',
+          lvCard.recent === 0, lvCard.recent + ' leftover element(s)');
+
+    /*
+      THE FOUR COUNTS HAVE TO LOOK DIFFERENT FROM THE CARD THEY SIT ON.
+
+      They were cream on cream: a one-pixel border a shade off the
+      background was the only thing separating them, so they read as a
+      blank strip. "The CSS says slate" is not the assertion worth
+      making - this compares what the browser actually painted on the
+      tile against what it painted on the card, and asks for a real
+      distance between them, so a rule that is present but overridden
+      fails here exactly as a missing one would.
+    */
+    const rgb = function (c) {
+      const m = /(\d+)\D+(\d+)\D+(\d+)/.exec(c || '');
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+    };
+    const apart = function (a, b) {
+      const x = rgb(a), y = rgb(b);
+      if (!x || !y) return -1;
+      return Math.abs(x[0] - y[0]) + Math.abs(x[1] - y[1]) + Math.abs(x[2] - y[2]);
+    };
+    /*
+      AND HOW WARM EACH IS, red minus blue.
+
+      Summed channel distance alone cannot tell "a different colour"
+      from "a different shade": the cream tile this check exists to
+      forbid scores 30 against the cream card, because three small
+      differences add to a number that looks real. Cream on cream is
+      warm on warm, a warmth gap of 7; slate on cream is 23. Both
+      measures are required, so any genuinely different colour passes
+      in either direction and another shade of the page does not.
+    */
+    const warmth = function (a, b) {
+      const x = rgb(a), y = rgb(b);
+      if (!x || !y) return -1;
+      return Math.abs((x[0] - x[2]) - (y[0] - y[2]));
+    };
+    const tileGap = lvCard.counts.length
+      ? apart(lvCard.counts[0].bg, lvCard.cardBg) : -1;
+    const tileWarm = lvCard.counts.length
+      ? warmth(lvCard.counts[0].bg, lvCard.cardBg) : -1;
+    check('THE FOUR COUNTS ARE A DIFFERENT COLOUR FROM THE CARD, not cream ' +
+          'on cream',
+          lvCard.counts.length === 4 && tileGap >= 18 && tileWarm >= 15,
+          lvCard.counts.length + ' tile(s), tile ' +
+          (lvCard.counts[0] || {}).bg + ' vs card ' + lvCard.cardBg +
+          ', distance ' + tileGap + ', warmth gap ' + tileWarm);
+
+    /*
+      AND EACH ONE CARRIES ITS OWN ACCENT, so Late and Early are told
+      apart by colour and not by reading a caption eight pixels tall.
+      Four tiles, four different accents - counted as a set, because
+      three matching and one odd is the shape this goes wrong in.
+    */
+    const accents = lvCard.counts.map(function (t) { return t.accent; });
+    check('  AND EACH OF THE FOUR HAS ITS OWN ACCENT COLOUR',
+          accents.length === 4 &&
+          accents.filter(function (a, i) { return accents.indexOf(a) === i; })
+            .length === 4,
+          JSON.stringify(accents));
   }
 
   for (const r of await (await fetch(BASE + '/api/leave/rows?year=2029',

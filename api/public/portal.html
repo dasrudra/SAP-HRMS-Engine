@@ -178,78 +178,92 @@
     display: flex; align-items: flex-end; gap: 12px; padding: 16px;
     border-bottom: 1px solid var(--portal-card-rule);
   }
+  /*
+    EVERYTHING ON THIS CARD IS BIGGER THAN IT WAS.
+
+    "Most recent" used to take the bottom third, so the figures above it
+    were sized to leave room for it. With the list gone they were the
+    only things left and still sized as though they were sharing - a
+    half-empty card of small print. The figures, the type names and the
+    four counts all step up; the card itself does not get taller.
+  */
   .lvs-lab {
-    font-size: 9.5px; font-weight: 700; letter-spacing: .09em;
-    text-transform: uppercase; color: #8a7c66; margin-bottom: 3px;
+    font-size: 10.5px; font-weight: 700; letter-spacing: .09em;
+    text-transform: uppercase; color: #8a7c66; margin-bottom: 4px;
   }
   .lvs-n {
-    font-size: 42px; font-weight: 800; letter-spacing: -.035em; line-height: .9;
+    font-size: 54px; font-weight: 800; letter-spacing: -.035em; line-height: .88;
     font-variant-numeric: tabular-nums; color: #1a2130;
   }
+  .lvs-n.is-neg { color: #b4231f; }
   .lvs-of { margin-left: auto; text-align: right; }
-  .lvs-of b { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
-  .lvs-of b.lvs-neg { color: #b4231f; }
+  .lvs-of b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .lvs-sub {
-    font-size: 10px; font-weight: 600; color: #8a7c66;
-    font-variant-numeric: tabular-nums; margin-top: 1px;
+    font-size: 11px; font-weight: 600; color: #8a7c66;
+    font-variant-numeric: tabular-nums; margin-top: 2px;
   }
 
-  .lvs-rows { padding: 4px 16px 12px; }
-  .lvs-row { padding: 11px 0; border-bottom: 1px solid var(--portal-card-rule); }
+  .lvs-rows { padding: 6px 18px 14px; }
+  .lvs-row { padding: 14px 0; border-bottom: 1px solid var(--portal-card-rule); }
   .lvs-row:last-child { border-bottom: 0; }
-  .lvs-row-t { display: flex; align-items: baseline; gap: 8px; margin-bottom: 7px; }
+  .lvs-row-t { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
   .lvs-row-n {
-    font-size: 10.5px; font-weight: 700; letter-spacing: .06em;
+    font-size: 12px; font-weight: 700; letter-spacing: .06em;
     text-transform: uppercase; color: #1e3a5f;
   }
   .lvs-row-v {
-    margin-left: auto; font-size: 18px; font-weight: 700;
+    margin-left: auto; font-size: 23px; font-weight: 700;
     letter-spacing: -.02em; font-variant-numeric: tabular-nums;
   }
   .lvs-row-v.is-neg { color: #a01f1f; }
-  .lvs-row-of { font-size: 10.5px; font-weight: 600; color: #8a7c66; }
-  .lvs-bar { height: 7px; border-radius: 4px; background: #ece2d2; overflow: hidden; }
-  .lvs-bar > i { display: block; height: 100%; border-radius: 4px; }
-  .lvs-brk { font-size: 9.5px; color: #7a6c58; margin-top: 7px; }
+  .lvs-row-of { font-size: 11.5px; font-weight: 600; color: #8a7c66; }
+  .lvs-bar { height: 9px; border-radius: 5px; background: #ece2d2; overflow: hidden; }
+  .lvs-bar > i { display: block; height: 100%; border-radius: 5px; }
+  .lvs-brk { font-size: 11px; color: #7a6c58; margin-top: 8px; }
   .lvs-brk b { color: #1a2130; font-variant-numeric: tabular-nums; }
 
+  /*
+    THE FOUR COUNTS ARE COOL, AND EVERYTHING AROUND THEM IS WARM.
+
+    They were cream tiles with a cream border on a cream card, which is
+    why they read as a blank strip rather than as four figures - the
+    only thing separating them from the background was a one-pixel line
+    a shade off it.
+
+    Slate-blue, which appears nowhere else on either screen. That is the
+    point: the counts are the one group on the card with NO ALLOWANCE
+    behind them, so they should not look like the three above, which
+    all have one. Each gets its own accent as well, so Late and Early
+    are told apart at a glance instead of by reading the caption.
+  */
   .lvs-cts {
-    padding: 0 16px 14px; display: grid; gap: 7px;
+    padding: 0 18px 16px; display: grid; gap: 8px;
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .lvs-ct {
-    background: #f6efe3; border: 1px solid var(--portal-card-rule);
-    border-radius: 8px; padding: 7px 6px; text-align: center;
+    background: #eef2f9; border: 1px solid #d5dfee;
+    border-top: 3px solid var(--lvs-ct-accent, #5b708f);
+    border-radius: 9px; padding: 9px 6px 8px; text-align: center;
   }
+  .lvs-ct:nth-child(1) { --lvs-ct-accent: #b9770e; }
+  .lvs-ct:nth-child(2) { --lvs-ct-accent: #c0562a; }
+  .lvs-ct:nth-child(3) { --lvs-ct-accent: #0e7c86; }
+  .lvs-ct:nth-child(4) { --lvs-ct-accent: #5b4bb7; }
   .lvs-ct b {
-    display: block; font-size: 16px; font-weight: 700; line-height: 1.1;
-    font-variant-numeric: tabular-nums;
+    display: block; font-size: 22px; font-weight: 800; line-height: 1.05;
+    font-variant-numeric: tabular-nums; color: #1b2a44;
   }
   .lvs-ct span {
-    display: block; font-size: 8px; font-weight: 700; letter-spacing: .04em;
-    text-transform: uppercase; color: #8a7c66; margin-top: 2px;
+    display: block; font-size: 9px; font-weight: 700; letter-spacing: .05em;
+    text-transform: uppercase; color: #5b708f; margin-top: 3px;
   }
 
-  .lvs-list { padding: 0 16px 14px; }
-  .lvs-list-h {
-    font-size: 9.5px; font-weight: 700; letter-spacing: .08em;
-    text-transform: uppercase; color: #8a7c66; margin-bottom: 3px;
-  }
-  .lvs-list ul { margin: 0; padding: 0; list-style: none; }
-  .lvs-list li {
-    display: flex; gap: 9px; align-items: center; font-size: 11px;
-    padding: 6px 0; border-top: 1px solid var(--portal-card-rule); color: #1a2130;
-  }
-  .lvs-list li .lvs-d { flex: 0 0 72px; color: #7a6c58; }
-  .lvs-list li .lvs-ty { flex: 1; min-width: 0; }
-  .lvs-list li .lvs-q { font-weight: 700; font-variant-numeric: tabular-nums; }
-  .lvs-tag {
-    font-size: 8.5px; font-weight: 700; letter-spacing: .04em;
-    padding: 1px 6px; border-radius: 9px; border: 1px solid;
-  }
-  .lvs-tag.g { background: #e4f7e4; color: #046804; border-color: #bde6bd; }
-  .lvs-tag.a { background: #fef4dc; color: #8a5d00; border-color: #f4dfae; }
-  .lvs-tag.r { background: #fdeaea; color: #a01f1f; border-color: #f2c3c3; }
+  /*
+    .lvs-list, .lvs-tag and the rest of "Most recent" were deleted with
+    the list itself rather than left behind. Dead rules are read as live
+    ones by whoever comes next, and styling for a thing that no longer
+    renders is the most misleading kind.
+  */
 
   @media (max-width: 420px) {
     .lvs-cts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -7849,20 +7863,23 @@
 
     let html =
       /*
-        USED IS THE BIG NUMBER HERE TOO.
+        THE REMAINDER LEADS, AND WHAT WAS TAKEN SITS BESIDE IT.
 
-        The headline was the remainder, which made a card that had
-        barely been touched and one that was nearly spent look much the
-        same at a glance. What a person wants off their own card first
-        is what they have taken; the remainder, and what it is out of,
-        sit together on the right.
+        This went the other way for one round - used large, remainder
+        small - and was changed back. Both readings are defensible and
+        the owner of the screen picked this one: what a person opens
+        their own card to find out is how much they have left to take.
+
+        Either way the two must be on screen together, because one
+        without the other says nothing: 14 used means nothing until you
+        know whether it was out of 20 or 40.
       */
       '<div class="lvs-big">' +
-        '<div><div class="lvs-lab">Days used</div>' +
-          '<div class="lvs-n">' + leaveNum(pos.totals.spent) + '</div></div>' +
-        '<div class="lvs-of"><div class="lvs-lab">Days left</div>' +
-          '<b' + (pos.totals.left < 0 ? ' class="lvs-neg"' : '') + '>' +
-            leaveNum(pos.totals.left) + '</b>' +
+        '<div><div class="lvs-lab">Days left</div>' +
+          '<div class="lvs-n' + (pos.totals.left < 0 ? ' is-neg' : '') + '">' +
+            leaveNum(pos.totals.left) + '</div></div>' +
+        '<div class="lvs-of"><div class="lvs-lab">Days used</div>' +
+          '<b>' + leaveNum(pos.totals.spent) + '</b>' +
           '<div class="lvs-sub">of ' + leaveNum(pos.totals.allowed) + '</div></div>' +
       '</div>';
 
@@ -7872,13 +7889,16 @@
         : (l.spent > 0 ? 100 : 0);
       const over = l.spent > l.allowed;
       /*
-        THE BIG NUMBER IS WHAT WAS TAKEN, as on the Annual Leave screen.
-        It read "Casual Leave 0 / 10" with "taken 10" underneath, and
-        the first thing anybody took from that was that they had used
-        none. The figure being asked about goes at the top.
+        AND EACH ROW THE SAME WAY ROUND AS THE HEADLINE ABOVE IT.
+
+        The two have to agree. A headline reading "26 days left" over a
+        row reading "10" that also means days left of casual is one
+        screen; a headline reading "26 left" over a row reading "10
+        taken" is two screens stapled together, and the reader has to
+        work out which is which every time.
       */
-      let brk = 'allowance <b>' + leaveNum(l.allowed) + '</b> &#x2212; left <b>' +
-                leaveNum(l.left) + '</b>';
+      let brk = 'allowance <b>' + leaveNum(l.allowed) + '</b> &#x2212; taken <b>' +
+                leaveNum(l.spent) + '</b>';
       if (l.fromHalfDays > 0) {
         brk += ' &#x2212; half-days <b>' + leaveNum(l.fromHalfDays) + '</b>';
       }
@@ -7886,8 +7906,8 @@
         '<div class="lvs-row-t"><span class="lvs-row-n">' +
           escapeHtml(l.name) + '</span>' +
           '<span class="lvs-row-v' + (l.negative ? ' is-neg' : '') + '">' +
-            leaveNum(l.spent) + '</span>' +
-          '<span class="lvs-row-of">/ ' + leaveNum(l.allowed) + '</span></div>' +
+            leaveNum(l.left) + '</span>' +
+          '<span class="lvs-row-of">left of ' + leaveNum(l.allowed) + '</span></div>' +
         '<div class="lvs-bar"><i style="width:' + pct.toFixed(1) +
           '%;background:' + (over ? '#d03b3b' : (LEAVE_HUE[l.key] || '#2563eb')) +
           '"></i></div>' +
@@ -7906,39 +7926,20 @@
       '</span></div>';
     }).join('') + '</div>';
 
-    const recent = (out.rows || []).slice().sort(function (a, b) {
-      return a.date_from < b.date_from ? 1 : -1;
-    }).slice(0, 4);
+    /*
+      THERE IS NO "MOST RECENT" LIST ON THIS CARD ANY MORE.
 
-    html += '<div class="lvs-list"><div class="lvs-list-h">Most recent</div>' +
-      (recent.length
-        ? '<ul>' + recent.map(function (r) {
-            /*
-              UNDONE OVERRIDES THE STATUS PILL. A row can be Approved and
-              undone at once - the leave was agreed, this entry of it was
-              a mistake somebody took back - and showing it as a green
-              APPROVED that is in no total is the one reading that would
-              send somebody to ask why their figures do not add up.
-            */
-            const cls = r.undone ? 'r'
-                      : (r.status === 'Approved' ? 'g'
-                      : (r.status === 'Pending' ? 'a' : 'r'));
-            if (r.undone) {
-              return '<li class="lvs-undone"><span class="lvs-d">' +
-                leaveDate(r.date_from) + '</span><span class="lvs-ty">' +
-                escapeHtml(r.typeName) +
-                '</span><span class="lvs-q">' + leaveNum(r.qty) + '</span>' +
-                '<span class="lvs-tag r">UNDONE</span></li>';
-            }
-            return '<li><span class="lvs-d">' + leaveDate(r.date_from) +
-              '</span><span class="lvs-ty">' + escapeHtml(r.typeName) +
-              '</span><span class="lvs-q">' + leaveNum(r.qty) + '</span>' +
-              '<span class="lvs-tag ' + cls + '">' +
-              escapeHtml(String(r.status).toUpperCase()) + '</span></li>';
-          }).join('') + '</ul>'
-        : '<div style="font-size:11px;color:#7a6c58;padding-top:6px">' +
-          'Nothing recorded in ' + out.year + '.</div>') +
-      '</div>';
+      It showed the last four rows with their status pills, and it was
+      taken off deliberately: this card answers "where do I stand", and
+      four dated lines of it answered a different question badly - four
+      is not a history, and on a month-end import all four carried the
+      same date, so the card ended with four identical-looking lines
+      that told nobody anything.
+
+      The figures above are the whole of the card now, and they are
+      drawn larger for it. Anyone who needs the individual rows is
+      asking a question the Annual Leave screen answers properly.
+    */
 
     document.getElementById('lvsBody').innerHTML = html;
   }

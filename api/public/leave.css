@@ -437,16 +437,46 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
 #view-leave .card-body { background: var(--lv-warm); }
 #view-leave .card-head { background: #fffdfa; }
 
-/* The counted tiles, in both places they appear. */
+/*
+  THE COUNTED TILES ARE COOL, AND EVERYTHING AROUND THEM IS WARM.
+
+  They were a cream gradient with a cream border on a cream card: the
+  only thing separating a tile from the background was a one-pixel line
+  a shade off it, so the four of them read as one blank strip and the
+  figures in them were missed. They were the least visible thing on a
+  screen where they are the only counts of lateness anybody has.
+
+  Slate-blue, which appears nowhere else on either screen. That is the
+  reason for the choice as well as the effect: these four are the group
+  with NO ALLOWANCE behind them, so they should not look like the three
+  above, which all have one. Looking different is the honest signal.
+
+  Each also carries its own accent, so Late and Early are told apart by
+  colour instead of by reading the caption under the number - which on
+  the status card is eight pixels tall.
+
+  --lv-ct-accent is set per tile below and read by both shapes, so the
+  summary tiles and the status-card chips cannot drift apart.
+*/
 .lv-count,
 .lv-chip-ct {
-  background: linear-gradient(160deg, #fffaf3, var(--lv-warm-2));
-  border-color: var(--lv-warm-edge);
+  /* the flat colour first, so a tile is never transparent if the
+     gradient is dropped - and so what it is can be read back */
+  background-color: #eef2f9;
+  background-image: linear-gradient(160deg, #f4f7fc, #e9eff8);
+  border-color: #d5dfee;
+  border-top: 3px solid var(--lv-ct-accent, #5b708f);
 }
-.lv-count-l, .lv-count-u { color: var(--lv-warm-ink); }
-.lv-spark span { background: #e6d8c6; }
-.lv-spark { border-bottom-color: var(--lv-warm-edge); }
-.lv-spark-f { color: var(--lv-warm-ink); }
+.lv-count:nth-child(1), .lv-chip-ct:nth-child(1) { --lv-ct-accent: #b9770e; }
+.lv-count:nth-child(2), .lv-chip-ct:nth-child(2) { --lv-ct-accent: #c0562a; }
+.lv-count:nth-child(3), .lv-chip-ct:nth-child(3) { --lv-ct-accent: #0e7c86; }
+.lv-count:nth-child(4), .lv-chip-ct:nth-child(4) { --lv-ct-accent: #5b4bb7; }
+.lv-count-n, .lv-chip-ct b { color: #1b2a44; }
+.lv-count-l, .lv-count-u, .lv-chip-ct span, .lv-chip-ct em { color: #5b708f; }
+.lv-spark span { background: #cfdaea; }
+.lv-spark span.is-on { background: var(--lv-ct-accent, #5b708f); }
+.lv-spark { border-bottom-color: #d5dfee; }
+.lv-spark-f { color: #5b708f; }
 
 /* The meters and the identity band sit on white, so they lift off it. */
 .lv-meter { background: #fff; border-color: var(--lv-warm-edge); }

@@ -1043,20 +1043,20 @@
       '</div>' +
       '<div class="lv-id-figs">' +
         /*
-          USED FIRST, AND IT IS THE BIG ONE.
+          THE REMAINDER LEADS, AND IT IS THE BIG ONE.
 
-          This trio read "39 days left / 1 used / 40 allowance", and the
-          one figure set in 34px - the only one most people read - was
-          the remainder. The question actually brought to this screen is
-          "how much has this person taken", so that is the figure that
-          gets the size, and the remainder moves into the slot "used"
-          had. The over-spend warning travels with the remainder, since
-          that is the number that can go below zero.
+          This went the other way for one round - used large, remainder
+          small - and was changed back. Both readings are defensible,
+          and the owner of the screen picked this one.
+
+          What makes either safe is that all three are on screen at
+          once. A single figure is the thing that misleads: "1" means
+          nothing until you know whether it is one taken or one left.
         */
-        '<div class="lv-fig is-big"><b>' + num(show.totals.spent) +
-          '</b><span>used</span></div>' +
-        '<div class="lv-fig' + (show.totals.left < 0 ? ' is-neg' : '') +
+        '<div class="lv-fig is-big' + (show.totals.left < 0 ? ' is-neg' : '') +
           '"><b>' + num(show.totals.left) + '</b><span>days left</span></div>' +
+        '<div class="lv-fig"><b>' + num(show.totals.spent) +
+          '</b><span>used</span></div>' +
         '<div class="lv-fig"><b>' + num(show.totals.allowed) +
           '</b><span>allowance</span></div>' +
       '</div>' +
@@ -1069,19 +1069,16 @@
       /*
         THE BIG NUMBER IS WHAT WAS TAKEN, NOT WHAT IS LEFT.
 
-        It used to be the balance, with "taken" in small print below -
-        and reading "Earned Leave 1 / 16" the first thing anybody
-        thought was that one day had been used. It had not: fifteen had.
-        The two numbers were the wrong way round for the question people
-        actually bring to this screen.
-
-        So the figure at the top is the one being asked about, and the
-        remainder moves to where "taken" used to sit.
+        It was the balance, then it was the amount taken, and it is the
+        balance again - changed back on the instruction of the person
+        whose screen it is. What matters is that it agrees with the
+        trio in the band above, which leads with the balance too: a
+        screen whose headline counts down and whose rows count up makes
+        the reader work out which is which on every line.
       */
       const brk = [];
       brk.push('<span>Allowance <b>' + num(l.allowed) + '</b></span>');
-      brk.push('<span>Left <b' + (l.negative ? ' class="lv-neg"' : '') + '>' +
-               num(l.left) + '</b></span>');
+      brk.push('<span>Taken <b>' + num(l.spent) + '</b></span>');
       if (l.key === 'CL' && l.fromHalfDays > 0) {
         brk.push('<span>Half-days <b>' + num(l.fromHalfDays) + '</b></span>');
       }
@@ -1093,8 +1090,8 @@
         '<div class="lv-meter-t"><span class="lv-meter-n">' +
           escapeHtml(l.name) + '</span>' +
           '<span class="lv-meter-v' + (l.negative ? ' is-neg' : '') + '">' +
-            num(l.spent) + '</span>' +
-          '<span class="lv-meter-of">/ ' + num(l.allowed) + '</span></div>' +
+            num(l.left) + '</span>' +
+          '<span class="lv-meter-of">left of ' + num(l.allowed) + '</span></div>' +
         '<div class="lv-meter-bar"><i class="' + (over ? 'is-over' : '') +
           '" style="width:' + fill.toFixed(1) + '%;background:' +
           HUE[l.key] + '"></i></div>' +
