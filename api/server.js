@@ -2789,6 +2789,37 @@ async function requireLeave(req, res, next) {
 }
 
 /**
+ * THE SECOND LEVEL: may upload, record, and read the ledger.
+ *
+ * requireLeave above is "may open the screen". Most of the people who
+ * need it are given that and no more - they look at where the team
+ * stands and that is all they were asked to do.
+ *
+ * These three are different in kind. A file uploaded here rewrites a
+ * year in one press; the ledger is every row of leave, sickness and
+ * lateness for all thirty-six people, with the medical certificates
+ * hanging off it. The screen hides them from somebody without this,
+ * but hiding a card is not a permission - this is, and it is the one
+ * that holds.
+ *
+ * 403 AND NOT 404, for the same reason as requireLeave: somebody who
+ * needs it granted has to be able to tell "not for you" from "broken".
+ */
+async function requireLeaveManage(req, res, next) {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ ok: false, error: 'sign in first' });
+    }
+    if (await leaveStore.canManage(req.user.employeeId)) return next();
+    return res.status(403).json({ ok: false,
+      error: 'recording leave and reading the ledger are not open to ' +
+             'this account' });
+  } catch (err) {
+    return fail(res, err, 'could not check leave access');
+  }
+}
+
+/**
  * The year a request is asking about.
  *
  * DEFAULTS TO NOW, BUT NEVER BEFORE THE RECORD STARTS. "The screens should
@@ -2844,17 +2875,34 @@ app.get('/api/leave/boot', requireAuth, requireLeave,
   async function (req, res) {
     try {
       const year = askedYear(req);
-      const [summary, rows, people, mustChange, years] = await Promise.all([
+      const [summary, people, mustChange, years, manage] = await Promise.all([
         leaveStore.summary(year),
-        leaveStore.rows(year),
         leaveStore.people(),
         accounts.mustChangeFor(req.user.employeeId),
-        leaveStore.yearsWithRows()
+        leaveStore.yearsWithRows(),
+        leaveStore.canManage(req.user.employeeId)
       ]);
+
+      /*
+        THE LEDGER IS FETCHED ONLY FOR SOMEBODY WHO MAY READ IT.
+
+        It would otherwise be fetched for everybody and the card hidden
+        from those who should not see it, which is not the same thing:
+        every row of leave, sickness and lateness for thirty-six people
+        would be in the payload of a screen that merely did not draw
+        it, one devtools tab away from anybody holding view access.
+
+        Not fetched, so not sent. The page gets an empty list and is
+        told plainly which level it holds, rather than inferring it
+        from what happens to be missing.
+      */
+      const rows = manage ? await leaveStore.rows(year) : [];
 
       res.json({
         ok: true,
         role: req.user.role,
+        /* which of the two levels this account holds */
+        canManageLeave: manage,
         /* the years that hold rows, so the picker can offer them */
         years: years,
         canAdmin: rankOf(req.user.role) >= ROLE_RANK.ADMIN,
@@ -2963,7 +3011,7 @@ app.get('/api/leave/summary', requireAuth, requireLeave,
 // ---------------------------------------------------------------------------
 // GET /api/leave/rows - the ledger. LEAVE ACCESS.
 // ---------------------------------------------------------------------------
-app.get('/api/leave/rows', requireAuth, requireLeave,
+app.get('/api/leave/rows', requireAuth, requireLeaveManage,
   async function (req, res) {
     try {
       const year = askedYear(req);
@@ -3022,7 +3070,7 @@ app.get('/api/leave/people', requireAuth, requireLeave,
   past zero, BEFORE the button is pressed. Afterwards it is 36 rows to
   inspect.
 */
-app.post('/api/leave/preview', requireAuth, requireLeave,
+app.post('/api/leave/preview', requireAuth, requireLeaveManage,
   async function (req, res) {
     try {
       const body = req.body || {};
@@ -3045,7 +3093,7 @@ app.post('/api/leave/preview', requireAuth, requireLeave,
   has not left. One row each, one batch, one transaction: all of them or
   none of them.
 */
-app.post('/api/leave/add', requireAuth, requireLeave,
+app.post('/api/leave/add', requireAuth, requireLeaveManage,
   async function (req, res) {
     try {
       const body = req.body || {};
@@ -3101,7 +3149,7 @@ app.post('/api/leave/add', requireAuth, requireLeave,
   rewriting a year of somebody's leave, and the thing it rewrote would be
   the record HR will be argued from.
 */
-app.post('/api/leave/crosscheck', requireAuth, requireLeave,
+app.post('/api/leave/crosscheck', requireAuth, requireLeaveManage,
   async function (req, res) {
     try {
       const parsed = attendance.parse((req.body || {}).text || '');
@@ -3137,7 +3185,7 @@ app.post('/api/leave/crosscheck', requireAuth, requireLeave,
   input; the differences are derived from it twice, and the second time
   is the one that gets written.
 */
-app.post('/api/leave/crosscheck/apply', requireAuth, requireLeave,
+app.post('/api/leave/crosscheck/apply', requireAuth, requireLeaveManage,
   async function (req, res) {
     try {
       const body = req.body || {};
@@ -3185,7 +3233,7 @@ app.post('/api/leave/crosscheck/apply', requireAuth, requireLeave,
   record - not to the person the row is about, who would otherwise be
   able to undo their own LWP.
 */
-app.post('/api/leave/undo', requireAuth, requireLeave,
+app.post('/api/leave/undo', requireAuth, requireLeaveManage,
   async function (req, res) {
     try {
       const body = req.body || {};
@@ -3236,8 +3284,14 @@ app.get('/api/leave/file/:id', requireAuth, async function (req, res) {
       return res.status(400).json({ ok: false, error: 'bad attachment id' });
     }
 
+    /*
+      canManage AND NOT hasAccess. These files hang off ledger rows, and
+      the ledger is the second level - a medical certificate is exactly
+      the sort of thing somebody given "see where the team stands" was
+      not given. Their own is still theirs, by the rule above.
+    */
     const mine = await leaveStore.fileBelongsTo(id, req.user.employeeId);
-    if (!mine && !(await leaveStore.hasAccess(req.user.employeeId))) {
+    if (!mine && !(await leaveStore.canManage(req.user.employeeId))) {
       /*
         404 AND NOT 403, deliberately. 403 would confirm the file exists,
         which over sequential ids tells somebody exactly how many
@@ -3277,7 +3331,7 @@ app.get('/api/leave/file/:id', requireAuth, async function (req, res) {
 // ---------------------------------------------------------------------------
 // POST /api/leave/delete - one row, or a whole batch. LEAVE ACCESS.
 // ---------------------------------------------------------------------------
-app.post('/api/leave/delete', requireAuth, requireLeave,
+app.post('/api/leave/delete', requireAuth, requireLeaveManage,
   async function (req, res) {
     try {
       const body = req.body || {};
@@ -3319,17 +3373,27 @@ app.post('/api/leave/access', requireAuth, requireMaster,
   async function (req, res) {
     try {
       const body = req.body || {};
-      const done = await leaveStore.setAccess(body.employeeId, body.on);
+      const done = await leaveStore.setAccess(body.employeeId, body.on,
+                                              body.manage);
       if (!done.ok) {
         return res.status(400).json({ ok: false, error: done.error });
       }
-      console.log('  Leave access ' + (done.leaveAccess ? 'granted to ' : 'taken from ') +
-                  done.employeeId + ' by ' + req.user.employeeId);
+      const level = !done.leaveAccess ? 'taken from '
+                  : done.leaveManage ? 'granted in full to '
+                  : 'granted, to look at, to ';
+      console.log('  Leave access ' + level + done.employeeId +
+                  ' by ' + req.user.employeeId);
       res.json({ ok: true, employeeId: done.employeeId,
                  leaveAccess: done.leaveAccess,
-                 message: done.leaveAccess
-                   ? 'They can now open the Annual Leave screen.'
-                   : 'They can no longer open the Annual Leave screen.' });
+                 leaveManage: done.leaveManage,
+                 message: !done.leaveAccess
+                   ? 'They can no longer open the Annual Leave screen.'
+                   : done.leaveManage
+                     ? 'They can now open the Annual Leave screen, upload ' +
+                       'the attendance file, record leave and read the ledger.'
+                     : 'They can now see where the team stands on the Annual ' +
+                       'Leave screen. Uploading, recording and the ledger ' +
+                       'are not open to them.' });
     } catch (err) {
       fail(res, err, 'could not change leave access');
     }

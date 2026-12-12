@@ -1010,28 +1010,67 @@ async function hasAccess(employeeId) {
   return !!(out[0] && out[0].leave_access);
 }
 
+/*
+  MAY UPLOAD, RECORD, AND READ THE LEDGER.
+
+  The second of two levels. hasAccess above is "may open the screen at
+  all" and is the one most people are given: the summary, everybody's
+  figures one row each, and one person in full.
+
+  This is the other three things, and they are a different kind of
+  thing. Uploading HR's file rewrites a year in one press; the ledger
+  is every row of leave, sickness and lateness for all thirty-six
+  people, with the certificates attached to them. Those belong to the
+  two who keep the record, not to everyone who needs to see where the
+  team stands.
+
+  SEPARATE COLUMN AND NOT A ROLE. Three of the four people holding
+  leave access are admins, so the role says nothing about which of
+  them keeps the record - it is a different question and it gets its
+  own answer.
+*/
+async function canManage(employeeId) {
+  const out = await db.query(
+    'SELECT leave_access, leave_manage FROM account WHERE employee_id = $1',
+    [String(employeeId)]);
+  return !!(out[0] && out[0].leave_access && out[0].leave_manage);
+}
+
 /** Everyone who holds it, for the Accounts screen. */
 async function accessList() {
   const out = await db.query(`
-    SELECT a.employee_id, a.role, a.leave_access, t.full_name
+    SELECT a.employee_id, a.role, a.leave_access, a.leave_manage, t.full_name
       FROM account a
       LEFT JOIN team t ON t.employee_id = a.employee_id
-     ORDER BY a.leave_access DESC, t.full_name`);
+     ORDER BY a.leave_manage DESC, a.leave_access DESC, t.full_name`);
   return out.map(function (r) {
     return { employeeId: r.employee_id, name: r.full_name || r.employee_id,
-             role: r.role, leaveAccess: !!r.leave_access };
+             role: r.role, leaveAccess: !!r.leave_access,
+             leaveManage: !!(r.leave_access && r.leave_manage) };
   });
 }
 
-/** Grant or revoke. MASTER only, guarded in server.js. */
-async function setAccess(employeeId, on) {
+/**
+ * Grant or revoke. MASTER only, guarded in server.js.
+ *
+ * ONE CALL SETS BOTH LEVELS, because they are not independent and
+ * letting them be set apart would allow the one state that makes no
+ * sense: may upload the file, may not open the screen it is uploaded
+ * from. Taking away the screen takes the three actions with it; giving
+ * the three actions gives the screen.
+ */
+async function setAccess(employeeId, on, manage) {
+  const open = !!on;
+  const full = open && !!manage;
   const out = await db.query(
-    'UPDATE account SET leave_access = $2 WHERE employee_id = $1 RETURNING employee_id',
-    [String(employeeId), !!on]);
+    `UPDATE account SET leave_access = $2, leave_manage = $3
+      WHERE employee_id = $1 RETURNING employee_id`,
+    [String(employeeId), open, full]);
   if (!out.length) {
     return { ok: false, error: 'There is no account for ' + String(employeeId) + '.' };
   }
-  return { ok: true, employeeId: String(employeeId), leaveAccess: !!on };
+  return { ok: true, employeeId: String(employeeId),
+           leaveAccess: open, leaveManage: full };
 }
 
 
@@ -1053,6 +1092,7 @@ module.exports = {
   sweepFiles: sweepFiles,
   MAX_FILE: MAX_FILE,
   hasAccess: hasAccess,
+  canManage: canManage,
   accessList: accessList,
   setAccess: setAccess
 };

@@ -3511,7 +3511,7 @@ async function main() {
   const LVMARK = 'PORTALUI-LEAVE';
   const lvCan = (await db.query(
     "SELECT employee_id, role FROM account " +
-    "WHERE leave_access = true OR role = 'MASTER' LIMIT 1"))[0];
+    "WHERE (leave_access AND leave_manage) OR role = 'MASTER' LIMIT 1"))[0];
   const lvWriteTok = lvCan ? signToken(lvCan.employee_id, lvCan.role) : null;
   const lvPeople = lvWriteTok ? await (await fetch(BASE + '/api/leave/people',
     { headers: { Authorization: 'Bearer ' + lvWriteTok } })).json() : { people: [] };

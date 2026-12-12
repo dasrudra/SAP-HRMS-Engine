@@ -595,8 +595,9 @@ async function main() {
       tickGone: !document.getElementById('grantLeave')
     };
   });
-  check('ANNUAL LEAVE IS AN OPTION IN THE ROLE LIST',
-        roleBox.values.indexOf('LEAVE') !== -1,
+  check('BOTH LEVELS OF ANNUAL LEAVE ARE IN THE ROLE LIST',
+        roleBox.values.indexOf('LEAVE') !== -1 &&
+        roleBox.values.indexOf('LEAVE_FULL') !== -1,
         JSON.stringify(roleBox.values));
   check('  and the tick it replaced is gone, not merely hidden',
         roleBox.tickGone);
@@ -625,8 +626,6 @@ async function main() {
   check('GRANTING IT TO AN ADMIN LEAVES THEM AN ADMIN',
         afterLeave.role === 'Admin',
         afterLeave.role + ' - ' + (await p.textContent('#grantNote')));
-  check('  and the table now shows them holding the leave screen',
-        /full screen/i.test(afterLeave.leave), afterLeave.leave);
   check('  and the message says so without claiming a role changed',
         /annual leave/i.test(await p.textContent('#grantNote')) &&
         !/is now an admin/i.test(await p.textContent('#grantNote')),
@@ -635,14 +634,95 @@ async function main() {
         (await p.inputValue('#grantId')) === '');
 
   /*
-    AND TAKING IT AWAY IS STILL IN THE TABLE, beside the person, where
-    the question is about somebody in particular rather than about an ID
-    being typed in.
+    THE LEVEL IS THE POINT, AND IT IS THE LOWER ONE.
+
+    Picking "Annual Leave" from the list grants the screen and NOTHING
+    else: not uploading HR's file, which rewrites a year in one press,
+    not recording rows, and not the ledger with its certificates.
+
+    This check used to read /full screen/ and passed on a cell that
+    said exactly that, back when the screen was all or nothing. It is
+    the one that would have gone on passing while the wrong level was
+    handed out, so it names the level now.
   */
-  check('TAKING IT AWAY IS STILL OFFERED IN THE ROW',
-        afterLeave.leaveActions.length === 1 &&
-        /off|away/.test(afterLeave.leaveActions[0]),
+  check('  AND THE LEVEL GRANTED IS "CAN SEE", NOT FULL CONTROL',
+        /can see/i.test(afterLeave.leave) &&
+        !/full control/i.test(afterLeave.leave),
+        afterLeave.leave);
+
+  /*
+    AND BOTH WAYS OUT ARE IN THE ROW, beside the person, where the
+    question is about somebody in particular rather than about an ID
+    being typed in: move them up to full control, or take it away.
+  */
+  check('THE ROW OFFERS BOTH WAYS OUT OF "CAN SEE"',
+        afterLeave.leaveActions.slice().sort().join() === 'leave-all,leave-off',
         JSON.stringify(afterLeave.leaveActions));
+
+  /*
+    AND THE STEP UP WORKS, because a two-level permission whose upper
+    level cannot be reached from the screen is a one-level permission
+    with extra words. Asked first, and the question says what it opens.
+  */
+  await p.click('[data-master="leave-all"][data-id="' + ADMIN + '"]');
+  await p.waitForFunction(function () {
+    const b = document.getElementById('modalBackdrop');
+    return b && !b.hidden;
+  }, null, { timeout: 20000 });
+  dlg = await dialogText(p);
+  /*
+    Matched on what the three powers ARE, not on the word "ledger" -
+    the message does not use it, and the first version of this check
+    looked for it and failed. Asking for the jargon would also pass on
+    a message that said "and the ledger" and nothing else, which tells
+    a master nothing about what they are handing over.
+  */
+  check('MOVING SOMEBODY UP TO FULL CONTROL SAYS WHAT IT OPENS',
+        /upload/i.test(dlg.body) && /record leave/i.test(dlg.body) &&
+        /every row/i.test(dlg.body),
+        dlg.body.slice(0, 200));
+  await clickDialog(p, 'confirm');
+  await closedDialog(p);
+  await p.waitForTimeout(600);
+
+  const nowFull = await row(p, ADMIN);
+  check('  and the cell says full control',
+        /full control/i.test(nowFull.leave), nowFull.leave);
+  check('  and they are STILL an admin',
+        nowFull.role === 'Admin', nowFull.role);
+  check('  and the row now offers stepping back down, not up again',
+        nowFull.leaveActions.slice().sort().join() === 'leave-off,leave-see',
+        JSON.stringify(nowFull.leaveActions));
+
+  /*
+    AND THE STEP BACK DOWN IS A STEP DOWN.
+
+    The dangerous version of this button is one that reads "See only"
+    and sends manage: true - the cell would say Can see, the master
+    would believe it, and the three powers would still be there. So
+    the level is read back from the TABLE after pressing it, which is
+    the same place a master would look, and the mistake shows.
+  */
+  await p.click('[data-master="leave-see"][data-id="' + ADMIN + '"]');
+  await p.waitForFunction(function () {
+    const b = document.getElementById('modalBackdrop');
+    return b && !b.hidden;
+  }, null, { timeout: 20000 });
+  dlg = await dialogText(p);
+  check('STEPPING BACK DOWN SAYS WHAT IT CLOSES',
+        /NOT/.test(dlg.body) && /upload/i.test(dlg.body),
+        dlg.body.slice(0, 200));
+  await clickDialog(p, 'confirm');
+  await closedDialog(p);
+  await p.waitForTimeout(600);
+
+  const backDown = await row(p, ADMIN);
+  check('  and the cell says Can see, not Full control',
+        /can see/i.test(backDown.leave) &&
+        !/full control/i.test(backDown.leave),
+        backDown.leave);
+  check('  and they are STILL an admin after that too',
+        backDown.role === 'Admin', backDown.role);
 
 
   // =======================================================================

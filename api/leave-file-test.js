@@ -40,7 +40,11 @@ console.log('');
 console.log('  leave-file-test');
 
 (async () => {
-  const can = await db.query("SELECT employee_id, role FROM account WHERE leave_access LIMIT 1");
+  /* leave_access alone is now only 'may look at the screen' - these
+     suites record rows and read the ledger, so they need the level
+     that may do it, or every call comes back 403 and the body they
+     read is undefined. */
+  const can = await db.query("SELECT employee_id, role FROM account WHERE leave_access AND leave_manage LIMIT 1");
   const not = await db.query("SELECT employee_id, role FROM account WHERE NOT leave_access LIMIT 1");
   const tok = auth.signToken(can[0].employee_id, can[0].role);
   const outTok = not.length ? auth.signToken(not[0].employee_id, not[0].role) : '';

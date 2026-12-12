@@ -116,7 +116,7 @@
          have been looked at: an import that applied itself on upload
          would be one mis-clicked file away from rewriting a year.
     -->
-    <div class="card">
+    <div class="card" data-needs="manage">
       <div class="card-head">
         Monthly Data
         <span class="head-note">HR's attendance file</span>
@@ -260,7 +260,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card" data-needs="manage">
       <div class="card-head" data-report="lvLedger">
         Leave transactions
         <span class="head-note" id="lvCount"></span>
@@ -300,7 +300,7 @@
          fields on one line and the panel room for the meters.
     -->
 
-    <div class="card">
+    <div class="card" data-needs="manage">
       <div class="card-head">
         Record a leave
         <span class="head-note">the form stays open</span>
@@ -534,10 +534,38 @@
       token: state.token
     });
     document.getElementById('page').hidden = false;
+    applyLevel();
 
     fillControls();
     renderAll();
     askPreview();
+  }
+
+
+  /**
+   * WHICH HALF OF THIS SCREEN THIS ACCOUNT IS ALLOWED.
+   *
+   * Two levels. Most people who need the Annual Leave screen are given
+   * the first: the summary, everybody one row each, and one person in
+   * full - where the team stands. Uploading HR's file, recording a row
+   * and reading the ledger are the second, and belong to the two who
+   * keep the record.
+   *
+   * THE CARDS ARE REMOVED, NOT HIDDEN, and the server does not send
+   * what they would hold anyway. Hiding a card leaves its contents in
+   * the page for anybody who opens devtools, and the ledger is every
+   * row of leave, sickness and lateness for thirty-six people with the
+   * certificates attached. A hidden card is a decision about layout; a
+   * permission is a decision about data, and it is made in server.js.
+   * This only stops a person being shown three cards that would answer
+   * 403 if they pressed anything on them.
+   */
+  function applyLevel() {
+    const may = !!state.boot.canManageLeave;
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#view-leave [data-needs="manage"]'),
+      function (card) { if (!may) card.remove(); });
+    state.canManage = may;
   }
 
 
@@ -574,10 +602,21 @@
              (y === state.year ? ' selected' : '') + '>' + y + '</option>';
     }).join('');
 
+    /*
+      THE YEAR PICKER IS ALWAYS THERE; THE FORM'S OWN CONTROLS ARE NOT.
+
+      lvType and lvFrom belong to Record a leave, which is removed
+      outright for an account that may only look at this screen - so
+      filling them unconditionally threw on the first of them and left
+      that person staring at the sign-in card with "Cannot set
+      properties of null" under it.
+    */
     const typeSel = document.getElementById('lvType');
-    typeSel.innerHTML = boot.types.map(function (t) {
-      return '<option value="' + t.key + '">' + escapeHtml(t.name) + '</option>';
-    }).join('');
+    if (typeSel) {
+      typeSel.innerHTML = boot.types.map(function (t) {
+        return '<option value="' + t.key + '">' + escapeHtml(t.name) + '</option>';
+      }).join('');
+    }
 
     fillPeople();
 
@@ -588,13 +627,15 @@
       that lands somewhere nobody is looking.
     */
     const from = document.getElementById('lvFrom');
-    if (!from.value) {
-      from.value = Number(String(state.boot.today).slice(0, 4)) === state.year
-        ? state.boot.today
-        : state.year + '-01-01';
+    if (from) {
+      if (!from.value) {
+        from.value = Number(String(state.boot.today).slice(0, 4)) === state.year
+          ? state.boot.today
+          : state.year + '-01-01';
+      }
+      from.min = state.year + '-01-01';
+      from.max = state.year + '-12-31';
     }
-    from.min = state.year + '-01-01';
-    from.max = state.year + '-12-31';
   }
 
   function fillPeople() {
@@ -602,32 +643,49 @@
       return !p.joined || Number(String(p.joined).slice(0, 4)) <= state.year;
     });
 
-    const emp = document.getElementById('lvEmp');
-    const keepEmp = emp.value;
-    emp.innerHTML =
-      '<option value="' + ALL + '">All employees</option>' +
-      roster.map(function (p) {
-        return '<option value="' + escapeHtml(p.employee_id) + '">' +
-               escapeHtml(p.name) + '  (' + escapeHtml(p.employee_id) + ')' +
-               (p.active ? '' : '  - inactive') + '</option>';
-      }).join('');
     /*
-      OPENS ON A PERSON, NOT ON "All employees". Recording for one person is
-      the ordinary job and recording for everybody is the exception, and
-      with All employees selected the panel beside it has nobody to show -
-      so the screen opened on three empty meters.
+      lvEmp IS THE FORM'S OWN PICKER AND GOES WITH THE FORM.
+
+      Record a leave is removed outright for an account that may only
+      look at this screen, so this is absent for them - and filling it
+      unconditionally threw, leaving that person at the sign-in card
+      with "Cannot set properties of null" under it. lvFilter below
+      belongs to Individual status, which everybody who can open this
+      screen is allowed, so it is always there.
     */
-    if (keepEmp) emp.value = keepEmp;
-    else if (roster.length) emp.value = roster[0].employee_id;
+    const emp = document.getElementById('lvEmp');
+    if (emp) {
+      const keepEmp = emp.value;
+      emp.innerHTML =
+        '<option value="' + ALL + '">All employees</option>' +
+        roster.map(function (p) {
+          return '<option value="' + escapeHtml(p.employee_id) + '">' +
+                 escapeHtml(p.name) + '  (' + escapeHtml(p.employee_id) + ')' +
+                 (p.active ? '' : '  - inactive') + '</option>';
+        }).join('');
+      /*
+        OPENS ON A PERSON, NOT ON "All employees". Recording for one
+        person is the ordinary job and recording for everybody is the
+        exception, and with All employees selected the panel beside it
+        has nobody to show - so the screen opened on three empty meters.
+      */
+      if (keepEmp) emp.value = keepEmp;
+      else if (roster.length) emp.value = roster[0].employee_id;
+    }
 
     /*
-      THE PANEL HAS ITS OWN PICKER, so anybody's whole-year position can be
-      looked up without disturbing the row being entered. Both write the
-      same variable: changing the employee on the FORM drags the panel with
-      it, which is what is wanted almost always, and pointing the picker
-      somewhere else is a look and says so.
+      THE PANEL HAS ITS OWN PICKER, so anybody's whole-year position can
+      be looked up without disturbing the row being entered. Both write
+      the same variable: changing the employee on the FORM drags the
+      panel with it, which is what is wanted almost always, and pointing
+      the picker somewhere else is a look and says so.
+
+      It is also the ONLY picker for somebody who may only look, which
+      is why state.look falls back to the first of the roster rather
+      than to the form's value when there is no form.
     */
     const filt = document.getElementById('lvFilter');
+    if (!filt) return;
     filt.innerHTML = roster.map(function (p) {
       return '<option value="' + escapeHtml(p.employee_id) + '">' +
              escapeHtml(p.name) + '</option>';
@@ -636,11 +694,12 @@
     if (!state.look || !roster.some(function (p) {
       return p.employee_id === state.look;
     })) {
-      state.look = emp.value !== ALL ? emp.value
+      state.look = (emp && emp.value !== ALL) ? emp.value
                  : (roster[0] ? roster[0].employee_id : '');
     }
     if (state.look) filt.value = state.look;
   }
+
 
   function form() {
     const emp = val('lvEmp');
@@ -992,6 +1051,12 @@
    */
   let previewTimer = 0;
   function askPreview() {
+    /*
+      There is no form to preview for somebody who may only look, and
+      /api/leave/preview would answer 403 - so this would be a timer
+      firing a refused request every time they touched the screen.
+    */
+    if (!state.canManage) return;
     clearTimeout(previewTimer);
     previewTimer = setTimeout(function () {
       const f = form();
@@ -1043,10 +1108,26 @@
       somewhere else, and says which it is doing. Without that line the
       figures look like they belong to the row being typed when they do not.
     */
-    const onForm = !f.everybody && f.employeeId === state.look;
-    const formPerson = f.everybody ? null : personIn(state.boot.summary, f.employeeId);
+    /*
+      THERE IS NO FORM TO FOLLOW FOR SOMEBODY WHO MAY ONLY LOOK.
 
-    document.getElementById('lvFollow').innerHTML = onForm
+      This whole line exists to say whether the figures belong to the
+      row being typed or to somebody looked up instead. With Record a
+      leave removed there is no row being typed, and the line read
+      "LOOKING ONLY - The row goes to ." followed by a button offering
+      to follow a form that is not on the screen.
+
+      So they get the one sentence that is true for them: this is the
+      person the picker is pointing at.
+    */
+    const onForm = state.canManage && !f.everybody &&
+                   f.employeeId === state.look;
+    const formPerson = (!state.canManage || f.everybody)
+      ? null : personIn(state.boot.summary, f.employeeId);
+
+    document.getElementById('lvFollow').innerHTML = !state.canManage
+      ? '<div class="lv-follow lv-tiny">Whoever the picker is set to.</div>'
+      : onForm
       ? '<div class="lv-follow lv-tiny">Following the row you are entering.</div>'
       : '<div class="lv-follow lv-rowflex">' +
           '<span class="pill a">LOOKING ONLY</span>' +
@@ -1636,8 +1717,15 @@
   function renderAll() {
     renderGraph();
     renderEveryone();
-    renderForm();
-    renderLedger();
+    /*
+      The form and the ledger are not merely empty for somebody who may
+      only look - their cards are gone, so there is nothing to paint and
+      painting it would be reaching into a node that is not there.
+    */
+    if (state.canManage) {
+      renderForm();
+      renderLedger();
+    }
     renderPanel();
   }
 
@@ -2104,6 +2192,24 @@
     return el ? el.value : '';
   }
 
+  /*
+    WIRES A LISTENER ONLY IF THE THING IS THERE.
+
+    Three cards are removed outright for an account that may only look
+    at this screen, so half the ids below are absent for them -
+    and `document.getElementById('lvAdd').addEventListener` on a
+    missing element throws, which would take the whole script with it
+    and leave them a blank page rather than a smaller one.
+
+    Not a null check bolted onto each line, because the next person
+    adding a control to one of those cards would not know to write it.
+  */
+  function on(id, event, fn) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener(event, fn);
+    return !!el;
+  }
+
   function put(id, value) {
     const el = document.getElementById(id);
     if (el) el.value = value;
@@ -2157,12 +2263,12 @@
     if (e.key === 'Enter') signIn();
   });
 
-  document.getElementById('lvYear').addEventListener('change', async function (e) {
+  on('lvYear', 'change', async function (e) {
     state.year = Number(e.target.value);
     const from = document.getElementById('lvFrom');
-    if (from.value) from.value = state.year + from.value.slice(4);
+    if (from && from.value) from.value = state.year + from.value.slice(4);
     const to = document.getElementById('lvTo');
-    if (to.value) to.value = state.year + to.value.slice(4);
+    if (to && to.value) to.value = state.year + to.value.slice(4);
     state.look = '';
     await refresh();
     fillControls();
@@ -2173,7 +2279,7 @@
     for and then reading somebody else's figures is how a row gets entered
     against the wrong person.
   */
-  document.getElementById('lvEmp').addEventListener('change', function (e) {
+  on('lvEmp', 'change', function (e) {
     state.touched = true;
     if (e.target.value !== ALL) state.look = e.target.value;
     renderForm();
@@ -2182,36 +2288,32 @@
   });
 
   ['lvType', 'lvQty', 'lvStat', 'lvFrom', 'lvTo'].forEach(function (id) {
-    const el = document.getElementById(id);
     const moved = function () {
       state.touched = true;
       renderForm();
       askPreview();
     };
-    el.addEventListener('change', moved);
-    el.addEventListener('input', moved);
+    on(id, 'change', moved);
+    on(id, 'input', moved);
   });
 
-  document.getElementById('lvFilter').addEventListener('change', function (e) {
+  on('lvFilter', 'change', function (e) {
     state.look = e.target.value;
     renderPanel();
   });
 
-  document.getElementById('lvFollow').addEventListener('click', function (e) {
+  on('lvFollow', 'click', function (e) {
     if (!e.target.closest('[data-follow]')) return;
     state.look = val('lvEmp');
     renderPanel();
   });
 
-  document.getElementById('lvAdd').addEventListener('click', addRow);
+  on('lvAdd', 'click', addRow);
+  on('lvXFile', 'change', crosscheckPick);
+  on('lvFile', 'change', showPicked);
+  on('lvFileClear', 'click', clearPicked);
 
-  document.getElementById('lvXFile')
-    .addEventListener('change', crosscheckPick);
-
-  document.getElementById('lvFile').addEventListener('change', showPicked);
-  document.getElementById('lvFileClear').addEventListener('click', clearPicked);
-
-  document.getElementById('lvLedger').addEventListener('click', function (e) {
+  on('lvLedger', 'click', function (e) {
     /*
       THE PAPER-CLIP IS TESTED FIRST, and that order is not incidental.
       Delete is matched with [data-del], and [data-file] would not match

@@ -283,7 +283,11 @@ console.log('');
 console.log('  The whole thing, over HTTP, against real rows');
 // =========================================================================
 (async()=>{
- const can=(await db.query("SELECT employee_id,role FROM account WHERE leave_access LIMIT 1"))[0];
+ /* leave_access alone is now only 'may look at the screen' - these
+    suites record rows and read the ledger, so they need the level
+    that may do it, or every call comes back 403 and the body they
+    read is undefined. */
+ const can=(await db.query("SELECT employee_id,role FROM account WHERE leave_access AND leave_manage LIMIT 1"))[0];
  const tok=auth.signToken(can.employee_id,can.role);
  const api=async(m,p,b,t)=>{const r=await fetch(B+p,{method:m,
    headers:Object.assign({Authorization:'Bearer '+(t===undefined?tok:t)},b?{'Content-Type':'application/json'}:{}),
@@ -751,6 +755,164 @@ console.log('  The whole thing, over HTTP, against real rows');
      !asOther ? '(nobody in the list is a stranger)'
               : personal ? otherId + ' got ' + (await open(personal, asOther))
                          : '(no personal file written)');
+
+ // =====================================================================
+ console.log('');
+ console.log('  Two levels of access, and where the line is');
+ // =====================================================================
+ /*
+   SEEING WHERE THE TEAM STANDS IS NOT THE SAME PERMISSION AS CHANGING IT.
+
+   There was one tick, and it carried everything: anybody who could
+   open the Annual Leave screen could also upload HR's attendance file
+   - which rewrites a year in one press - record rows by hand, and read
+   every row of leave, sickness and lateness for all thirty-six people
+   with the medical certificates hanging off it.
+
+   Most of the people who need this screen were only ever meant to look
+   at it. So: leave_access is "may open the screen", leave_manage is
+   the three actions, and this drives the line between them from the
+   API rather than from the page. The screen removes three cards for
+   somebody without it, but REMOVING A CARD IS NOT A PERMISSION - it is
+   a decision about layout, and the only thing that actually holds is
+   the answer the server gives when the request arrives anyway.
+ */
+ /*
+   SOMEBODY WITH AN ACCOUNT, and that is not the same list as the
+   roster. The first draft of this took the first person off
+   /api/leave/people, which is the team directory - most of whom have
+   no login at all, so the UPDATE below matched no rows, the token was
+   for an account that did not exist, and boot answered 403.
+
+   Which made "the ledger is not in what they are sent" pass on a
+   reply that was a refusal: nought rows, for the wrong reason. The
+   checks that follow are all of that shape, so the fixture has to be
+   right or none of them mean anything.
+ */
+ const lvView = (await db.query(
+   "SELECT a.employee_id FROM account a " +
+   "  JOIN team t ON t.employee_id = a.employee_id " +
+   " WHERE a.employee_id <> $1 AND a.role <> 'MASTER' LIMIT 1",
+   [can.employee_id]))[0];
+ if (!lvView) {
+   console.log('    - skipped: no second account to try this with');
+ } else {
+   const lvWas = (await db.query(
+     'SELECT leave_access, leave_manage FROM account WHERE employee_id = $1',
+     [lvView.employee_id]))[0];
+   await db.query(
+     'UPDATE account SET leave_access = true, leave_manage = false ' +
+     ' WHERE employee_id = $1', [lvView.employee_id]);
+   const seeTok = auth.signToken(lvView.employee_id, 'USER');
+
+   const may = async function (m, path, body) {
+     return (await api(m, path, body || null, seeTok)).status;
+   };
+
+   /* what looking at the screen needs */
+   const opens = await may('GET', '/api/leave/boot');
+   chk('SOMEBODY GIVEN THE SCREEN CAN OPEN IT',
+       opens === 200, String(opens));
+   chk('  and read the summary and the roster',
+       (await may('GET', '/api/leave/summary')) === 200 &&
+       (await may('GET', '/api/leave/people')) === 200);
+
+   /*
+     AND THE LEDGER IS NOT IN WHAT THEY ARE SENT.
+
+     Not merely hidden: fetched only for somebody who may read it, so
+     it is not in the payload at all. A screen that ships every row and
+     declines to draw them is one devtools tab from handing the lot
+     over.
+   */
+   const bootSee = await api('GET', '/api/leave/boot', null, seeTok);
+   const bootAll = await api('GET', '/api/leave/boot');
+   chk('AND THE LEDGER IS NOT IN WHAT THEY ARE SENT, not merely hidden',
+       (bootSee.body.rows || []).length === 0 &&
+       (bootAll.body.rows || []).length > 0,
+       'view got ' + (bootSee.body.rows || []).length + ' row(s), the ' +
+       'operator got ' + (bootAll.body.rows || []).length);
+   chk('  and the page is told which level it holds',
+       bootSee.body.canManageLeave === false &&
+       bootAll.body.canManageLeave === true,
+       JSON.stringify([bootSee.body.canManageLeave,
+                       bootAll.body.canManageLeave]));
+   chk('  but they still get everybody\u2019s figures, which is the point',
+       (bootSee.body.summary.people || []).length ===
+       (bootAll.body.summary.people || []).length,
+       (bootSee.body.summary.people || []).length + ' vs ' +
+       (bootAll.body.summary.people || []).length);
+
+   /*
+     AND EVERY ROUTE THAT CHANGES OR EXPOSES THE RECORD REFUSES THEM.
+
+     Driven as a list rather than one or two of them, because the way
+     this breaks is a route added later that nobody remembers to guard
+     - and the half of it that matters is the half nobody tested.
+   */
+   const shut = [
+     ['GET',  '/api/leave/rows?year=2029', null],
+     ['POST', '/api/leave/preview', { employeeId: lvView.employee_id,
+        dateFrom: '2029-03-01', leaveType: 'EL', qty: 1, status: 'Approved' }],
+     ['POST', '/api/leave/add', { employeeId: lvView.employee_id,
+        dateFrom: '2029-03-01', leaveType: 'EL', qty: 1, status: 'Approved',
+        remarks: MARK }],
+     ['POST', '/api/leave/crosscheck', { text: DHEAD }],
+     ['POST', '/api/leave/crosscheck/apply', { text: DHEAD }],
+     ['POST', '/api/leave/undo', { id: 1 }],
+     ['POST', '/api/leave/delete', { id: 1 }]
+   ];
+   const open = [];
+   for (const [m, path, body] of shut) {
+     if ((await may(m, path, body)) !== 403) open.push(m + ' ' + path);
+   }
+   chk('UPLOADING, RECORDING AND THE LEDGER ALL REFUSE THEM',
+       open.length === 0, 'still open: ' + JSON.stringify(open));
+
+   /* and nothing of theirs was written on the way through */
+   const stray = (await api('GET', '/api/leave/rows?year=2029')).body.rows
+     .filter(function (r) { return r.employee_id === lvView.employee_id &&
+                                   String(r.remarks).indexOf(MARK) !== -1; });
+   chk('  and none of those attempts wrote anything',
+       stray.length === 0, stray.length + ' row(s) got through');
+
+   /*
+     RAISED TO THE SECOND LEVEL, THE SAME ACCOUNT GETS THROUGH.
+
+     Without this the checks above pass just as well on a route that
+     refuses everybody, which is the shape a guard takes when it is
+     wired to the wrong column.
+   */
+   await db.query(
+     'UPDATE account SET leave_manage = true WHERE employee_id = $1',
+     [lvView.employee_id]);
+   const nowOpen = await may('GET', '/api/leave/rows?year=2029');
+   chk('AND THE SAME ACCOUNT, RAISED, READS THE LEDGER',
+       nowOpen === 200, String(nowOpen));
+
+   /*
+     AND THE TWO LEVELS CANNOT COME APART. "May upload the file, may
+     not open the screen it is uploaded from" is the one state that
+     makes no sense, so taking the screen away takes the three actions
+     with it.
+   */
+   await api('POST', '/api/leave/access',
+             { employeeId: lvView.employee_id, on: false, manage: true });
+   const shutAgain = await may('GET', '/api/leave/rows?year=2029');
+   const lvRow = (await db.query(
+     'SELECT leave_access, leave_manage FROM account WHERE employee_id = $1',
+     [lvView.employee_id]))[0];
+   chk('TAKING THE SCREEN AWAY TAKES THE THREE ACTIONS WITH IT',
+       shutAgain === 403 && lvRow.leave_access === false &&
+       lvRow.leave_manage === false,
+       shutAgain + ' ' + JSON.stringify(lvRow));
+
+   /* put them back exactly as they were found */
+   await db.query(
+     'UPDATE account SET leave_access = $2, leave_manage = $3 ' +
+     ' WHERE employee_id = $1',
+     [lvView.employee_id, !!lvWas.leave_access, !!lvWas.leave_manage]);
+ }
 
  const YEARS = [2026, 2027, 2029];
 

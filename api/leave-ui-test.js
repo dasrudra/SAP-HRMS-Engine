@@ -132,7 +132,8 @@ async function sweep(token, year) {
  */
 async function whoCanAndCannot() {
   const can = await db.query(
-    'SELECT employee_id, role FROM account WHERE leave_access ORDER BY employee_id LIMIT 1');
+    'SELECT employee_id, role FROM account WHERE leave_access AND leave_manage ' +
+    ' ORDER BY employee_id LIMIT 1');
   const cannot = await db.query(
     'SELECT employee_id, role FROM account WHERE NOT leave_access ORDER BY employee_id LIMIT 1');
   return { can: can[0] || null, cannot: cannot[0] || null };
@@ -1865,6 +1866,120 @@ async function main() {
           plain.calls === 0 && /2027-01-01/.test(plain.out) &&
           /people in the file/.test(plain.out),
           plain.calls + ' calls: ' + plain.out.replace(/\s+/g, ' ').slice(0, 110));
+
+    // =====================================================================
+    console.log('');
+    console.log('  The same screen, for somebody who may only look');
+    // =====================================================================
+    /*
+      EVERYTHING ABOVE THIS RUNS AS THE ACCOUNT THAT KEEPS THE RECORD,
+      which is why none of it noticed the other half of the screen.
+
+      Two levels: leave_access is "may open the screen", leave_manage
+      is uploading HR's file, recording rows by hand, and the ledger.
+      Most of the people who need this screen were only meant to look
+      at it, and until this section nothing opened it as one of them -
+      so the whole view-only path was unexercised, and making the three
+      cards merely hidden instead of removed broke nothing here.
+
+      REMOVED, NOT HIDDEN, is the thing being asserted. A hidden card
+      still has its contents in the page, and the ledger is every row
+      of leave, sickness and lateness for thirty-six people with the
+      certificates attached. The server does not send it either - that
+      is driven in attendance-test, which is where a permission belongs
+      - but a card left in the DOM says the page would have shown it
+      given the chance, and the next change to the server is one line
+      from giving it the chance.
+    */
+    const looker = (await db.query(
+      "SELECT employee_id, role FROM account " +
+      " WHERE employee_id <> $1 AND role <> 'MASTER' ORDER BY employee_id LIMIT 1",
+      [who.can.employee_id]))[0];
+
+    if (!looker) {
+      console.log('    - skipped: no second account to try this with');
+    } else {
+      const wasLook = (await db.query(
+        'SELECT leave_access, leave_manage FROM account WHERE employee_id = $1',
+        [looker.employee_id]))[0];
+      await db.query(
+        'UPDATE account SET leave_access = true, leave_manage = false ' +
+        ' WHERE employee_id = $1', [looker.employee_id]);
+
+      const lookPage = await browser.newPage({ viewport: { width: 1500, height: 1200 } });
+      const lookBroke = [];
+      lookPage.on('pageerror', function (e) {
+        lookBroke.push(String(e).slice(0, 120));
+      });
+      await openLeave(lookPage,
+        auth.signToken(looker.employee_id, looker.role));
+
+      const seen = await lookPage.evaluate(function () {
+        const heads = Array.prototype.slice.call(
+            document.querySelectorAll('#view-leave .card-head'))
+          .map(function (h) {
+            const copy = h.cloneNode(true);
+            Array.prototype.forEach.call(copy.querySelectorAll('.head-note'),
+              function (n) { n.remove(); });
+            return copy.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
+          });
+        return {
+          opened: !document.getElementById('page').hidden,
+          heads: heads,
+          /* anything at all left behind by the three restricted cards */
+          leftovers: ['lvAdd', 'lvEmp', 'lvXFile', 'lvLedger', 'lvCount',
+                      'lvXOut', 'lvFile', 'lvRem']
+            .filter(function (id) { return !!document.getElementById(id); }),
+          stillTagged: document.querySelectorAll('[data-needs="manage"]').length,
+          /* and the part they ARE allowed is drawn */
+          everybodyRows: document.querySelectorAll('#lvEveryone tbody tr').length,
+          panel: !!document.querySelector('#lvPanel .lv-meter')
+        };
+      });
+
+      check('THE SCREEN OPENS FOR SOMEBODY WHO MAY ONLY LOOK',
+            seen.opened && lookBroke.length === 0,
+            seen.opened ? (lookBroke.join(' | ') || 'no errors')
+                        : 'the page never opened: ' + lookBroke.join(' | '));
+      check('  and they get the summary, everybody, and one person',
+            seen.heads.length === 3 &&
+            seen.heads[0].indexOf('leave summary') === 0 &&
+            seen.heads[1].indexOf('everybody') === 0 &&
+            seen.heads[2].indexOf('individual status') === 0,
+            JSON.stringify(seen.heads));
+      check('  AND THE THREE RESTRICTED CARDS ARE REMOVED, NOT HIDDEN',
+            seen.leftovers.length === 0 && seen.stillTagged === 0,
+            JSON.stringify(seen.leftovers) + ', ' + seen.stillTagged +
+            ' card(s) still in the page');
+      check('  and what they ARE allowed is drawn, not left blank',
+            seen.everybodyRows > 0 && seen.panel,
+            seen.everybodyRows + ' row(s), panel ' + seen.panel);
+
+      /*
+        AND THE PICKER STILL CHANGES WHO THE PANEL SHOWS. It is their
+        only way to look somebody up now that the form's picker is
+        gone, and it used to take its default from that form.
+      */
+      const names = await lookPage.evaluate(function () {
+        return Array.prototype.slice.call(
+          document.querySelectorAll('#lvFilter option'))
+          .map(function (o) { return o.value; });
+      });
+      if (names.length > 1) {
+        const first = await lookPage.textContent('.lv-id-nm');
+        await lookPage.selectOption('#lvFilter', names[1]);
+        await lookPage.waitForTimeout(700);
+        const second = await lookPage.textContent('.lv-id-nm');
+        check('  and the picker still moves the panel to somebody else',
+              first !== second, first + ' -> ' + second);
+      }
+
+      await lookPage.close();
+      await db.query(
+        'UPDATE account SET leave_access = $2, leave_manage = $3 ' +
+        ' WHERE employee_id = $1',
+        [looker.employee_id, !!wasLook.leave_access, !!wasLook.leave_manage]);
+    }
 
     // =====================================================================
     console.log('');

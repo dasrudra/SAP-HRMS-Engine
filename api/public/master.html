@@ -143,7 +143,8 @@
             <option value="ADMIN">Admin &#x2014; can upload, delete, rebuild</option>
             <option value="USER">Viewer &#x2014; can read everything</option>
             <option value="MASTER">Master &#x2014; can also manage accounts</option>
-            <option value="LEAVE">Annual Leave &#x2014; the leave screen, keeping their role</option>
+            <option value="LEAVE">Annual Leave &#x2014; see where the team stands, keeping their role</option>
+            <option value="LEAVE_FULL">Annual Leave, full control &#x2014; also upload, record and the ledger</option>
           </select>
         </label>
         <button class="btn btn-primary" id="grantGo">Give access</button>
@@ -275,7 +276,8 @@
 
   const TOKEN_STORE = 'easToken';
 
-  const state = { token: '', user: null, boot: null, leaveAccess: {},
+  const state = { token: '', user: null, boot: null,
+                  leaveAccess: {}, leaveManage: {},
                   accounts: [], log: [],
                   /*
                     null until /api/signups has answered. renderSignupBox
@@ -441,8 +443,10 @@
     state.signupsOpen = Boolean(signups.open);
 
     state.leaveAccess = {};
+    state.leaveManage = {};
     (leave.accounts || []).forEach(function (a) {
       if (a.leaveAccess) state.leaveAccess[a.employeeId] = true;
+      if (a.leaveManage) state.leaveManage[a.employeeId] = true;
     });
 
     renderMasterAccounts();
@@ -682,18 +686,36 @@
         : '';
 
       /*
-        Granting a sight of everybody's leave is the same kind of act as
-        changing a role, so it asks first and says what it does - and the
-        cell says which state it is in, because "who can see leave" is a
-        question somebody comes to this screen to answer.
+        THREE STATES, NOT TWO.
+
+        It used to be a tick: you could open the Annual Leave screen or
+        you could not, and opening it carried uploading HR's file,
+        recording rows by hand and reading the whole ledger with its
+        medical certificates.
+
+        That is too much for most of the people who need the screen.
+        The usual request is "let them see where the team stands", so
+        that is its own state - Can see - and the three actions are the
+        state above it. The cell names which one, because "who can do
+        what with leave" is a question somebody comes to this screen to
+        answer.
+
+        Each is the same kind of act as changing a role, so each asks
+        first and says what it does.
       */
       const hasLeave = !!state.leaveAccess[a.username];
+      const mayManage = !!state.leaveManage[a.username];
       const leaveCell =
-        (hasLeave
-          ? '<span class="pill pill-admin">Full screen</span> '
-          : '<span class="pill pill-user">Own only</span> ') +
-        make(hasLeave ? 'leave-off' : 'leave-on',
-             hasLeave ? 'Take away' : 'Give');
+        (mayManage
+          ? '<span class="pill pill-admin">Full control</span> '
+          : hasLeave
+            ? '<span class="pill pill-ok">Can see</span> '
+            : '<span class="pill pill-user">Own only</span> ') +
+        (mayManage
+          ? make('leave-see', 'See only') + make('leave-off', 'Take away')
+          : hasLeave
+            ? make('leave-all', 'Give full') + make('leave-off', 'Take away')
+            : make('leave-see', 'Let them see') + make('leave-all', 'Give full'));
 
       return '<td class="name">' + id + '</td>' +
              '<td>' + cell('name', a.fullName, 'not given') + '</td>' +
@@ -799,13 +821,29 @@
           'row about them, including this one.',
           'Remove the login', 'danger');
 
-        if (what === 'leave-on') return masterDo(
-          '/api/leave/access', { employeeId: id, on: true },
-          'Let ' + id + ' open the Annual Leave screen?',
-          'They will see every employee\'s leave and be able to record it ' +
-          'for anybody. Without this they see only their own, through the ' +
-          'Leave status card on the portal home.',
-          'Give leave access', 'info');
+        if (what === 'leave-see') return masterDo(
+          '/api/leave/access', { employeeId: id, on: true, manage: false },
+          'Let ' + id + ' see where the team stands?',
+          'They will see the leave summary, everybody\'s figures one row ' +
+          'each, and any one person in full. They will NOT be able to ' +
+          'upload the attendance file, record leave, or read the ledger.',
+          'Let them see', 'info');
+
+        if (what === 'leave-all') return masterDo(
+          '/api/leave/access', { employeeId: id, on: true, manage: true },
+          'Give ' + id + ' full control of Annual Leave?',
+          'On top of seeing where the team stands, they will be able to ' +
+          'upload HR\'s attendance file - which rewrites a year in one ' +
+          'press - record leave for anybody, and read every row of leave, ' +
+          'sickness and lateness with the certificates attached to it.',
+          /*
+            'info', not a tone of its own. dialog.js has two: info, or
+            the red one with a bin on it, and "Give full control"
+            wearing a bin is a sentence the screen did not mean to say.
+            A third word here would have silently become info anyway -
+            the weight of this one is carried by what it says, above.
+          */
+          'Give full control', 'info');
 
         if (what === 'leave-off') return masterDo(
           '/api/leave/access', { employeeId: id, on: false },
@@ -1000,7 +1038,8 @@
         way round, and it is said out loud rather than left for somebody
         to find in an empty column.
       */
-      const leaveOnly = role === 'LEAVE';
+      const leaveOnly = role === 'LEAVE' || role === 'LEAVE_FULL';
+      const leaveFull = role === 'LEAVE_FULL';
       const first = leaveOnly
         ? post('/api/master/account', { employee_id: id })
         : post('/api/master/grant', { employee_id: id, role: role });
@@ -1008,7 +1047,8 @@
       first
         .then(function (result) {
           if (!leaveOnly) return result;
-          return post('/api/leave/access', { employeeId: id, on: true })
+          return post('/api/leave/access',
+                      { employeeId: id, on: true, manage: leaveFull })
             .then(function () { return result; })
             .catch(function (err) {
               if (err.message === 'signed out') throw err;
@@ -1027,9 +1067,14 @@
             if (result.leaveFailed) return;
             if (!result.invited) {
               say(leaveOnly
-                  ? id + ' can now open the Annual Leave screen, and is ' +
-                    'still ' + (result.role === 'USER' ? 'a viewer' :
-                                result.role === 'ADMIN' ? 'an admin' : 'a master') + '.'
+                  ? id + ' can now ' + (leaveFull
+                      ? 'open the Annual Leave screen, upload, record and ' +
+                        'read the ledger'
+                      : 'see where the team stands on the Annual Leave ' +
+                        'screen - not upload, record or the ledger') +
+                    ', and is still ' +
+                    (result.role === 'USER' ? 'a viewer' :
+                     result.role === 'ADMIN' ? 'an admin' : 'a master') + '.'
                   : id + ' is now ' + (role === 'USER' ? 'a viewer' :
                                        role === 'ADMIN' ? 'an admin' : 'a master') + '.');
               return;
@@ -1039,8 +1084,11 @@
               title: id + ' can now sign in',
               body: '<p>They have no account yet, so the ID is written down ' +
                     'with that access waiting on it' +
-                    (leaveOnly ? ', as a viewer who can open the Annual ' +
-                                 'Leave screen' : '') +
+                    (leaveOnly
+                      ? ', as a viewer who can ' + (leaveFull
+                          ? 'open the Annual Leave screen in full'
+                          : 'see where the team stands on Annual Leave')
+                      : '') +
                     '. Tell them to sign in ' +
                     'with their employee ID and this password:</p>' +
                     '<p class="new-password">' +
