@@ -813,6 +813,108 @@ async function main() {
 
 
   // =======================================================================
+  console.log('');
+  console.log('  Annual Leave, granted from the role box');
+  // =======================================================================
+  /*
+    IT IS IN THE ROLE LIST AND IT IS NOT A ROLE.
+
+    It used to be a tick beside the box, and the usual request is "give
+    this person the leave screen", not "make them an admin, and also".
+    So it is an entry in the list - and picking it must do ONE thing.
+
+    THE DANGER IS THE DEMOTION. Of the three people it was first asked
+    for, one is already an admin. Anything that grants leave through an
+    endpoint that has to name a role would quietly set him to whatever
+    the box happened to be showing, and a master who had just given a
+    colleague the leave screen would have taken his uploads away in the
+    same click. Nothing on screen would say so.
+
+    So the first assertion here is not that leave was granted. It is
+    that the admin is still an admin.
+  */
+  got = await call('POST', '/api/leave/access', master,
+                   { employeeId: ADMIN, on: false });
+  got = await call('POST', '/api/master/account', master,
+                   { employee_id: ADMIN });
+  check('GRANTING ANNUAL LEAVE TO AN ADMIN LEAVES THEM AN ADMIN',
+        got.code === 200 && got.body.role === 'ADMIN' &&
+        got.body.invited === false,
+        got.code + ' ' + JSON.stringify(got.body));
+
+  got = await call('POST', '/api/leave/access', master,
+                   { employeeId: ADMIN, on: true });
+  rows = await db.query(
+    'SELECT role, leave_access FROM account WHERE employee_id = $1', [ADMIN]);
+  check('  and they now have the leave screen as well as the role',
+        got.code === 200 && rows[0].role === 'ADMIN' &&
+        rows[0].leave_access === true,
+        JSON.stringify(rows[0]));
+
+  /*
+    SOMEBODY WITH NO LOGIN AT ALL gets one, as a viewer, because they
+    need some way in before there is a screen to open - and the password
+    has to come back, since it is shown once and nowhere else.
+  */
+  await db.query('DELETE FROM account WHERE employee_id = $1', [NOBODY]);
+  got = await call('POST', '/api/master/account', master,
+                   { employee_id: NOBODY });
+  /*
+    THE ROLE IS READ FROM THE DATABASE, NOT FROM THE REPLY.
+
+    The reply's "role" is a literal in the return statement - it says
+    USER because the line was typed that way, not because a USER was
+    written. Making the INSERT create an ADMIN left this check passing
+    on the reply while the row in the table said otherwise, which is how
+    the gap was found.
+
+    An account granted the leave screen must be a viewer and nothing
+    more: it is created only so there is a way in, and arriving as an
+    admin would hand somebody uploads and deletions that nobody asked
+    to give them.
+  */
+  rows = await db.query(
+    'SELECT role, must_change FROM account WHERE employee_id = $1', [NOBODY]);
+  check('SOMEBODY WITH NO ACCOUNT IS WRITTEN DOWN AS A VIEWER',
+        got.code === 200 && got.body.invited === true &&
+        rows.length === 1 && rows[0].role === 'USER',
+        got.code + ', the row says ' + JSON.stringify(rows[0] || null));
+  check('  and they are given a password, shown once',
+        typeof got.body.password === 'string' && got.body.password.length > 0 &&
+        rows[0] && rows[0].must_change === true,
+        JSON.stringify(Object.keys(got.body)));
+
+  got = await call('POST', '/api/leave/access', master,
+                   { employeeId: NOBODY, on: true });
+  rows = await db.query(
+    'SELECT role, leave_access FROM account WHERE employee_id = $1', [NOBODY]);
+  check('  and the leave screen is on for them',
+        got.code === 200 && rows[0] && rows[0].leave_access === true,
+        JSON.stringify(rows[0] || null));
+
+  /*
+    AND IT IS NOT A WAY ROUND THE ROSTER OR THE MASTER CHECK. Both are
+    asked because this route creates accounts, and a create that skips
+    either guard is a worse hole than the demotion it was built to avoid.
+  */
+  got = await call('POST', '/api/master/account', master,
+                   { employee_id: OFF_ROSTER });
+  check('SOMEBODY NOT ON THE ROSTER IS STILL REFUSED',
+        got.code >= 400 && /roster/i.test(got.body.error || ''),
+        got.code + ' ' + JSON.stringify(got.body));
+
+  got = await call('POST', '/api/master/account', admin,
+                   { employee_id: VIEWER });
+  check('AND AN ADMIN CANNOT GRANT IT - only a master can',
+        got.code === 403, String(got.code));
+
+  got = await call('POST', '/api/master/account', master,
+                   { employee_id: 'not-a-number' });
+  check('  and an employee ID is still digits only',
+        got.code >= 400, got.code + ' ' + JSON.stringify(got.body));
+
+
+  // =======================================================================
   await sweep();
   check('no test accounts are left behind',
         (await db.query(

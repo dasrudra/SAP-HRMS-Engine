@@ -57,22 +57,12 @@
   body { background: var(--bg); }
 
   /*
-    THE LEAVE TICK on the grant form. It takes a whole row of its own
-    rather than sitting beside the role dropdown, because it carries a
-    sentence - "can open the Annual Leave screen and record leave for
-    anybody" is the part that matters, and a bare checkbox labelled
-    "Annual Leave" would be ticked by somebody who thought it meant the
-    opposite.
+    .grant-leave and .grant-check styled the leave TICK on this form.
+    The tick is gone - Annual Leave is an entry in the role list now -
+    and its rules went with it rather than being left behind. A rule
+    for something that no longer renders reads as live to whoever
+    comes next.
   */
-  .grant-leave { flex-basis: 100%; }
-  .grant-check {
-    display: flex; gap: 9px; align-items: flex-start;
-    border: 1px solid var(--border-str); border-radius: 8px;
-    background: var(--blue-050); padding: 9px 11px; cursor: pointer;
-    font-size: 12px; color: var(--text-dim); line-height: 1.45;
-  }
-  .grant-check input { margin: 2px 0 0; flex: 0 0 auto; }
-  .grant-check:hover { border-color: var(--blue-500); }
   /* Only while the shell is not around it - see uploads.html. */
   body > .page { max-width: 1320px; margin: 0 auto; padding: 28px 20px 60px; }
   .signin { max-width: 400px; margin: 60px auto; }
@@ -126,27 +116,35 @@
           <input id="grantId" class="select" type="text" inputmode="numeric"
                  placeholder="Emp_ID" autocapitalize="off" spellcheck="false">
         </label>
+        <!--
+          ANNUAL LEAVE IS IN THIS LIST, AND IT IS NOT A ROLE.
+
+          It was a tick beside the box, and a tick is answered once and
+          then forgotten: the usual request is "give this person the
+          leave screen", not "make them an admin, and also". So it is
+          an entry here, and picking it does ONE thing - it turns on the
+          leave screen for that ID and leaves their role exactly as it
+          was.
+
+          That last part is why it does not go through the role
+          endpoint. Of the three people it was first asked for, one is
+          already an admin: granting leave through anything that must
+          name a role would have demoted him to whatever this box
+          happened to be showing. Somebody with no login at all is
+          written down as a viewer, because they need some way in
+          before there is a screen to open.
+
+          Taking it away is in the table below, beside each person,
+          where the question is about somebody in particular.
+        -->
         <label class="grant-field">
           <span>Role</span>
           <select id="grantRole" class="select">
             <option value="ADMIN">Admin &#x2014; can upload, delete, rebuild</option>
             <option value="USER">Viewer &#x2014; can read everything</option>
             <option value="MASTER">Master &#x2014; can also manage accounts</option>
+            <option value="LEAVE">Annual Leave &#x2014; the leave screen, keeping their role</option>
           </select>
-        </label>
-        <!--
-          THE SAME GRANT, ON THE WAY IN. The column in the table below can
-          turn it on for somebody who already has a login; this is for
-          somebody being written down for the first time, so that giving
-          one person access is one action rather than two screens apart.
-        -->
-        <label class="grant-field grant-leave">
-          <span>Annual Leave</span>
-          <span class="grant-check">
-            <input type="checkbox" id="grantLeave">
-            <span>Can open the Annual Leave screen and record leave for
-                  anybody. Without it they see only their own.</span>
-          </span>
         </label>
         <button class="btn btn-primary" id="grantGo">Give access</button>
         <span class="filter-count" id="grantNote"></span>
@@ -982,23 +980,34 @@
       say('Saving\u2026');
 
       /*
-        THE LEAVE TICK IS A SECOND CALL, not a field on /api/master/grant.
+        TWO PERMISSIONS, TWO TABLES, TWO CALLS - and which first call is
+        made depends on what was picked.
 
-        Granting a role and granting a sight of everybody's leave are two
-        different permissions on two different tables, and the leave one
-        must not become a parameter that every caller of the role endpoint
-        has to know about. Sequential rather than parallel, because the
-        account has to exist before a flag can be set on it.
+        "Annual Leave" is in the role list but is not a role. Picking it
+        must not change what somebody already is: of the three people it
+        was first asked for, one is an admin, and sending him through the
+        role endpoint would have demoted him to whatever the box was
+        showing. So that branch calls /api/master/account, which only
+        makes sure an ID can sign in - creating a viewer if there is no
+        account at all, and otherwise doing nothing but reporting the
+        role it found.
 
-        If the second call fails the first still stands - which is the
-        right way round, and is said out loud rather than left for
-        somebody to discover from an empty column.
+        The leave flag is then set by /api/leave/access, as it always
+        was. Sequential and not parallel, because the account has to
+        exist before a flag can be set on it.
+
+        If the flag fails the account still stands, which is the right
+        way round, and it is said out loud rather than left for somebody
+        to find in an empty column.
       */
-      const wantsLeave = !!(document.getElementById('grantLeave') || {}).checked;
+      const leaveOnly = role === 'LEAVE';
+      const first = leaveOnly
+        ? post('/api/master/account', { employee_id: id })
+        : post('/api/master/grant', { employee_id: id, role: role });
 
-      post('/api/master/grant', { employee_id: id, role: role })
+      first
         .then(function (result) {
-          if (!wantsLeave) return result;
+          if (!leaveOnly) return result;
           return post('/api/leave/access', { employeeId: id, on: true })
             .then(function () { return result; })
             .catch(function (err) {
@@ -1010,24 +1019,29 @@
         .then(function (result) {
           go.disabled = false;
           setValue('grantId', '');
-          const leaveEl = document.getElementById('grantLeave');
-          if (leaveEl) leaveEl.checked = false;
           if (result.leaveFailed) {
-            say('Access given, but leave access could not be set: ' +
-                result.leaveFailed, true);
+            say('The account is there, but the Annual Leave screen could ' +
+                'not be turned on: ' + result.leaveFailed, true);
           }
           return loadMaster().then(function () {
             if (result.leaveFailed) return;
             if (!result.invited) {
-              say(id + ' is now ' + (role === 'USER' ? 'a viewer' :
-                                     role === 'ADMIN' ? 'an admin' : 'a master') + '.');
+              say(leaveOnly
+                  ? id + ' can now open the Annual Leave screen, and is ' +
+                    'still ' + (result.role === 'USER' ? 'a viewer' :
+                                result.role === 'ADMIN' ? 'an admin' : 'a master') + '.'
+                  : id + ' is now ' + (role === 'USER' ? 'a viewer' :
+                                       role === 'ADMIN' ? 'an admin' : 'a master') + '.');
               return;
             }
             say('');
             return easDialog.tell({
               title: id + ' can now sign in',
               body: '<p>They have no account yet, so the ID is written down ' +
-                    'with that access waiting on it. Tell them to sign in ' +
+                    'with that access waiting on it' +
+                    (leaveOnly ? ', as a viewer who can open the Annual ' +
+                                 'Leave screen' : '') +
+                    '. Tell them to sign in ' +
                     'with their employee ID and this password:</p>' +
                     '<p class="new-password">' +
                     escapeHtml(result.password) + '</p>' +

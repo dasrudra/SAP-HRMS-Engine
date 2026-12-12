@@ -132,18 +132,50 @@ async function row(p, id) {
       })[0];
     if (!tr) return null;
     const cells = Array.prototype.slice.call(tr.querySelectorAll('td'));
+    /*
+      COLUMNS ARE FOUND BY THEIR HEADING, NOT BY COUNTING ALONG THE ROW.
+
+      Role, status and last-signed-in were cells[2], [3] and [5]. The
+      Annual Leave column was then added in the middle of the table and
+      everything after it shifted one to the right - so "status" started
+      reading the leave cell and three checks failed saying
+      "Own only Give / Own only Give", which names the symptom and
+      nothing else.
+
+      A table people keep adding columns to cannot be read by index. The
+      heading row says where each one is, so that is what is asked.
+    */
+    const heads = Array.prototype.slice.call(
+      document.querySelectorAll('#masterTable thead th'))
+      .map(function (h) { return h.textContent.replace(/\s+/g, ' ').trim().toLowerCase(); });
+    const col = function (name) {
+      const i = heads.indexOf(name);
+      return i === -1 || !cells[i] ? '' : cells[i].textContent.trim();
+    };
     return {
       id: cells[0].textContent.trim(),
       name: (tr.querySelector('[data-detail="name"]') || {}).value,
       namePlaceholder: (tr.querySelector('[data-detail="name"]') || {}).placeholder,
-      role: cells[2].textContent.trim(),
-      status: cells[3].textContent.trim(),
+      role: col('role'),
+      status: col('status'),
+      leave: col('annual leave'),
       email: (tr.querySelector('[data-detail="email"]') || {}).value,
       emailPlaceholder: (tr.querySelector('[data-detail="email"]') || {}).placeholder,
       emailNote: (tr.querySelector('.cell-note') || {}).textContent || '',
-      lastSignIn: cells[5].textContent.trim(),
+      lastSignIn: col('last signed in'),
+      headings: heads,
+      /*
+        The leave button is split out from the rest. It belongs to a
+        different permission on a different table, and lumping it in
+        with "make admin / reset / remove" is what made the role check
+        below fail the day the column arrived.
+      */
       actions: Array.prototype.slice.call(tr.querySelectorAll('[data-master]'))
         .map(function (b) { return b.dataset.master; })
+        .filter(function (k) { return k.indexOf('leave') !== 0; }),
+      leaveActions: Array.prototype.slice.call(tr.querySelectorAll('[data-master]'))
+        .map(function (b) { return b.dataset.master; })
+        .filter(function (k) { return k.indexOf('leave') === 0; })
     };
   }, id);
 }
@@ -532,6 +564,85 @@ async function main() {
   check('marked as not signed in yet',
         /Not signed in yet/.test((await row(p, NEWBIE)).status),
         (await row(p, NEWBIE)).status);
+
+
+  // =======================================================================
+  console.log('');
+  console.log('  Annual Leave, from the same box');
+  // =======================================================================
+  /*
+    IT IS AN ENTRY IN THE ROLE LIST, AND IT IS NOT A ROLE.
+
+    It used to be a tick beside the box. The usual request is "give this
+    person the leave screen", not "make them an admin, and also", so it
+    moved into the list - and the whole weight of this section is on
+    what picking it must NOT do.
+
+    THE ADMIN MUST STILL BE AN ADMIN AFTERWARDS. Of the three people it
+    was first asked for, one already is one. Granting leave through
+    anything that has to name a role would set him to whatever the box
+    happened to be showing, and a master who had just given a colleague
+    the leave screen would have taken his uploads away in the same
+    click, with nothing on screen to say so.
+  */
+  const roleBox = await p.evaluate(function () {
+    const sel = document.getElementById('grantRole');
+    return {
+      values: Array.prototype.slice.call(sel.options)
+        .map(function (o) { return o.value; }),
+      leaveLabel: (Array.prototype.slice.call(sel.options)
+        .filter(function (o) { return o.value === 'LEAVE'; })[0] || {}).text || '',
+      tickGone: !document.getElementById('grantLeave')
+    };
+  });
+  check('ANNUAL LEAVE IS AN OPTION IN THE ROLE LIST',
+        roleBox.values.indexOf('LEAVE') !== -1,
+        JSON.stringify(roleBox.values));
+  check('  and the tick it replaced is gone, not merely hidden',
+        roleBox.tickGone);
+  check('  and the option says it keeps the role they have',
+        /keep/i.test(roleBox.leaveLabel), roleBox.leaveLabel);
+
+  /* the admin starts without it, so the grant below has something to do */
+  await p.evaluate(function (args) {
+    return fetch('/api/leave/access', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+      body: JSON.stringify({ employeeId: args, on: false })
+    });
+  }, ADMIN);
+
+  await p.fill('#grantId', ADMIN);
+  await p.selectOption('#grantRole', 'LEAVE');
+  await p.click('#grantGo');
+  await p.waitForFunction(function (want) {
+    const n = document.getElementById('grantNote');
+    return n && n.textContent.indexOf(want) !== -1;
+  }, ADMIN, { timeout: 20000 });
+
+  const afterLeave = await row(p, ADMIN);
+  check('GRANTING IT TO AN ADMIN LEAVES THEM AN ADMIN',
+        afterLeave.role === 'Admin',
+        afterLeave.role + ' - ' + (await p.textContent('#grantNote')));
+  check('  and the table now shows them holding the leave screen',
+        /full screen/i.test(afterLeave.leave), afterLeave.leave);
+  check('  and the message says so without claiming a role changed',
+        /annual leave/i.test(await p.textContent('#grantNote')) &&
+        !/is now an admin/i.test(await p.textContent('#grantNote')),
+        await p.textContent('#grantNote'));
+  check('  and the box is emptied, as it is for a role',
+        (await p.inputValue('#grantId')) === '');
+
+  /*
+    AND TAKING IT AWAY IS STILL IN THE TABLE, beside the person, where
+    the question is about somebody in particular rather than about an ID
+    being typed in.
+  */
+  check('TAKING IT AWAY IS STILL OFFERED IN THE ROW',
+        afterLeave.leaveActions.length === 1 &&
+        /off|away/.test(afterLeave.leaveActions[0]),
+        JSON.stringify(afterLeave.leaveActions));
 
 
   // =======================================================================

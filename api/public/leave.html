@@ -77,6 +77,70 @@
     <!-- ===================================================================
          1. THE SUMMARY AND ITS GRAPH
          =================================================================== -->
+    <!-- ===================================================================
+         THE ORDER OF THIS SCREEN, AND WHY IT CHANGED
+         ===================================================================
+         It used to run: summary, record a row, upload the file, the
+         person, the ledger - the order of a screen whose main job was
+         typing leave in one row at a time.
+
+         That is no longer the main job. HR send one attendance export a
+         month and it carries every figure for every person; typing a row
+         by hand is now the exception, for the thing that happens between
+         exports. So the screen is ordered by what is actually done:
+
+           1. the file, first, because that is the monthly job
+           2. the summary - what the whole team now looks like
+           3. everybody, one row each, the shape the file arrives in
+           4. one person, in full, with the half-day split spelled out
+           5. the ledger, every row, with undo
+           6. record a row by hand, last, for the exception
+
+         Record a leave is at the bottom and NOT removed. The crosscheck
+         can only settle a figure HR have sent; a day taken this week is
+         not in any file yet, and until the month ends the only way it is
+         on the screen at all is somebody typing it.
+    -->
+
+
+    <!-- ===================================================================
+         THE MONTH-END CROSSCHECK
+         ===================================================================
+         HR's export is one row per person with TOTALS for a period - it
+         carries no date against any single late arrival, so there is no
+         matching an event in it to an event here. The only question it
+         can answer is "what is this person's total for this period", and
+         where that disagrees with what was typed, it wins.
+
+         Two steps on purpose. Nothing is written until the differences
+         have been looked at: an import that applied itself on upload
+         would be one mis-clicked file away from rewriting a year.
+    -->
+    <div class="card">
+      <div class="card-head">
+        Monthly Data
+        <span class="head-note">HR's attendance file</span>
+      </div>
+      <div class="card-body">
+        <div class="lv-filebar">
+          <input id="lvXFile" type="file" class="lv-file-in"
+                 accept=".xls,.xlsx,.txt,.csv,.tsv">
+          <label class="lv-file-btn" for="lvXFile">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                 stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round"
+                 aria-hidden="true">
+              <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+              <path d="M12 18v-7M9 14l3-3 3 3"/>
+            </svg>
+            Choose the attendance file
+          </label>
+          <span class="lv-file-nm" id="lvXName">No file chosen</span>
+        </div>
+        <div id="lvXOut"></div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="card-head">
         <span id="lvSumTitle">Leave summary</span>
@@ -111,6 +175,112 @@
         <div class="lv-counts" id="lvCounts" style="margin-top:0;padding-top:0;border-top:0"></div>
       </div>
     </div>
+
+    <!-- ===================================================================
+         EVERYBODY, ONE ROW EACH
+         ===================================================================
+         THE SHAPE HR'S FILE ARRIVES IN, which is the point of it. The
+         export is one row per person with a column per type, and until
+         now there was nothing on this screen laid out that way - so
+         checking an adopted file against what the system holds meant
+         opening thirty-six people one at a time.
+
+         An employee-wise table was here once and was taken out, because
+         back then it duplicated the Individual status panel for all 36
+         people and said less. It is back for a different reason and in a
+         different form: the panel answers "how does this one person
+         stand", in full, with the arithmetic spelled out; this answers
+         "does the whole team match the file", at a glance, in the file's
+         own columns. Both are wanted now that a file is the main way
+         figures arrive.
+
+         Modelled on By individuals in KPI 1: search, a filter, a count,
+         sortable columns, and the same download hook on the heading.
+    -->
+    <div class="card">
+      <div class="card-head" data-report="lvEveryone">
+        <span>Everybody</span>
+        <span class="head-note" id="lvEvNote"></span>
+      </div>
+      <div class="table-filter">
+        <select id="lvEvModule" class="select" title="Section">
+          <option value="">All sections</option>
+        </select>
+        <!--
+          ACTIVE ONLY, BY DEFAULT. The summary above counts active people
+          and this table would otherwise disagree with it on the first
+          look, which is the kind of difference somebody spends an
+          afternoon on. Leavers are one choice away, not hidden.
+        -->
+        <select id="lvEvWho" class="select" title="Who">
+          <option value="active">Active only</option>
+          <option value="all">Everyone on the roster</option>
+        </select>
+        <input id="lvEvName" class="select" type="search"
+               placeholder="Search name or ID&#x2026;">
+        <button class="btn btn-ghost" id="lvEvReset">&#x2715; Reset</button>
+        <span class="filter-count" id="lvEvCount"></span>
+      </div>
+      <div class="table-wrap lv-scroll">
+        <table id="lvEveryone">
+          <thead>
+            <tr>
+              <th data-sort="name">Employee</th>
+              <th data-sort="module">Section</th>
+              <th class="r" data-sort="EL">E/L</th>
+              <th class="r" data-sort="CL">C/L</th>
+              <th class="r" data-sort="SL">S/L</th>
+              <th class="r" data-sort="HD">Half-day</th>
+              <th class="r" data-sort="LWP">LWOP</th>
+              <th class="r" data-sort="LA">Late</th>
+              <th class="r" data-sort="EE">Early</th>
+              <th class="r" data-sort="spent">Days used</th>
+              <th class="r" data-sort="left">Days left</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td colspan="11" class="empty">Nothing to show yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <span id="lvPanelTitle">Individual status</span>
+        <!-- Whether the panel is tracking the form or has been pointed
+             somewhere else belongs next to the picker that points it, not
+             as a loose grey line above the figures. -->
+        <div id="lvFollow"></div>
+        <select class="select lv-panel-sel" id="lvFilter"
+                aria-label="Show the status of"></select>
+      </div>
+      <div class="card-body">
+        <div id="lvPanel"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head" data-report="lvLedger">
+        Leave transactions
+        <span class="head-note" id="lvCount"></span>
+      </div>
+      <div class="card-body" style="padding:0">
+        <div class="table-wrap lv-scroll">
+          <table id="lvLedger">
+            <thead>
+              <tr>
+                <th>Dates</th><th>Employee</th><th>Type</th>
+                <th class="lv-num">Qty</th><th>Status</th>
+                <th>Remarks</th><th>Action</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
 
     <!-- ===================================================================
          2. RECORD, 3. INDIVIDUAL STATUS, 4. THE LEDGER
@@ -218,80 +388,6 @@
           status is wanted at the same time, not instead.
         -->
         <div id="lvPreview"></div>
-      </div>
-    </div>
-
-    <!-- ===================================================================
-         THE MONTH-END CROSSCHECK
-         ===================================================================
-         HR's export is one row per person with TOTALS for a period - it
-         carries no date against any single late arrival, so there is no
-         matching an event in it to an event here. The only question it
-         can answer is "what is this person's total for this period", and
-         where that disagrees with what was typed, it wins.
-
-         Two steps on purpose. Nothing is written until the differences
-         have been looked at: an import that applied itself on upload
-         would be one mis-clicked file away from rewriting a year.
-    -->
-    <div class="card">
-      <div class="card-head">
-        Monthly Data
-        <span class="head-note">HR's attendance file</span>
-      </div>
-      <div class="card-body">
-        <div class="lv-filebar">
-          <input id="lvXFile" type="file" class="lv-file-in"
-                 accept=".xls,.xlsx,.txt,.csv,.tsv">
-          <label class="lv-file-btn" for="lvXFile">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
-                 stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round"
-                 aria-hidden="true">
-              <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <path d="M12 18v-7M9 14l3-3 3 3"/>
-            </svg>
-            Choose the attendance file
-          </label>
-          <span class="lv-file-nm" id="lvXName">No file chosen</span>
-        </div>
-        <div id="lvXOut"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <span id="lvPanelTitle">Individual status</span>
-        <!-- Whether the panel is tracking the form or has been pointed
-             somewhere else belongs next to the picker that points it, not
-             as a loose grey line above the figures. -->
-        <div id="lvFollow"></div>
-        <select class="select lv-panel-sel" id="lvFilter"
-                aria-label="Show the status of"></select>
-      </div>
-      <div class="card-body">
-        <div id="lvPanel"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head" data-report="lvLedger">
-        Leave transactions
-        <span class="head-note" id="lvCount"></span>
-      </div>
-      <div class="card-body" style="padding:0">
-        <div class="table-wrap lv-scroll">
-          <table id="lvLedger">
-            <thead>
-              <tr>
-                <th>Dates</th><th>Employee</th><th>Type</th>
-                <th class="lv-num">Qty</th><th>Status</th>
-                <th>Remarks</th><th>Action</th>
-              </tr>
-            </thead>
-            <tbody></tbody>
-          </table>
-        </div>
       </div>
     </div>
 
@@ -1381,8 +1477,165 @@
   // DOING THINGS
   // =======================================================================
 
+  // =======================================================================
+  // EVERYBODY, ONE ROW EACH
+  // =======================================================================
+  /*
+    HR'S COLUMNS, FOR ALL 36 PEOPLE, FROM FIGURES ALREADY ON THE PAGE.
+
+    /api/leave/boot already carries summary.people - every person with
+    their three allowance lines, their four counted types and their
+    totals - because the graph above is built from the same array. So
+    this adds no request: the table and the summary cannot disagree,
+    because disagreeing would mean the same array read two ways.
+
+    The columns are the export's columns, in the export's order, so a
+    person checking an adopted file reads down rather than across.
+  */
+  const EV = { sort: 'name', dir: 1 };
+
+  function everyoneRows() {
+    const all = (state.boot.summary.people || []).slice();
+    const who = val('lvEvWho') || 'active';
+    const mod = val('lvEvModule');
+    const find = val('lvEvName').trim().toLowerCase();
+
+    return all
+      .filter(function (p) { return who === 'all' || p.active; })
+      .filter(function (p) { return !mod || String(p.module || '') === mod; })
+      .filter(function (p) {
+        if (!find) return true;
+        return (String(p.name || '') + ' ' + String(p.employeeId))
+                 .toLowerCase().indexOf(find) !== -1;
+      })
+      .map(function (p) {
+        const line = function (k) {
+          return (p.lines.filter(function (l) { return l.key === k; })[0] || {});
+        };
+        const count = function (k) {
+          const c = (p.counted || []).filter(function (x) { return x.key === k; })[0];
+          return c ? c.total : 0;
+        };
+        return {
+          employeeId: p.employeeId,
+          name: p.name || p.employeeId,
+          module: p.module || '',
+          active: p.active,
+          EL: line('EL').spent || 0,
+          CL: line('CL').spent || 0,
+          SL: line('SL').spent || 0,
+          HD: count('HD'), LWP: count('LWP'),
+          LA: count('LA'), EE: count('EE'),
+          spent: p.totals.spent, left: p.totals.left, allowed: p.totals.allowed
+        };
+      })
+      .sort(function (a, b) {
+        const k = EV.sort;
+        if (k === 'name' || k === 'module') {
+          return EV.dir * String(a[k]).localeCompare(String(b[k]));
+        }
+        /*
+          NUMBERS DESCEND ON THE FIRST CLICK, names ascend. Clicking
+          "Late" means "who is late most", and making that take two
+          clicks is the sort of thing nobody complains about and
+          everybody works around.
+        */
+        return EV.dir * (Number(b[k]) - Number(a[k]));
+      });
+  }
+
+  function renderEveryone() {
+    const body = document.querySelector('#lvEveryone tbody');
+    if (!body) return;
+
+    const mods = {};
+    (state.boot.summary.people || []).forEach(function (p) {
+      if (p.module) mods[p.module] = true;
+    });
+    const sel = document.getElementById('lvEvModule');
+    if (sel && sel.options.length <= 1) {
+      Object.keys(mods).sort().forEach(function (m) {
+        const o = document.createElement('option');
+        o.value = m; o.textContent = m;
+        sel.appendChild(o);
+      });
+    }
+
+    const rows = everyoneRows();
+    const total = (state.boot.summary.people || []).length;
+    say('lvEvCount', rows.length === total
+      ? total + ' people'
+      : rows.length + ' of ' + total + ' people');
+    say('lvEvNote', 'the columns of HR\u2019s attendance file, for ' +
+        state.year);
+
+    if (!rows.length) {
+      body.innerHTML = '<tr><td colspan="11" class="empty">' +
+        'Nobody matches those filters.</td></tr>';
+      return;
+    }
+
+    /*
+      A ZERO IS DRAWN FAINT, NOT HIDDEN. Thirty-six rows of mostly
+      zeroes is what a quiet year looks like, and blanking them makes
+      the few real figures jump out - but it also makes "no late
+      arrivals recorded" and "this column was not in the file" look
+      identical, and those are not the same thing at all.
+    */
+    const n = function (v) {
+      return '<td class="lv-num' + (Number(v) ? '' : ' is-nil') + '">' +
+             num(v) + '</td>';
+    };
+
+    body.innerHTML = rows.map(function (r) {
+      return '<tr' + (r.active ? '' : ' class="lv-gone"') + '>' +
+        '<td><b>' + escapeHtml(r.name) + '</b>' +
+          '<span class="lv-ev-id">' + escapeHtml(r.employeeId) +
+          (r.active ? '' : ' \u00b7 left') + '</span></td>' +
+        '<td>' + escapeHtml(r.module) + '</td>' +
+        n(r.EL) + n(r.CL) + n(r.SL) + n(r.HD) + n(r.LWP) + n(r.LA) + n(r.EE) +
+        '<td class="lv-num"><b>' + num(r.spent) + '</b></td>' +
+        '<td class="lv-num' + (r.left < 0 ? ' is-over' : '') + '">' +
+          num(r.left) + '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  function wireEveryone() {
+    ['lvEvModule', 'lvEvWho', 'lvEvName'].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('input', renderEveryone);
+    });
+    const reset = document.getElementById('lvEvReset');
+    if (reset) {
+      reset.addEventListener('click', function () {
+        put('lvEvModule', '');
+        put('lvEvWho', 'active');
+        put('lvEvName', '');
+        renderEveryone();
+      });
+    }
+    const head = document.querySelector('#lvEveryone thead');
+    if (!head) return;
+    head.addEventListener('click', function (e) {
+      const th = e.target.closest('th[data-sort]');
+      if (!th) return;
+      const key = th.dataset.sort;
+      if (EV.sort === key) { EV.dir = -EV.dir; }
+      else { EV.sort = key; EV.dir = 1; }
+      Array.prototype.forEach.call(head.querySelectorAll('th'), function (x) {
+        x.classList.remove('is-sorted', 'is-up');
+      });
+      th.classList.add('is-sorted');
+      if (EV.dir < 0) th.classList.add('is-up');
+      renderEveryone();
+    });
+  }
+
+
   function renderAll() {
     renderGraph();
+    renderEveryone();
     renderForm();
     renderLedger();
     renderPanel();
@@ -1851,6 +2104,16 @@
     return el ? el.value : '';
   }
 
+  function put(id, value) {
+    const el = document.getElementById(id);
+    if (el) el.value = value;
+  }
+
+  function say(id, text) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text || '';
+  }
+
   function num(n) {
     const v = Math.round((Number(n) || 0) * 10) / 10;
     return (v % 1 === 0) ? String(v) : String(v);
@@ -1881,6 +2144,13 @@
   // =======================================================================
   // WIRING
   // =======================================================================
+
+  /*
+    The Everybody table's own filters and sorting. Wired once, here, and
+    not inside the renderer - a listener added on every repaint is a
+    listener that fires N times on the Nth repaint.
+  */
+  wireEveryone();
 
   document.getElementById('signinGo').addEventListener('click', signIn);
   document.getElementById('password').addEventListener('keydown', function (e) {

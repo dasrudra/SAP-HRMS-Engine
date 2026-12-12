@@ -455,6 +455,59 @@ async function grantToEmployeeId(actor, employeeId, role) {
 
 
 /**
+ * Makes sure an employee ID can sign in, WITHOUT changing what they
+ * already are.
+ *
+ * WHY THIS IS NOT grantToEmployeeId WITH A ROLE.
+ *
+ * Annual Leave is granted from the same box as a role now - type an ID,
+ * pick "Annual Leave", press Give access. But the people it is granted
+ * to are not new: the three it was asked for are an admin and two
+ * viewers, and granting through the role endpoint would have to name a
+ * role, which would quietly demote the admin to whatever the box
+ * happened to be showing.
+ *
+ * So this one does nothing at all to an existing account - it just
+ * reports that it is there - and only creates one, as a viewer, when
+ * there is none. The leave flag itself is set separately, by the leave
+ * routes, exactly as the tick used to set it. Two permissions, two
+ * tables, two calls.
+ */
+async function ensureAccountFor(actor, employeeId) {
+  const id = String(employeeId || '').trim();
+
+  if (!/^[0-9]+$/.test(id)) {
+    throw said('An employee ID is digits only.');
+  }
+  if (id.length < EMP_ID_MIN || id.length > EMP_ID_MAX) {
+    throw said('That employee ID should be between ' + EMP_ID_MIN +
+               ' and ' + EMP_ID_MAX + ' digits.');
+  }
+
+  const have = await accountOf(id);
+  if (have) return { username: id, role: have.role, invited: false };
+
+  const onRoster = await db.query(
+    'SELECT 1 FROM team WHERE employee_id = $1', [id]);
+  if (!onRoster.length) {
+    throw said('Employee ID ' + id + ' is not on the roster, so there ' +
+               'is nobody to give access to. Add them to the team ' +
+               'first, then come back.');
+  }
+
+  const password = oneTimePassword();
+  await db.query(
+    `INSERT INTO account (employee_id, password_hash, role, must_change, note)
+     VALUES ($1, $2, 'USER', true, $3)`,
+    [id, hashPassword(password),
+     'added by ' + actor + ' for Annual Leave, before they signed in']);
+
+  await logAuth(id, 'INVITED', 'USER', 'by ' + actor + ' for Annual Leave');
+  return { username: id, role: 'USER', invited: true, password: password };
+}
+
+
+/**
  * The master correcting a name, or setting where somebody's alerts go.
  *
  * MASTER, NOT ADMIN. An admin who could edit the email column could point a
@@ -609,6 +662,6 @@ module.exports = {
   listAccounts, alertEmails, countMasters,
   setRole, removeAccount, resetPassword, grantToEmployeeId, setDetails,
   noteSignIn, changeMyPassword, mustChangeFor,
-  oneTimePassword, cleanName, isRealRole, said,
+  oneTimePassword, cleanName, isRealRole, said, ensureAccountFor,
   AUTH_LOG_DAYS, EMP_ID_MIN, EMP_ID_MAX, MIN_PASSWORD
 };

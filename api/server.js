@@ -3914,6 +3914,31 @@ app.post('/api/master/grant', requireAuth, requireMaster,
   });
 
 
+/*
+  Makes sure an ID can sign in, without touching the role it already has.
+
+  THE "ANNUAL LEAVE" ENTRY IN THE ROLE BOX LANDS HERE, and the reason it
+  is not /api/master/grant is that grant needs a role to give. Two of the
+  three people this was asked for already have one - one of them is an
+  admin - and granting leave through an endpoint that must name a role
+  would have demoted him to whatever the box happened to be showing.
+
+  The leave flag itself is still set by /api/leave/access, exactly as the
+  tick used to set it. Two permissions, two tables, two calls.
+*/
+app.post('/api/master/account', requireAuth, requireMaster,
+  async function (req, res) {
+    try {
+      const b = req.body || {};
+      const out = await accounts.ensureAccountFor(
+        req.user.employeeId, b.employee_id);
+      res.json(Object.assign({ ok: true }, out));
+    } catch (err) {
+      fail(res, err, 'could not give that access');
+    }
+  });
+
+
 /** Gives or takes away admin. */
 app.post('/api/master/role', requireAuth, requireMaster,
   async function (req, res) {

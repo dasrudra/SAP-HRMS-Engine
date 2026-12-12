@@ -741,3 +741,55 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
   font-size: 13px; font-weight: 700; padding: 0;
 }
 .lv-open:hover { background: var(--lv-clip-bg); border-color: #e3bb97; }
+
+
+/* =========================================================================
+   EVERYBODY, ONE ROW EACH
+   =========================================================================
+   The columns of HR's export, for all thirty-six people. It reads
+   alongside the ledger below it, so it borrows the ledger's head and
+   its warm zebra rather than inventing a third table style - but the
+   figures are the point here, so they get the width and the names do
+   not.
+   ========================================================================= */
+#lvEveryone { width: 100%; }
+#lvEveryone thead th {
+  background: linear-gradient(180deg, #2f3d52, #26303f);
+  color: #e8eef7;
+  letter-spacing: .08em; font-size: 9.5px;
+  padding: 10px 12px;
+  border-bottom: 2px solid var(--lv-clip);
+  cursor: pointer; user-select: none; white-space: nowrap;
+}
+#lvEveryone thead th:hover { background: linear-gradient(180deg, #3a4a62, #2f3b4d); }
+/* which column is doing the sorting, and which way */
+#lvEveryone thead th.is-sorted::after {
+  content: ' \25BC'; font-size: 7px; opacity: .85;
+}
+#lvEveryone thead th.is-sorted.is-up::after { content: ' \25B2'; }
+#lvEveryone tbody td {
+  padding: 9px 12px;
+  border-top: 1px solid var(--lv-warm-edge);
+  background: #fff;
+}
+#lvEveryone tbody tr:nth-child(even) td { background: var(--lv-warm); }
+#lvEveryone tbody tr:hover td { background: #fdf4e9; }
+#lvEveryone td.lv-num {
+  text-align: right; font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/*
+  A ZERO IS FAINT, NOT ABSENT. Blanking it would make "no late arrivals"
+  and "this column never arrived" look the same, and they are not.
+*/
+#lvEveryone td.lv-num.is-nil { color: #bdb3a4; }
+#lvEveryone td.lv-num.is-over { color: #b4231f; font-weight: 700; }
+#lvEveryone td b { font-weight: 700; }
+.lv-ev-id {
+  display: block; font-size: 10px; color: var(--lv-warm-ink);
+  font-variant-numeric: tabular-nums; margin-top: 1px;
+}
+/* Somebody who has left is kept, and visibly set back. */
+#lvEveryone tr.lv-gone td { opacity: .55; }
+#lvEveryone thead th:nth-child(1) { width: 210px; }
+#lvEveryone thead th:nth-child(2) { width: 90px; }

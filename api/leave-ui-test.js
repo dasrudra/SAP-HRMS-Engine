@@ -1005,28 +1005,296 @@ async function main() {
           ' vs ' + JSON.stringify(s0.figs));
 
     /*
-      THE HEAD AND THE BUTTON. Counting buttons alone could not tell a
-      missing data-report from a missing wiring call. There is one table
-      left on the screen, so there is one of each - and the count has to
-      come down with the table, or a silently un-wired ledger would still
-      pass a count of two.
+      THE HEADS AND THEIR BUTTONS, NAMED RATHER THAN COUNTED.
+
+      This read "there is one table left on the screen, so there is one
+      of each" and checked the number 1. Everybody arrived, the number
+      became 2, and the message was "2 report buttons" - which says
+      nothing about whether the new table is wired or the old one broke.
+
+      A count cannot tell a missing data-report from a missing wiring
+      call, and it cannot tell a table arriving from a table breaking
+      either. So the set is named: every head that offers a download is
+      one we meant to offer, every one we meant to offer has its button,
+      and the table that was taken out years ago is still gone.
     */
+    // =====================================================================
+    console.log('');
+    console.log('  The order of the screen, and everybody on it');
+    // =====================================================================
+    /*
+      THE ORDER IS PART OF THE DESIGN, so it is asserted like one.
+
+      The screen was reordered around how the work is actually done: HR
+      send one attendance file a month and it carries every figure, so
+      the upload comes first and typing a row by hand comes last. Left
+      unasserted, the next person to add a card would put it wherever
+      the file happened to be convenient and nothing would say so.
+
+      Read from the headings in document order, which is what a person
+      scrolling sees - not from the ids, which can be reordered in the
+      source without moving anything on screen.
+    */
+    const order = await page.evaluate(function () {
+      return Array.prototype.slice.call(
+          document.querySelectorAll('#view-leave .card-head'))
+        .map(function (h) {
+          /*
+            THE TITLE, NOT THE NOTE BESIDE IT. Taking the first <span>
+            got "HR's attendance file" for Monthly Data and "9 rows, 9
+            entries" for the ledger, because on those cards the only
+            span is the grey note. The note is dropped and whatever is
+            left is the heading, whether it sits in a span of its own
+            or as bare text.
+          */
+          const copy = h.cloneNode(true);
+          Array.prototype.forEach.call(
+            copy.querySelectorAll('.head-note'),
+            function (n) { n.remove(); });
+          return copy.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
+        });
+    });
+    const starts = function (i, word) {
+      return (order[i] || '').indexOf(word) === 0;
+    };
+    check('THE FILE IS FIRST, because sending one is the monthly job now',
+          starts(0, 'monthly data'), JSON.stringify(order));
+    check('  then the summary, then everybody, one row each',
+          starts(1, 'leave summary') && starts(2, 'everybody'),
+          JSON.stringify(order));
+    check('  then one person in full, then the ledger',
+          starts(3, 'individual status') && starts(4, 'leave transactions'),
+          JSON.stringify(order));
+    check('  AND RECORD A LEAVE IS LAST, for the days no file covers yet',
+          starts(5, 'record a leave') && order.length === 6,
+          JSON.stringify(order));
+
+    /*
+      AND IT IS STILL THERE. Moving a form to the bottom and deleting it
+      look identical to any check that only reads the top of the screen,
+      and the crosscheck cannot record a day taken this week - no file
+      carries it until the month ends.
+    */
+    check('  and the form still works where it now sits',
+          await page.evaluate(function () {
+            const f = document.getElementById('lvAdd');
+            const e = document.getElementById('lvEmp');
+            return !!f && !f.disabled && !!e && e.options.length > 1;
+          }));
+
+    /*
+      EVERYBODY, IN HR'S OWN COLUMNS.
+
+      The point of this table is that it is the shape the file arrives
+      in, so the columns are checked by name and in order. One renamed
+      header is a person reading down the wrong column.
+    */
+    const ev = await page.evaluate(function () {
+      const th = Array.prototype.slice.call(
+        document.querySelectorAll('#lvEveryone thead th'));
+      const rows = Array.prototype.slice.call(
+        document.querySelectorAll('#lvEveryone tbody tr'));
+      return {
+        head: th.map(function (h) { return h.textContent.trim(); }),
+        sortable: th.filter(function (h) { return h.dataset.sort; }).length,
+        rows: rows.length,
+        empty: rows.length === 1 && !!rows[0].querySelector('.empty'),
+        cells: rows.length ? rows[0].children.length : 0,
+        count: (document.getElementById('lvEvCount') || {}).textContent || ''
+      };
+    });
+    check('EVERYBODY IS DRAWN IN THE COLUMNS OF HR\u2019S FILE',
+          JSON.stringify(ev.head) === JSON.stringify(
+            ['Employee', 'Section', 'E/L', 'C/L', 'S/L', 'Half-day',
+             'LWOP', 'Late', 'Early', 'Days used', 'Days left']),
+          JSON.stringify(ev.head));
+    check('  with a row per person, not the empty placeholder',
+          ev.rows > 0 && !ev.empty && ev.cells === ev.head.length,
+          ev.rows + ' row(s), ' + ev.cells + ' cells against ' +
+          ev.head.length + ' columns');
+    check('  and it says how many people it is showing',
+          /\d+\s+(of\s+\d+\s+)?people/.test(ev.count), ev.count);
+    check('  and every column can be sorted by',
+          ev.sortable === ev.head.length, ev.sortable + ' of ' + ev.head.length);
+
+    /*
+      THE FIGURES IN IT, AND NOT JUST THE HEADINGS OVER THEM.
+
+      Everything above this reads the top of the table - the names of
+      the columns, that there are rows under them, that the count says
+      something. All of it passed with E/L showing the REMAINDER
+      instead of the days taken, which is the one mistake that makes
+      this table actively dangerous: a person checking an adopted file
+      would read 16 against a column headed E/L and conclude the
+      import had gone in.
+
+      So the columns are tied to a meaning the row itself can check:
+      the three allowance columns must add up to Days used, and Days
+      used and Days left must add up to the allowance. Show the wrong
+      quantity in any one of them and the row stops balancing.
+    */
+    const figures = await page.evaluate(function () {
+      return Array.prototype.slice.call(
+          document.querySelectorAll('#lvEveryone tbody tr'))
+        .filter(function (r) { return !r.querySelector('.empty'); })
+        .map(function (r) {
+          const c = Array.prototype.slice.call(r.children)
+            .map(function (x) { return Number(x.textContent.replace(/[^\d.-]/g, '')); });
+          return { who: r.children[0].querySelector('b').textContent.trim(),
+                   EL: c[2], CL: c[3], SL: c[4],
+                   spent: c[9], left: c[10] };
+        });
+    });
+    const wonky = figures.filter(function (r) {
+      return Math.abs((r.EL + r.CL + r.SL) - r.spent) > 0.05;
+    });
+    check('AND THE THREE ALLOWANCE COLUMNS ADD UP TO DAYS USED',
+          figures.length > 0 && wonky.length === 0,
+          figures.length + ' row(s); off: ' + JSON.stringify(wonky.slice(0, 3)));
+
+    /*
+      THE FILTERS AND THE SORTING ACTUALLY DO SOMETHING.
+
+      Wiring them is a separate line from drawing them, and deleting
+      that line left every check above passing: the controls were all
+      on screen, correctly labelled, and inert. Only using one finds
+      that.
+
+      Searched for one person's own ID, which cannot match anybody
+      else, so the expected result is exactly one row and it is a
+      different number from the one before.
+    */
+    const evBefore = figures.length;
+    const pickId = await page.evaluate(function () {
+      const el = document.querySelector('#lvEveryone tbody tr .lv-ev-id');
+      return el ? el.textContent.trim().split(' ')[0] : '';
+    });
+    await page.fill('#lvEvName', pickId);
+    await page.waitForTimeout(350);
+    const narrowed = await page.evaluate(function () {
+      return { n: document.querySelectorAll('#lvEveryone tbody tr').length,
+               id: (document.querySelector('#lvEveryone tbody tr .lv-ev-id') ||
+                    { textContent: '' }).textContent.trim().split(' ')[0],
+               count: (document.getElementById('lvEvCount') || {}).textContent };
+    });
+    check('SEARCHING NARROWS IT TO THE ONE PERSON SEARCHED FOR',
+          evBefore > 1 && narrowed.n === 1 && narrowed.id === pickId,
+          'searched ' + pickId + ', got ' + narrowed.n + ' row(s) (' +
+          narrowed.id + ') out of ' + evBefore);
+    check('  and the count says so too',
+          /1 of \d+ people/.test(narrowed.count), narrowed.count);
+
+    await page.click('#lvEvReset');
+    await page.waitForTimeout(350);
+    check('  and Reset puts them all back',
+          (await page.evaluate(function () {
+            return document.querySelectorAll('#lvEveryone tbody tr').length;
+          })) === evBefore,
+          'back to ' + (await page.evaluate(function () {
+            return document.querySelectorAll('#lvEveryone tbody tr').length;
+          })) + ' of ' + evBefore);
+
+    /*
+      AND A COLUMN HEADING SORTS BY IT.
+
+      Checked on Days used, and the check requires the column to hold
+      at least two different values first - a sort over a column of
+      identical zeroes is in order whatever the sorting does, and a
+      check that cannot fail is worse than no check. If the data is
+      flat this fails and says why rather than passing quietly.
+    */
+    const sortedBy = async function (key, idx) {
+      await page.click('#lvEveryone thead th[data-sort="' + key + '"]');
+      await page.waitForTimeout(350);
+      return page.evaluate(function (i) {
+        return Array.prototype.slice.call(
+            document.querySelectorAll('#lvEveryone tbody tr'))
+          .map(function (r) {
+            return Number(r.children[i].textContent.replace(/[^\d.-]/g, ''));
+          });
+      }, idx);
+    };
+    const down = await sortedBy('spent', 9);
+    const spread = down.filter(function (v, i) { return down.indexOf(v) === i; });
+    check('CLICKING A COLUMN SORTS BY IT, biggest first',
+          spread.length > 1 &&
+          down.every(function (v, i) { return i === 0 || down[i - 1] >= v; }),
+          spread.length < 2
+            ? '(every row has the same Days used, so this proves nothing)'
+            : JSON.stringify(down));
+    const up = await sortedBy('spent', 9);
+    check('  and clicking it again turns it round',
+          up.every(function (v, i) { return i === 0 || up[i - 1] <= v; }),
+          JSON.stringify(up));
+    check('  and the heading says which way it is pointing',
+          (await page.evaluate(function () {
+            const th = document.querySelector('#lvEveryone thead th.is-sorted');
+            return th ? th.dataset.sort + (th.classList.contains('is-up') ? ' up' : ' down') : '';
+          })) === 'spent up');
+    await page.click('#lvEvReset');
+    await page.waitForTimeout(300);
+
+    /*
+      AND SOMEBODY WHO HAS LEFT IS OUT OF IT UNTIL ASKED FOR.
+
+      The summary above counts active people. If this table counted
+      everybody the two would disagree on the first look, which is the
+      kind of difference somebody spends an afternoon on - so the
+      default is active only, and leavers are one choice away rather
+      than hidden.
+
+      Both halves are driven: nobody marked as gone while the filter
+      says active, and the ones that appear when it is widened are
+      exactly the ones marked as gone. If the roster happens to hold
+      no leavers at all this FAILS rather than passing, because then
+      it has proved nothing either way.
+    */
+    const activeOnly = await page.evaluate(function () {
+      return { n: document.querySelectorAll('#lvEveryone tbody tr').length,
+               gone: document.querySelectorAll('#lvEveryone tbody tr.lv-gone').length };
+    });
+    await page.selectOption('#lvEvWho', 'all');
+    await page.waitForTimeout(350);
+    const everyone = await page.evaluate(function () {
+      return { n: document.querySelectorAll('#lvEveryone tbody tr').length,
+               gone: document.querySelectorAll('#lvEveryone tbody tr.lv-gone').length };
+    });
+    check('SOMEBODY WHO HAS LEFT IS NOT COUNTED UNTIL ASKED FOR',
+          everyone.gone > 0 &&
+          activeOnly.gone === 0 &&
+          everyone.n === activeOnly.n + everyone.gone,
+          everyone.gone === 0
+            ? '(nobody on this roster has left, so this proves nothing)'
+            : 'active ' + JSON.stringify(activeOnly) + ', all ' +
+              JSON.stringify(everyone));
+    await page.click('#lvEvReset');
+    await page.waitForTimeout(300);
+
+    const WANT_REPORTS = ['lvEveryone', 'lvLedger'];
     const reportable = await page.evaluate(function () {
       return {
         heads: Array.prototype.slice.call(
             document.querySelectorAll('.card-head[data-report]'))
           .map(function (h) { return h.getAttribute('data-report'); }),
+        wired: Array.prototype.slice.call(
+            document.querySelectorAll('.card-head[data-report]'))
+          .filter(function (h) { return !!h.querySelector('.report-btn'); })
+          .map(function (h) { return h.getAttribute('data-report'); }),
         buttons: document.querySelectorAll('.report-btn').length,
         onPeople: !!document.querySelector(
-          '.card-head[data-report="lvPeople"] .report-btn'),
-        onLedger: !!document.querySelector(
-          '.card-head[data-report="lvLedger"] .report-btn')
+          '.card-head[data-report="lvPeople"] .report-btn')
       };
     });
-    check('THE ONE TABLE LEFT OFFERS A DOWNLOAD',
-          reportable.buttons === 1, String(reportable.buttons) + ' report buttons');
-    check('  it is the ledger',
-          reportable.onLedger, JSON.stringify(reportable.heads));
+    check('EVERY TABLE THAT OFFERS A DOWNLOAD IS ONE WE MEANT TO OFFER',
+          reportable.heads.slice().sort().join(',') ===
+          WANT_REPORTS.slice().sort().join(','),
+          JSON.stringify(reportable.heads));
+    check('  and each of them actually has the button',
+          WANT_REPORTS.every(function (k) {
+            return reportable.wired.indexOf(k) !== -1;
+          }) && reportable.buttons === WANT_REPORTS.length,
+          JSON.stringify(reportable.wired) + ', ' +
+          reportable.buttons + ' button(s)');
     check('  and nothing is still wired to the table that was removed',
           !reportable.onPeople &&
           reportable.heads.indexOf('lvPeople') === -1,
