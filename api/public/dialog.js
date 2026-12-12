@@ -220,5 +220,224 @@
   }
 
 
-  return { confirm: ask, tell: tell, form: form };
+  /**
+   * "Choose a password" - the card somebody lands on when the password
+   * they just used was set for them by somebody else.
+   *
+   * IT LIVES HERE BECAUSE THERE ARE TWO SHELLS AND BOTH NEED IT.
+   *
+   * It was written inside shell.js, which the dashboard pages load and
+   * the PORTAL does not - the portal is its own shell. So for everybody
+   * whose first screen is the portal, and that is everybody, a reset
+   * password led to no card at all: they signed in on the word the
+   * master read down the phone and were never asked to replace it.
+   *
+   * Reported as "a new password setting option didn't appear", which is
+   * exactly what it was.
+   *
+   * dialog.js is loaded by both shells and is already the home of every
+   * modal in the system, so the card moved here and shell.js calls it.
+   * One copy, because two would have drifted the first time either was
+   * touched.
+   *
+   * @param opts.token    the bearer token to change the password with
+   * @param opts.onDone   called once it is set, for whatever the shell
+   *                      wants to say afterwards
+   */
+  function mustChange(opts) {
+    const o = opts || {};
+    const byId = function (id) { return document.getElementById(id); };
+    if (byId('shellMustChange')) return;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'modal-backdrop';
+    wrap.id = 'shellMustChange';
+    wrap.innerHTML =
+      '<div class="modal is-info" role="dialog" aria-modal="true" ' +
+           'aria-labelledby="mcTitle">' +
+        '<div class="modal-head">' +
+          '<span class="modal-icon" aria-hidden="true">' +
+            '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" ' +
+                 'height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>' +
+            '</svg>' +
+          '</span>' +
+          '<div>' +
+            '<h2 id="mcTitle">Choose a password</h2>' +
+            '<p class="modal-sub">The one you just used was set for you.</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="modal-body">' +
+          '<p>It was chosen by somebody else and they still know it, so it ' +
+             'is only good for getting you this far. Pick one of your own ' +
+             'and it stops working.</p>' +
+          '<label class="mc-label" for="mcCurrent">The password you just used</label>' +
+          '<input class="mc-input" id="mcCurrent" type="password" ' +
+                 'autocomplete="current-password">' +
+          '<label class="mc-label" for="mcNext">A new password</label>' +
+          '<input class="mc-input" id="mcNext" type="password" ' +
+                 'autocomplete="new-password">' +
+          '<label class="mc-label" for="mcConfirm">The same one again</label>' +
+          '<input class="mc-input" id="mcConfirm" type="password" ' +
+                 'autocomplete="new-password">' +
+          '<p class="mc-why" id="mcWhy"></p>' +
+        '</div>' +
+        '<div class="modal-foot">' +
+          '<button class="btn btn-primary" id="mcGo">Set my password</button>' +
+        '</div>' +
+      '</div>';
+
+    document.body.appendChild(wrap);
+
+    if (!byId('shellMustChangeCss')) {
+      const css = document.createElement('style');
+      css.id = 'shellMustChangeCss';
+      css.textContent =
+        '#shellMustChange .mc-label { display: block; font-size: 12px;' +
+        ' color: var(--text-dim); margin: 14px 0 4px; }' +
+        /*
+          --border AND --surface, which app.css actually defines.
+
+          This asked for --line and --card. Neither exists, so the
+          border resolved to nothing and was never drawn and the
+          background fell through to transparent: three boxes, and only
+          the focused one visible. It had been that way since the card
+          was written and nobody had seen it, because the card was
+          never shown - the portal, where everybody lands, did not call
+          it at all.
+
+          Two bugs hiding each other. The second is why the first
+          lasted.
+        */
+        '#shellMustChange .mc-input { width: 100%; padding: 9px 11px;' +
+        ' border: 1px solid var(--border); border-radius: 8px; font: inherit;' +
+        ' background: var(--surface); color: var(--text); box-sizing: border-box; }' +
+        '#shellMustChange .mc-input:focus { outline: none;' +
+        ' border-color: var(--blue-500); box-shadow: 0 0 0 3px rgba(37,99,235,.14); }' +
+        '#shellMustChange .mc-why { color: var(--red); font-size: 13px;' +
+        ' margin: 12px 0 0; min-height: 18px; }';
+      document.head.appendChild(css);
+    }
+
+    const why = byId('mcWhy');
+    const go = byId('mcGo');
+    byId('mcCurrent').focus();
+
+    async function save() {
+      why.textContent = '';
+      go.disabled = true;
+      try {
+        const res = await fetch('/api/password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + (o.token || '')
+          },
+          body: JSON.stringify({ current: byId('mcCurrent').value,
+                                 next: byId('mcNext').value,
+                                 confirm: byId('mcConfirm').value })
+        });
+        const data = await res.json().catch(function () { return null; });
+        if (!res.ok || !data || data.ok === false) {
+          throw new Error((data && data.error) ||
+                          ('the server answered ' + res.status));
+        }
+        wrap.remove();
+        if (typeof o.onDone === 'function') {
+          o.onDone('Your password is set. The old one has stopped working.');
+        }
+      } catch (err) {
+        why.textContent = err.message;
+        go.disabled = false;
+      }
+    }
+
+    go.addEventListener('click', save);
+    ['mcCurrent', 'mcNext', 'mcConfirm'].forEach(function (id) {
+      byId(id).addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); save(); }
+      });
+    });
+  }
+
+
+  /*
+    AND THE CARD LETS ITSELF IN, because otherwise nothing could.
+
+    must_change is a lock on the server now, not a label: an account
+    that has not chosen its own password gets 403 from every route but
+    /api/password. That is what makes a shared reset word safe, and it
+    has one consequence - the page cannot load either. Every screen
+    begins with a boot call, boot answers 403, and the screen that was
+    supposed to show the card never gets as far as drawing it.
+
+    Ten pages fetch, each through its own small helper, and putting the
+    same recovery in all ten is ten chances to miss one - and the one
+    missed is a person locked out with no way to act.
+
+    So it is done once, here, where the card lives. fetch is wrapped and
+    watches for exactly one thing: a 403 whose body says mustChange. The
+    token is taken from the request that was refused, which is the right
+    token by construction - it is the one that needs changing.
+
+    Narrow on purpose. It reads the body of a 403 and nothing else, it
+    clones the response so the caller still gets its own, and anything
+    unexpected is swallowed so a page can still show its own error.
+  */
+  function watchForMustChange() {
+    if (typeof window === 'undefined' || !window.fetch) return;
+    if (window.__easMustChangeWatch) return;
+    window.__easMustChangeWatch = true;
+
+    const real = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      return real(input, init).then(function (res) {
+        if (res.status !== 403) return res;
+        const copy = res.clone();
+        copy.json().then(function (body) {
+          if (!body || body.mustChange !== true) return;
+          let token = '';
+          try {
+            const h = (init && init.headers) || {};
+            const got = h.Authorization || h.authorization ||
+                        (typeof h.get === 'function' ? h.get('Authorization') : '');
+            token = String(got || '').replace(/^Bearer /, '');
+          } catch (e) { /* no header to read */ }
+          mustChange({
+            token: token,
+            onDone: function () {
+              /*
+                THE TOKEN GOES BACK BEFORE THE RELOAD.
+
+                Every page treats a 403 as "you are signed out" and
+                clears easToken - a fair reading in general, and wrong
+                for this one, because the token is perfectly good and
+                it is the ACCOUNT that was held back. So by the time
+                the password was set the page had already thrown it
+                away, the reload found nothing, and somebody who had
+                just done exactly what was asked of them landed on the
+                sign-in card.
+
+                This one was captured off the refused request, it is
+                still valid - a changed password does not invalidate it
+                - and the only thing wrong with it a second ago has
+                just been fixed. So it is put back.
+              */
+              if (token) {
+                try { sessionStorage.setItem('easToken', token); }
+                catch (e) { /* private window; the sign-in card is the
+                               fallback and it still works */ }
+              }
+              window.location.reload();
+            }
+          });
+        }).catch(function () { /* not JSON, or already read - not ours */ });
+        return res;
+      });
+    };
+  }
+
+  watchForMustChange();
+
+
+  return { confirm: ask, tell: tell, form: form, mustChange: mustChange };
 }));

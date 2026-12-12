@@ -1583,6 +1583,23 @@
     byId('signinCard').hidden = true;
     byId('portalRoot').hidden = false;
 
+    /*
+      THE "CHOOSE A PASSWORD" CARD IS NOT ASKED FOR HERE, and the
+      reason is worth writing down.
+
+      boot has always sent mustChange and this page never read it,
+      which is why a reset password produced no card for anybody whose
+      first screen is the portal - and that is everybody. The obvious
+      fix was to read it here.
+
+      It would not fire. must_change is a lock on the server now rather
+      than a label, so boot itself answers 403 and this function never
+      runs at all. The card is raised by dialog.js, which watches for
+      that one refusal wherever it happens - on this page's boot, on a
+      dashboard's, on anything. A check here would be a line that
+      cannot be reached pretending to be the thing that works.
+    */
+
     byId('portalWho').textContent =
       boot.username || (state.user ? state.user.employee_id : '\u2014');
     byId('portalSignOut').hidden = false;
@@ -7700,7 +7717,9 @@
   */
   const LEAVE_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
                      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const LEAVE_HUE = { EL: '#1d4ed8', CL: '#0f766e', SL: '#7c3aed' };
+  /* The same three as leave.css, and the same reason - see --ty-cl there.
+     #0f766e failed the chroma floor and read as grey. */
+  const LEAVE_HUE = { EL: '#1d4ed8', CL: '#0d9488', SL: '#7c3aed' };
 
   function leaveDate(iso) {
     const m = String(iso || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);

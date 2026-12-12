@@ -25,7 +25,6 @@
  * resetPassword() below.
  */
 
-const crypto = require('crypto');
 const db = require('./db');
 const { hashPassword } = require('./password');
 const { rankOf, ROLE_RANK } = require('./auth');
@@ -346,31 +345,37 @@ async function removeAccount(actor, employeeId) {
 
 
 /**
- * A one-time password, for a reset or an invitation.
+ * The password a reset or an invitation leaves behind.
  *
- * THE ORIGINAL USES A CONSTANT and this does not, which is a deviation
- * worth being explicit about. Auth.gs resets everybody to RESET_PASSWORD -
- * the literal string 'easuser' - and that is safe there because signing in
- * with it is caught by mustChange and leads straight to the card that sets
- * a password of their own, so the constant is only ever good for the one
- * step between the reset and the choosing.
+ * BACK TO THE ORIGINAL'S CONSTANT, ON THE OWNER'S INSTRUCTION.
  *
- * In this port that enforcement is ported too, but a shared constant is
- * still a worse answer than it was: the API is a URL on the network rather
- * than a script behind a Google sign-in, and a known string that opens any
- * freshly-reset account is a door anybody can try. A random one costs
- * nothing - the master reads it off the screen and passes it on exactly as
- * before - and it is only good for one account and only until that person
- * chooses their own.
+ * This port generated twelve random characters instead, on the
+ * reasoning that a known string opening any freshly-reset account is a
+ * door anybody can try - and that the API is a URL on the network
+ * rather than a script behind a Google sign-in.
  *
- * No I, l, 1, O or 0, because this gets read aloud and written down.
+ * The owner of the system overruled it, and the reason Auth.gs gives
+ * is the better one in practice: "A fixed, sayable word rather than
+ * something random because the master has to read it down a phone or
+ * put it in a message." ZUV9Zcfj2jMq read aloud is four mistakes
+ * waiting to happen, and every one of them comes back as "it says my
+ * password is wrong".
+ *
+ * WHAT MAKES IT SAFE IS must_change, AND NOTHING ELSE. This word gets
+ * its owner exactly as far as the card that asks them to choose a
+ * password of their own, and no further: every route refuses an
+ * account carrying the flag, so a stranger who guessed an employee ID
+ * and typed easuser would land on that card and be able to do
+ * precisely nothing from it.
+ *
+ * So the flag is not a nicety here, it is the lock - see requireAuth
+ * in server.js. accounts-test drives it as one: signed in on this
+ * password and nothing else works until it has been changed.
  */
+const RESET_PASSWORD = 'easuser';
+
 function oneTimePassword() {
-  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const bytes = crypto.randomBytes(12);
-  let out = '';
-  for (let i = 0; i < 12; i++) out += alphabet[bytes[i] % alphabet.length];
-  return out;
+  return RESET_PASSWORD;
 }
 
 

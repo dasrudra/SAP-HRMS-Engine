@@ -47,7 +47,6 @@ console.log('  leave-file-test');
   const can = await db.query("SELECT employee_id, role FROM account WHERE leave_access AND leave_manage LIMIT 1");
   const not = await db.query("SELECT employee_id, role FROM account WHERE NOT leave_access LIMIT 1");
   const tok = auth.signToken(can[0].employee_id, can[0].role);
-  const outTok = not.length ? auth.signToken(not[0].employee_id, not[0].role) : '';
   const api = async (m, p, body, t) => {
     const r = await fetch(B + p, { method: m,
       headers: Object.assign({ Authorization: 'Bearer ' + (t === undefined ? tok : t) },
@@ -118,6 +117,29 @@ console.log('  leave-file-test');
   chk('  and a filename', /certificate\.pdf/.test(dl.headers.get('content-disposition') || ''), dl.headers.get('content-disposition'));
 
   // --- 3. somebody else's file -------------------------------------------
+  /*
+    THE OUTSIDER MUST NOT BE THE PERSON THE ROW IS FOR.
+
+    outTok above is "the first account without leave access", chosen
+    with no reference to whose file this is - and on a roster where
+    those two happen to be the same person it was asking whether
+    somebody can open their OWN certificate. They can, by design, so
+    the check failed saying "answered 200" and named a rule that was
+    working.
+
+    A fixture picked by position cannot see that. This one is picked by
+    the thing that actually matters: not the owner, and no leave
+    access.
+  */
+  const strangerRow = (await db.query(
+    'SELECT employee_id, role FROM account ' +
+    ' WHERE NOT leave_access AND employee_id <> $1 LIMIT 1',
+    [who.employee_id]))[0];
+  const outTok = strangerRow
+    ? auth.signToken(strangerRow.employee_id, strangerRow.role) : '';
+  if (!outTok) {
+    console.log('    - skipped: nobody on this roster is a stranger to it');
+  }
   if (outTok) {
     const deny = await fetch(B + '/api/leave/file/' + mine.file.id,
       { headers: { Authorization: 'Bearer ' + outTok } });
@@ -233,6 +255,14 @@ console.log('  leave-file-test');
  const bal = async () =>{const s=await api('GET','/api/leave/person/'+uwho.employee_id+'?year=2027');
    return s.body.position.lines.filter(l=>l.key==='CL')[0];};
 
+ /*
+   MAY'S CASUAL TOTAL BEFORE ANY OF THIS, because the chart is the
+   whole team's and other suites write into 2027 too.
+ */
+ const mayCL = async () => (await api('GET','/api/leave/summary?year=2027'))
+   .body.months[4].CL;
+ const mayWas = await mayCL();
+
  const before=await bal();
  const uadd=await api('POST','/api/leave/add',{employeeId:uwho.employee_id,
    dateFrom:'2027-05-10',leaveType:'CL',qty:3,status:'Approved',remarks:UMARK});
@@ -251,8 +281,22 @@ console.log('  leave-file-test');
  chk('  marked undone, with who did it',
      row.undone && row.undone.by===can[0].employee_id, JSON.stringify(row.undone));
 
- const mon=(await api('GET','/api/leave/summary?year=2027')).body;
- chk('  AND OUT OF THE MONTH CHART', mon.months[4].CL===0, 'May CL = '+mon.months[4].CL);
+ /*
+   OUT OF THE CHART BY THE AMOUNT THAT WAS PUT IN, not down to zero.
+
+   This asserted May's casual total was 0 afterwards, which is only
+   true if this suite is the only thing that ever writes to May 2027 -
+   and it is not. It failed saying "May CL = 6" and named the month
+   chart, which was working perfectly: the six belonged to other
+   suites' rows.
+
+   The chart's job here is that an undone row stops counting. That is
+   a difference, so a difference is what is measured.
+ */
+ const mayNow = await mayCL();
+ chk('  AND OUT OF THE MONTH CHART', mayNow === mayWas,
+     'May CL was ' + mayWas + ' before any of this, and is ' + mayNow +
+     ' after the row was undone');
 
  const twice=await api('POST','/api/leave/undo',{id:id});
  chk('UNDOING IT TWICE DOES NOTHING', twice.status===400&&/already/.test(twice.body.error||''),

@@ -39,6 +39,17 @@
 <link rel="stylesheet" href="leave.css">
 <!-- Download as Report, on both tables. See report.js. -->
 <script src="report.js"></script>
+<!--
+  dialog.js BEFORE shell.js, because shell.js now needs it.
+
+  The "choose a password" card moved into dialog.js so that the portal
+  - which has no shell.js and is where everybody lands - could show it
+  too. That made dialog.js a dependency of shell.js on every page, and
+  these four did not have it: the card would have thrown here while
+  working everywhere else, which is the hardest kind of broken to
+  notice because the pages that are checked are the ones that work.
+-->
+<script src="dialog.js"></script>
 <script src="shell.js"></script>
 <script src="signin.js"></script>
 <script src="messenger.js"></script>
@@ -151,17 +162,27 @@
           <div>
             <div class="lv-sec">How much of each allowance is gone</div>
             <div id="lvCaps"></div>
-            <div class="lv-legend">
-              <span><i style="background:var(--ty-el)"></i>Earned</span>
-              <span><i style="background:var(--ty-cl)"></i>Casual</span>
-              <span><i style="background:var(--ty-sl)"></i>Sick</span>
-              <span><i style="background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--border-str)"></i>Still available</span>
-            </div>
-            <!-- Why the three bars are not the same length. Without this
-                 line the shared scale reads as a rendering fault. -->
+            <!--
+              NO LEGEND HERE, AND THAT IS THE RIGHT ANSWER.
+
+              There was one: Earned, Casual, Sick and Still available.
+              Each bar already carries its own name in the column to
+              its left, so three of those four swatches told the reader
+              something they could read on the same line - and the
+              month chart beside it now has a legend of its own, so the
+              card was showing the same three colours twice, a few
+              centimetres apart.
+
+              A legend is for when identity cannot be put next to the
+              mark. Here it can. What the legend did carry that the
+              labels do not is what the EMPTY part of each track means,
+              and that is a sentence, not a swatch - so it is a
+              sentence.
+            -->
             <p class="lv-tiny lv-scale-note">
-              Bar length is the size of the pool, so the three can be
-              compared against each other as well as against themselves.
+              Bar length is the size of the pool and the pale part is
+              what is still available, so the three can be compared
+              against each other as well as against themselves.
             </p>
           </div>
           <div>
@@ -748,33 +769,50 @@
         const fill = a.allowed > 0 ? Math.min(100, (a.spent / a.allowed) * 100) : 0;
         const pct = a.allowed > 0 ? Math.round((a.spent / a.allowed) * 100) : 0;
         const over = a.spent > a.allowed;
-        const inside = fill > 28;
         /*
-          THE HEADING SITS OVER ITS OWN BAR, NOT OVER THE CARD.
+          THE WORDS LINE UP; ONLY THE BARS ARE RAGGED. That is the whole
+          of what was wrong here.
 
-          The bars are drawn on one shared scale, so a pool of 50 days is
-          visibly shorter than a pool of 80 - that is the point of them.
-          But the figure used to be pushed to the far right of the card by
-          margin-left:auto while the bar below it stopped short, and three
-          bars of three different lengths under three figures all in one
-          column read as a rendering fault rather than as a scale. Heading
-          and bar now share one wrapper and one width, so each figure ends
-          exactly where its own bar ends.
+          The bars are drawn on one shared scale, so a pool of 64 days
+          is visibly longer than one of 40 - that is the point of them
+          and it stays. What did not work was dragging the HEADING to
+          each bar's width so that "56 left of 64", "32 left of 40" and
+          "53 left of 56" each stopped somewhere different. Three lines
+          of text ending at three ragged places reads as a rendering
+          fault. Three BARS ending at three places reads as a scale,
+          which is what it is.
+
+          So the label is a fixed column down the left and the figures
+          form a column of their own; the proportional width belongs to
+          the track alone.
+
+          AND THE PERCENTAGE CAME OUT OF THE BAR. It was drawn inside
+          the fill when the fill was wide enough and just past it when
+          it was not, which meant a label that moved as the data
+          changed, in white or in grey depending. It sits with the
+          other figures now, where it can be read without hunting for
+          it.
+
+          Thin, too: 22px of saturated fill was a block. 10px says the
+          same thing.
         */
         return '<div class="lv-cap">' +
-          '<div class="lv-cap-in" style="width:' + width.toFixed(1) + '%">' +
-            '<div class="lv-cap-h"><span class="lv-cap-n">' +
-              escapeHtml(a.name) + '</span>' +
-              '<span class="lv-cap-v"><b>' + num(a.left) + '</b> left of ' +
-              num(a.allowed) + '</span></div>' +
-            '<div class="lv-cap-t">' +
+          '<div class="lv-cap-lab">' +
+            '<span class="lv-cap-n">' + escapeHtml(a.name) + '</span>' +
+            '<span class="lv-cap-v"><b>' + num(a.left) + '</b> left of ' +
+            num(a.allowed) + '</span>' +
+            '<span class="lv-cap-p' + (over ? ' is-over' : '') + '">' +
+            pct + '% used</span>' +
+          '</div>' +
+          '<div class="lv-cap-rail">' +
+            '<div class="lv-cap-t" style="width:' + width.toFixed(1) + '%">' +
               '<i class="' + (over ? 'is-over' : '') + '" style="width:' +
                 fill.toFixed(1) + '%;background:' + HUE[a.key] + '"></i>' +
-              '<span class="lv-cap-p ' + (inside ? 'is-in' : 'is-out') +
-                '" style="left:' + (inside ? '0' : fill.toFixed(1) + '%') + '">' +
-                pct + '% used</span>' +
+              '<title>' + escapeHtml(a.name) + ': ' + num(a.spent) +
+              ' of ' + num(a.allowed) + ' days used</title>' +
             '</div>' +
-          '</div></div>';
+          '</div>' +
+        '</div>';
       }).join('');
 
     drawMonths(s.months);
@@ -835,7 +873,39 @@
    * balances cannot show different totals.
    */
   function drawMonths(months) {
-    const W = 580, H = 220, L = 32, R = 10, T = 26, B = 28;
+    /*
+      WHAT CHANGED HERE, AND WHY EACH ONE.
+
+      1. THINNER BARS. They were up to 28px of saturated fill. Thick
+         saturated blocks read loud at any size; the data is the same
+         and a 16px bar says it without shouting.
+
+      2. ONE LABEL, NOT TWELVE. Every month carried its total above it.
+         A number on every point is chaos and goes unread - the eye has
+         nothing to land on because everything is shouting equally. The
+         busiest month keeps its figure; the rest are on the axis and
+         in the tooltip.
+
+      3. A 2px GAP BETWEEN STACKED SEGMENTS, in the surface colour.
+         Sick and casual met edge to edge and read as one block of
+         indeterminate colour. The gap is how segments are separated -
+         not a border, which adds a line that is not data.
+
+      4. ROUNDED DATA-END, 4px, ON THE TOP SEGMENT ONLY. The end of the
+         bar is where the value is; the segments below it are joins,
+         and rounding a join invents a shape the data does not have.
+
+      5. ITS OWN LEGEND. Three series were drawn and the only legend on
+         the card belonged to the allowance bars on the other side of
+         it - which also carried a "Still available" swatch that means
+         nothing here. Identity must never be colour alone.
+
+      6. HAIRLINE GRID, one shade off the surface, and no label on the
+         zero line - the baseline already says where nothing is.
+    */
+    const W = 580, H = 228, L = 30, R = 8, T = 30, B = 46;
+    const GAP = 2;
+
     const totals = months.map(function (m) { return m.total; });
     const max = Math.max.apply(null, totals.concat([0]));
     const step = max <= 10 ? 2 : (max <= 25 ? 5 : (max <= 60 ? 10 :
@@ -844,69 +914,123 @@
     const peak = totals.indexOf(max);
 
     const pw = (W - L - R) / 12;
-    const bw = Math.min(28, pw - 10);
-    const y = function (v) { return T + (H - T - B) * (1 - v / top); };
+    const bw = Math.min(16, pw - 14);
+    const plot = H - T - B;
+    const y = function (v) { return T + plot * (1 - v / top); };
 
     let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" ' +
       'style="max-width:100%;height:auto;min-width:440px" role="img" ' +
       'aria-label="Leave days taken each month in ' + state.year +
       ', stacked by leave type">';
 
+    /* ---- the grid, recessive, solid hairlines ---- */
     for (let g = 0; g <= top; g += step) {
       s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(g).toFixed(1) +
-        '" y2="' + y(g).toFixed(1) + '" stroke="#eaeff7" stroke-width="1"/>' +
-        '<text x="' + (L - 6) + '" y="' + (y(g) + 3.4).toFixed(1) +
-        '" text-anchor="end" font-size="9" fill="#8496a8" ' +
-        'font-family="system-ui, sans-serif">' + g + '</text>';
+        '" y2="' + y(g).toFixed(1) + '" stroke="' +
+        (g === 0 ? '#d7dfea' : '#eef2f7') + '" stroke-width="1"/>';
+      if (g > 0) {
+        s += '<text x="' + (L - 7) + '" y="' + (y(g) + 3.2).toFixed(1) +
+          '" text-anchor="end" font-size="9" fill="#9aa8b8" ' +
+          'font-variant-numeric="tabular-nums" ' +
+          'font-family="system-ui, sans-serif">' + g + '</text>';
+      }
     }
 
     months.forEach(function (m, i) {
       const x = L + pw * i + (pw - bw) / 2;
-      let acc = 0;
-      /* sick at the bottom, earned on top: the order the legend reads */
-      [['SL', 'var(--ty-sl)'], ['CL', 'var(--ty-cl)'], ['EL', 'var(--ty-el)']]
-        .forEach(function (pair, j) {
-          const v = m[pair[0]];
-          if (v <= 0) return;
-          const hh = (H - T - B) * v / top;
-          const isTop = (pair[0] === 'EL') ||
-                        (m.EL <= 0 && pair[0] === 'CL') ||
-                        (m.EL <= 0 && m.CL <= 0);
-          s += '<rect x="' + x.toFixed(1) + '" y="' + (y(acc) - hh).toFixed(1) +
-            '" width="' + bw.toFixed(1) + '" height="' +
-            Math.max(1.2, hh).toFixed(1) + '" fill="' + pair[1] + '" rx="' +
-            (isTop ? '2.5' : '0') + '"><title>' + MON[i] + ' ' +
-            escapeHtml(typeOf(pair[0]).name) + ': ' + num(v) +
-            ' days</title></rect>';
-          acc += v;
-        });
+      const isPeak = i === peak && max > 0;
 
-      if (m.total > 0) {
+      /*
+        BUILT TOP DOWN so the topmost segment can be found without
+        guessing at it. The old version worked out "am I on top" from
+        whether the types above me happened to be zero, which is three
+        conditions that have to stay in step with the stacking order -
+        and they did not read as one idea.
+      */
+      const parts = [['EL', 'var(--ty-el)'], ['CL', 'var(--ty-cl)'],
+                     ['SL', 'var(--ty-sl)']]
+        .filter(function (p) { return m[p[0]] > 0; });
+
+      let acc = m.total;
+      parts.forEach(function (p, k) {
+        const v = m[p[0]];
+        const yTop = y(acc);
+        const yBot = y(acc - v);
+        /* the gap comes off the BOTTOM, so the top of the bar stays
+           exactly where the value is */
+        const h = Math.max(2, (yBot - yTop) - (k < parts.length - 1 ? GAP : 0));
+        const r = k === 0 ? 4 : 0;
+        s += '<rect x="' + x.toFixed(1) + '" y="' + yTop.toFixed(1) +
+          '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) +
+          '" rx="' + r + '" fill="' + p[1] + '">' +
+          '<title>' + MON[i] + ' ' + escapeHtml(typeOf(p[0]).name) + ': ' +
+          num(v) + ' day' + (v === 1 ? '' : 's') + '</title></rect>';
+        /*
+          A rounded top on a segment with more below it would round the
+          JOIN as well, because rx rounds all four corners. Squared off
+          again with a patch over the bottom of the first segment.
+        */
+        if (r && parts.length > 1) {
+          s += '<rect x="' + x.toFixed(1) + '" y="' + (yTop + r).toFixed(1) +
+            '" width="' + bw.toFixed(1) + '" height="' +
+            Math.max(0, h - r).toFixed(1) + '" fill="' + p[1] + '"/>';
+        }
+        acc -= v;
+      });
+
+      /*
+        THE BUSIEST MONTH IS LABELLED AND THE REST ARE NOT. Selective,
+        because a figure over all twelve is a figure over none.
+      */
+      if (isPeak) {
         s += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' +
-          (y(m.total) - 5).toFixed(1) + '" text-anchor="middle" font-size="9" ' +
-          'font-weight="' + (i === peak ? '700' : '600') + '" fill="' +
-          (i === peak ? '#14202e' : '#5a6b7d') +
-          '" font-family="system-ui, sans-serif">' + num(m.total) + '</text>';
+          (y(m.total) - 7).toFixed(1) + '" text-anchor="middle" ' +
+          'font-size="11" font-weight="700" fill="#14202e" ' +
+          'font-family="system-ui, sans-serif">' + num(m.total) + '</text>';
       }
       s += '<text x="' + (L + pw * i + pw / 2).toFixed(1) + '" y="' +
-        (H - B + 15) + '" text-anchor="middle" font-size="9.5" fill="' +
-        (i === peak && max > 0 ? '#14202e' : '#5a6b7d') + '" font-weight="' +
-        (i === peak && max > 0 ? '700' : '400') +
+        (T + plot + 15) + '" text-anchor="middle" font-size="9.5" fill="' +
+        (isPeak ? '#14202e' : '#8496a8') + '" font-weight="' +
+        (isPeak ? '700' : '400') +
         '" font-family="system-ui, sans-serif">' + MON[i] + '</text>';
     });
 
+    /*
+      ---- ITS OWN LEGEND, under the plot ----
+      Three series are drawn here and the legend beside the allowance
+      bars was not this chart's: it carried a "Still available" swatch
+      that means nothing in a chart of days taken.
+    */
+    if (max > 0) {
+      const keys = [['EL', 'var(--ty-el)'], ['CL', 'var(--ty-cl)'],
+                    ['SL', 'var(--ty-sl)']]
+        .filter(function (p) {
+          return months.some(function (m) { return m[p[0]] > 0; });
+        });
+      let lx = L;
+      keys.forEach(function (p) {
+        const label = typeOf(p[0]).name.replace(/ Leave$/, '');
+        s += '<rect x="' + lx + '" y="' + (T + plot + 26) +
+          '" width="9" height="9" rx="2.5" fill="' + p[1] + '"/>' +
+          '<text x="' + (lx + 13) + '" y="' + (T + plot + 34.5) +
+          '" font-size="9.5" fill="#5a6b7d" ' +
+          'font-family="system-ui, sans-serif">' + escapeHtml(label) + '</text>';
+        lx += 20 + label.length * 5.6;
+      });
+    }
+
+    /* ---- the one headline, or the reason there is none ---- */
     s += max > 0
-      ? '<text x="' + L + '" y="13" font-size="9.5" fill="#8496a8" ' +
+      ? '<text x="' + L + '" y="14" font-size="9.5" fill="#8496a8" ' +
         'font-family="system-ui, sans-serif">Busiest month: ' +
         '<tspan font-weight="700" fill="#14202e">' + MON[peak] + ', ' +
-        num(max) + ' days</tspan></text>'
-      : '<text x="' + (W / 2) + '" y="' + (H / 2) + '" text-anchor="middle" ' +
-        'font-size="11" fill="#8496a8" font-family="system-ui, sans-serif">' +
-        'Nothing approved yet in ' + state.year + '</text>';
+        num(max) + ' day' + (max === 1 ? '' : 's') + '</tspan></text>'
+      : '<text x="' + (W / 2) + '" y="' + ((T + plot) / 2) +
+        '" text-anchor="middle" font-size="11" fill="#8496a8" ' +
+        'font-family="system-ui, sans-serif">Nothing approved yet in ' +
+        state.year + '</text>';
 
-    s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + (H - B) + '" y2="' +
-      (H - B) + '" stroke="#cfdae8" stroke-width="1"/></svg>';
-
+    s += '</svg>';
     document.getElementById('lvMonths').innerHTML = s;
   }
 

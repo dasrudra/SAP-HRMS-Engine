@@ -701,6 +701,129 @@ async function main() {
           'SELECT count(*)::int AS n FROM team WHERE full_name LIKE $1',
           [NAME + '%']))[0].n === 0);
 
+  // =======================================================================
+  console.log('');
+  console.log('  Choosing a password after a reset');
+  // =======================================================================
+  /*
+    THE CARD THAT WAS NEVER SHOWN TO ANYBODY.
+
+    A reset leaves the password as a word the master reads down the
+    phone, and the person is supposed to meet a card asking them to
+    pick one of their own. /api/portal/boot has always SENT mustChange
+    and portal.html has never read it - the dashboard pages got the
+    card from shell.js, and the portal is its own shell with no
+    shell.js at all.
+
+    So for everybody whose first screen is the portal, and that is
+    everybody, the card did not exist. They signed in on the shared
+    word and went on using it. Reported as "a new password setting
+    option didn't appear", which is exactly what it was.
+
+    It is driven here on the portal, where it was missing, and the
+    password is actually set through it - because a card that appears
+    and cannot save is the same bug one step later.
+  */
+  /*
+    THE ROSTER ROW IS PUT BACK FIRST. The sweep above has just taken it
+    away - account has a foreign key to team, so inserting a login for
+    somebody no longer on the directory fails outright, which is how
+    this section died the first time it ran.
+  */
+  await db.query('INSERT INTO team (employee_id, full_name) VALUES ($1,$2) ' +
+                 'ON CONFLICT (employee_id) DO NOTHING',
+                 [FRESH, NAME + FRESH.slice(-3)]);
+  await db.query(
+    `INSERT INTO account (employee_id, password_hash, role, must_change)
+     VALUES ($1, $2, 'USER', true)
+     ON CONFLICT (employee_id) DO UPDATE
+        SET password_hash = EXCLUDED.password_hash, must_change = true`,
+    [FRESH, require('./password').hashPassword('easuser')]);
+
+  /*
+    ITS OWN BROWSER. The one above is closed in a finally that runs
+    before this section, so reusing it died with "Target page, context
+    or browser has been closed" - a message that says nothing about
+    which of the two it was.
+  */
+  const mcBrowser = await chromium.launch();
+  const mcPage = await mcBrowser.newPage();
+  const mcBroke = [];
+  mcPage.on('pageerror', function (e) { mcBroke.push(String(e).slice(0, 110)); });
+  await mcPage.goto(PAGE);
+  await mcPage.fill('#employeeId', FRESH);
+  await mcPage.fill('#password', 'easuser');
+  await mcPage.click('#signinGo');
+  await mcPage.waitForTimeout(2800);
+
+  const card = await mcPage.evaluate(function () {
+    const box = document.getElementById('shellMustChange');
+    if (!box) return null;
+    const ink = function (sel) {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return { border: cs.borderTopWidth + ' ' + cs.borderTopColor,
+               bg: cs.backgroundColor };
+    };
+    return {
+      title: (document.getElementById('mcTitle') || {}).textContent || '',
+      fields: ['mcCurrent', 'mcNext', 'mcConfirm']
+        .filter(function (i) { return !!document.getElementById(i); }).length,
+      button: !!document.getElementById('mcGo'),
+      boxes: ['#mcCurrent', '#mcNext', '#mcConfirm'].map(ink)
+    };
+  });
+
+  check('THE CARD APPEARS ON THE PORTAL, where it never used to',
+        !!card && /choose a password/i.test(card.title),
+        card ? card.title : '(no card at all)');
+  check('  with all three boxes and the button',
+        !!card && card.fields === 3 && card.button,
+        card ? card.fields + ' field(s)' : '-');
+
+  /*
+    AND THE BOXES ARE VISIBLE, which is its own bug and was hidden by
+    the first. The rules asked for var(--line) and var(--card); app.css
+    defines neither, so the border resolved to nothing and the
+    background to transparent - three inputs, only the focused one
+    visible. It had been that way since the card was written, and
+    nobody had seen it because the card was never shown.
+  */
+  const unseen = (card ? card.boxes : []).filter(function (b) {
+    return !b || !/^1px/.test(b.border) || /rgba\(0, 0, 0, 0\)/.test(b.bg);
+  });
+  check('  AND EVERY BOX IS ACTUALLY DRAWN, not transparent on transparent',
+        !!card && unseen.length === 0,
+        JSON.stringify(card ? card.boxes : null));
+
+  await mcPage.fill('#mcCurrent', 'easuser');
+  await mcPage.fill('#mcNext', 'Portal-Pick-55');
+  await mcPage.fill('#mcConfirm', 'Portal-Pick-55');
+  await mcPage.click('#mcGo');
+  await mcPage.waitForTimeout(2800);
+
+  check('AND THE PASSWORD IS ACTUALLY SET THROUGH IT',
+        (await db.query(
+          'SELECT must_change FROM account WHERE employee_id = $1',
+          [FRESH]))[0].must_change === false);
+  check('  and the card takes itself away afterwards',
+        await mcPage.evaluate(function () {
+          return !document.getElementById('shellMustChange');
+        }));
+  check('  and nothing on the page threw on the way',
+        mcBroke.length === 0, mcBroke.join(' | '));
+
+  await mcPage.close();
+  await mcBrowser.close();
+  await db.query('DELETE FROM account WHERE employee_id = $1', [FRESH]);
+  await db.query('DELETE FROM auth_log WHERE employee_id = $1', [FRESH]);
+  await db.query('DELETE FROM team WHERE employee_id = $1', [FRESH]);
+  check('  and this section leaves nothing behind either',
+        (await db.query(
+          'SELECT count(*)::int AS n FROM team WHERE employee_id = $1',
+          [FRESH]))[0].n === 0);
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');

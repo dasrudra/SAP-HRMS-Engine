@@ -453,8 +453,20 @@ async function main() {
     const el = document.querySelector('.new-password');
     return el ? el.textContent.trim() : '';
   });
-  check('and it is a real password',
-        shownPassword.length >= 8 && !/[Il1O0]/.test(shownPassword),
+  /*
+    IT IS THE SHARED, SAYABLE WORD - see RESET_PASSWORD in accounts.js.
+
+    This read "length >= 8", from when the port generated twelve random
+    characters. The owner overruled that in favour of the original's
+    'easuser', because a master reads this down a phone, and the check
+    then failed on a seven-letter word that was exactly right.
+
+    Turned round rather than loosened: a length test would pass on
+    anything, and which word it is IS the decision. What makes it safe
+    is must_change, driven as a lock in accounts-test.
+  */
+  check('and it is the shared, sayable word',
+        shownPassword === 'easuser' && !/[Il1O0]/.test(shownPassword),
         shownPassword);
 
   await clickDialog(p, 'confirm');
@@ -978,6 +990,22 @@ async function main() {
     'SELECT must_change FROM account WHERE employee_id = $1', [WAITING]);
   check('and the flag is cleared in the database',
         after[0].must_change === false);
+
+  /*
+    LET THE PAGE FINISH COMING BACK BEFORE NAVIGATING AWAY.
+
+    must_change is a lock on the server now, so this page's own boot
+    was refused and the card was raised by the watcher in dialog.js -
+    which reloads once the password is set, because the page has
+    nothing on it until it can boot. That reload was still in flight
+    when this line navigated, and the two fought: the goto landed
+    somewhere between the two documents and #page never appeared.
+
+    Waiting for the reload to settle costs nothing and makes the
+    navigation mean what it says.
+  */
+  await p.waitForLoadState('load');
+  await p.waitForTimeout(600);
 
   await p.goto(BASE + '/uploads.html');
   await p.waitForSelector('#page:not([hidden])', { timeout: 20000 });

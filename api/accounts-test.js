@@ -457,13 +457,33 @@ async function main() {
   // =======================================================================
   got = await call('POST', '/api/master/reset', master, { employee_id: VIEWER });
   check('the reset answers with a password', got.code === 200 &&
-        typeof got.body.password === 'string' && got.body.password.length >= 8,
+        typeof got.body.password === 'string' && got.body.password.length >= 4,
         JSON.stringify(got.body).slice(0, 80));
 
+  /*
+    IT IS A CONSTANT AGAIN, AND THAT IS THE DECISION.
+
+    This port generated twelve random characters and asserted the
+    opposite: "IT IS NOT A CONSTANT - a second reset gives a different
+    one". The owner of the system overruled it in favour of the
+    original's 'easuser', and the original's reasoning is the better
+    one in practice: a master reads this down a phone, and
+    ZUV9Zcfj2jMq read aloud is four mistakes waiting to happen.
+
+    The check is turned round rather than deleted, because which of
+    the two it is matters either way - a word that drifted back to
+    random would break the one thing it is for.
+
+    WHAT MAKES IT SAFE is must_change, and that is no longer a label:
+    see the section below, which drives the lock rather than trusting
+    it. These two checks are a pair and neither is honest alone.
+  */
   const firstPassword = got.body.password;
-  check('IT IS NOT A CONSTANT - a second reset gives a different one',
+  check('IT IS THE SAME WORD EVERY TIME, so it can be read down a phone',
+        firstPassword === 'easuser' &&
         (await call('POST', '/api/master/reset', master,
-                    { employee_id: VIEWER })).body.password !== firstPassword);
+                    { employee_id: VIEWER })).body.password === firstPassword,
+        firstPassword);
 
   const second = await call('POST', '/api/master/reset', master,
                             { employee_id: VIEWER });
@@ -493,9 +513,28 @@ async function main() {
         (await call('POST', '/api/login', null,
                     { employee_id: VIEWER, password: second.body.password }))
           .body.mustChange === true);
-  check('while the one it replaced does not',
+  /*
+    AND A RESET KILLS WHATEVER THEY HAD CHOSEN.
+
+    This read "the one it replaced does not sign in" and compared the
+    new reset word against the previous reset word. Both are 'easuser'
+    now, so it was comparing a thing with itself and failing for it.
+
+    The property worth having was never "two reset words differ" - it
+    is that a reset takes away the password the PERSON set, which is
+    the whole reason a master reaches for it. So that is what is
+    driven: choose one, reset, and find it gone.
+  */
+  await call('POST', '/api/password', signToken(VIEWER, 'USER'),
+             { current: second.body.password, next: 'Theirs-Own-42',
+               confirm: 'Theirs-Own-42' });
+  check('a password they chose for themselves signs them in',
         (await call('POST', '/api/login', null,
-                    { employee_id: VIEWER, password: firstPassword })).code === 401);
+                    { employee_id: VIEWER, password: 'Theirs-Own-42' })).code === 200);
+  await call('POST', '/api/master/reset', master, { employee_id: VIEWER });
+  check('AND A RESET TAKES IT AWAY AGAIN',
+        (await call('POST', '/api/login', null,
+                    { employee_id: VIEWER, password: 'Theirs-Own-42' })).code === 401);
 
 
   // =======================================================================
@@ -594,8 +633,8 @@ async function main() {
   check('an ID with no account is invited', got.code === 200 &&
         got.body.invited === true && got.body.role === 'ADMIN',
         JSON.stringify(got.body));
-  check('and comes with a password to pass on',
-        typeof got.body.password === 'string' && got.body.password.length >= 8);
+  check('and comes with a password to pass on - the same sayable one',
+        got.body.password === 'easuser', String(got.body.password));
 
   const invited = got.body.password;
   check('THEY ARRIVE ALREADY HOLDING THE ACCESS THEY WERE GIVEN',
@@ -810,6 +849,70 @@ async function main() {
         rows.some(function (r) {
           return r.event === 'REMOVED' && r.detail === 'by ' + MASTER;
         }), JSON.stringify(rows.map(function (r) { return r.event; })));
+
+
+  // =======================================================================
+  console.log('');
+  console.log('  What a must-change account can actually do');
+  // =======================================================================
+  /*
+    THE LOCK THAT MAKES A SHARED RESET WORD SAFE.
+
+    Everybody's reset lands on the same word, 'easuser', because a
+    master has to read it down a phone. The only thing standing between
+    that and anybody who knows a colleague's employee ID - they are on
+    the directory and in URLs - is must_change.
+
+    AND IT WAS NOT A LOCK. Every boot endpoint reported the flag, the
+    browser drew a card over the page, and the API went on answering
+    whatever asked. The card was the whole of the protection, and a
+    card is a page: devtools, curl, or simply a second tab would have
+    walked round it.
+
+    So it is a lock now, and this drives it as one. Not "the flag is
+    set" - that was true all along and told nobody anything - but what
+    the token actually reaches.
+  */
+  await call('POST', '/api/master/reset', master, { employee_id: VIEWER });
+  const fresh = await call('POST', '/api/login', null,
+                           { employee_id: VIEWER, password: 'easuser' });
+  check('SOMEBODY ON THE RESET WORD CAN SIGN IN',
+        fresh.code === 200 && fresh.body.mustChange === true,
+        fresh.code + ' ' + JSON.stringify(fresh.body.mustChange));
+
+  const freshTok = fresh.body.token;
+  const stillOpen = [];
+  for (const path of ['/api/portal/boot', '/api/portal/team', '/api/leave/me',
+                      '/api/kpi1/boot', '/api/master/accounts']) {
+    const r = await call('GET', path, freshTok);
+    if (r.code !== 403 || r.body.mustChange !== true) {
+      stillOpen.push(path + ' -> ' + r.code);
+    }
+  }
+  check('  AND REACHES NOTHING AT ALL UNTIL THEY CHOOSE ONE',
+        stillOpen.length === 0, 'still open: ' + JSON.stringify(stillOpen));
+
+  check('  and the refusal says what to do about it',
+        /choose a password/i.test(
+          (await call('GET', '/api/portal/boot', freshTok)).body.error || ''),
+        (await call('GET', '/api/portal/boot', freshTok)).body.error);
+
+  /*
+    AND THE ONE DOOR THAT HAS TO STAY OPEN IS OPEN. A lock with no way
+    through it is not a lock, it is a locked-out account - and the only
+    person who could help is the master who just locked them out.
+  */
+  const chose = await call('POST', '/api/password', freshTok,
+                           { current: 'easuser', next: 'Mine-Now-91',
+                             confirm: 'Mine-Now-91' });
+  check('  but CHOOSING ONE is open, because nothing else could be',
+        chose.code === 200, chose.code + ' ' + JSON.stringify(chose.body));
+
+  check('  and once chosen, the same account reaches everything again',
+        (await call('GET', '/api/portal/boot',
+          (await call('POST', '/api/login', null,
+            { employee_id: VIEWER, password: 'Mine-Now-91' })).body.token
+        )).code === 200);
 
 
   // =======================================================================

@@ -27,8 +27,53 @@ const express = require('express');
 const cors = require('cors');
 const db = require('./db');
 const { hashPassword, verifyPassword, needsRehash } = require('./password');
-const { signToken, requireAuth, requireAdmin, requireMaster,
+const { signToken, requireAuth: tokenOk, requireAdmin, requireMaster,
         rankOf, ROLE_RANK } = require('./auth');
+/**
+ * requireAuth, PLUS: an account that has not chosen its own password yet
+ * may do exactly one thing, which is choose one.
+ *
+ * WHY THIS BECAME NECESSARY. A reset leaves the password as the word
+ * 'easuser', the same for everybody, because the master has to read it
+ * down a phone - see RESET_PASSWORD in accounts.js. That is only safe
+ * while must_change is a LOCK, and it was a label: every boot endpoint
+ * reported it, the browser drew a card over the page, and the API went
+ * on answering anything that asked. Anybody who knew a colleague's
+ * employee ID - they are on the directory and in URLs - could have
+ * signed in to a freshly reset account and read the lot.
+ *
+ * The card was the only thing standing there, and a card is a page.
+ *
+ * So the check is here, in one place, wrapping the token check that
+ * every protected route already uses. Nothing had to be remembered
+ * route by route, which is the way this kind of guard usually ends up
+ * with a hole in it.
+ *
+ * WHAT STAYS OPEN is only what the card itself needs: the change
+ * itself, and the sign-out that follows it. Everything else answers
+ * 403 and says why, so a page that tries anyway gets a sentence it can
+ * show rather than a silence.
+ */
+const OPEN_WHILE_MUST_CHANGE = ['/api/password', '/api/logout'];
+
+async function requireAuth(req, res, next) {
+  tokenOk(req, res, async function () {
+    try {
+      if (OPEN_WHILE_MUST_CHANGE.indexOf(req.path) !== -1) return next();
+      if (!(await accounts.mustChangeFor(req.user.employeeId))) return next();
+      return res.status(403).json({
+        ok: false,
+        mustChange: true,
+        error: 'Choose a password of your own before going any further. ' +
+               'The one you signed in with was set for you by somebody else.'
+      });
+    } catch (err) {
+      return fail(res, err, 'could not check your account');
+    }
+  });
+}
+
+
 const obj = require('./objectives');
 const objRead = require('./objectives-read');
 const objWrite = require('./objectives-write');

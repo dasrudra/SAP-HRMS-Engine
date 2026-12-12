@@ -806,6 +806,192 @@ async function main() {
           s0.chartText + '"');
 
     /*
+      AND IT IS DRAWN THE WAY A CHART SHOULD BE.
+
+      It was twelve thick saturated columns, each with its own total
+      printed over it, sharing a legend that belonged to the bars on
+      the other side of the card - a legend that also carried a "Still
+      available" swatch meaning nothing here.
+
+      A number over every column is a number over none: the eye has
+      nothing to land on because everything is shouting equally. So
+      the busiest month keeps its figure and the rest do not, the bars
+      are thin, and the chart carries its own legend naming the three
+      series - identity must never be colour alone.
+
+      Checked on what was PAINTED. "The code says 16" is not the
+      question; a chart is read, so the width is read back off the
+      mark.
+    */
+    /*
+      THE CHART IS GIVEN SOMETHING TO DRAW FIRST.
+
+      These checks sat behind "if there are any bars", and on a fresh
+      year there are none - so all four skipped in silence and the
+      suite reported them as neither passed nor failed, which from the
+      outside looks exactly like a chart that was checked. A guard that
+      turns a check off is worse than no check, because it also claims
+      somebody looked.
+
+      Three months, three types, so the stacking, the legend and the
+      single label all have something to be true about. Taken out again
+      below.
+    */
+    const chartWho = (await api(token, 'GET', '/api/leave/people'))
+      .body.people.filter(function (p) { return p.active; })[0];
+    const CHART_MARK = MARK + ' chart';
+    if (chartWho) {
+      for (const [when, type, qty] of [[s0.year + '-03-09', 'EL', 4],
+                                       [s0.year + '-05-18', 'CL', 3],
+                                       [s0.year + '-11-11', 'SL', 2],
+                                       [s0.year + '-11-23', 'CL', 2]]) {
+        await api(token, 'POST', '/api/leave/add', {
+          employeeId: chartWho.employee_id, dateFrom: when, leaveType: type,
+          qty: qty, status: 'Approved', remarks: CHART_MARK });
+      }
+      await page.reload();
+      await page.waitForTimeout(1800);
+    }
+    const drew = await page.evaluate(function () {
+      return document.querySelectorAll('#lvMonths rect').length;
+    });
+
+    const chart = await page.evaluate(function () {
+      const bars = Array.prototype.slice.call(
+        document.querySelectorAll('#lvMonths rect'));
+      const texts = Array.prototype.slice.call(
+        document.querySelectorAll('#lvMonths text'));
+      return {
+        widths: bars.map(function (r) { return Number(r.getAttribute('width')); })
+          .filter(function (w, i, a) { return a.indexOf(w) === i; }),
+        bold: texts.filter(function (t) {
+          return t.getAttribute('font-weight') === '700'; })
+          .map(function (t) { return t.textContent; }),
+        legend: texts.map(function (t) { return t.textContent; })
+          .filter(function (t) { return /^(Earned|Casual|Sick)$/.test(t); }),
+        swatches: bars.filter(function (r) {
+          return r.getAttribute('width') === '9'; }).length,
+        titled: bars.filter(function (r) {
+          return !!r.querySelector('title'); }).length
+      };
+    });
+
+    check('  AND IT HAS SOMETHING TO DRAW, so the checks below mean something',
+          drew > 0, drew + ' marks');
+    if (drew > 0) {
+      check('  THE BARS ARE THIN, not blocks',
+            chart.widths.length > 0 &&
+            Math.max.apply(null, chart.widths) <= 18,
+            JSON.stringify(chart.widths));
+      /*
+        One bold figure, and the bold month name under it - two, not
+        twelve. Counted rather than matched on text, because the point
+        is how MANY are shouting.
+      */
+      check('  AND ONLY THE BUSIEST MONTH IS LABELLED, not all twelve',
+            chart.bold.length <= 2, JSON.stringify(chart.bold));
+      check('  and the chart carries its own legend for the series drawn',
+            chart.legend.length >= 1 &&
+            chart.legend.length === chart.swatches,
+            JSON.stringify(chart.legend) + ', ' + chart.swatches + ' swatch(es)');
+      check('  and every segment can be hovered for its figure',
+            chart.titled > 0, chart.titled + ' of ' + s0.chartBars);
+    }
+
+    /*
+      AND THE OLD SHARED LEGEND IS GONE. Each allowance bar carries its
+      own name in the column beside it, so three of its four swatches
+      repeated what was already on the line - and with the chart
+      carrying a legend of its own, the card was showing the same three
+      colours twice a few centimetres apart.
+    */
+    /* the rows planted for the chart, taken out again */
+    if (chartWho) {
+      for (const r of (await api(token, 'GET', '/api/leave/rows?year=' + s0.year))
+             .body.rows.filter(function (r) {
+               return String(r.remarks || '').indexOf(CHART_MARK) !== -1; })) {
+        await api(token, 'POST', '/api/leave/delete', { id: r.id });
+      }
+      const over = (await api(token, 'GET', '/api/leave/rows?year=' + s0.year))
+        .body.rows.filter(function (r) {
+          return String(r.remarks || '').indexOf(CHART_MARK) !== -1; }).length;
+      check('  and the rows planted for it are gone again', over === 0,
+            over + ' left behind');
+      await page.reload();
+      await page.waitForTimeout(1800);
+    }
+
+    check('  and the allowance bars have no legend, because they are ' +
+          'labelled directly',
+          (await page.evaluate(function () {
+            return document.querySelectorAll('.lv-legend').length;
+          })) === 0);
+
+    /*
+      THE WORDS IN A COLUMN, THE BARS ON A SCALE.
+
+      The heading used to be dragged to its own bar's width so each
+      figure stopped where its bar stopped - three lines of text ending
+      at three ragged places, which reads as a rendering fault. Only
+      the track is proportional now, so the three rails share a left
+      edge and the figures share a column.
+    */
+    const caps = await page.evaluate(function () {
+      return Array.prototype.slice.call(document.querySelectorAll('.lv-cap'))
+        .map(function (c) {
+          const rail = c.querySelector('.lv-cap-rail');
+          const track = c.querySelector('.lv-cap-t');
+          const fig = c.querySelector('.lv-cap-v');
+          const lab = c.querySelector('.lv-cap-lab');
+          return {
+            railL: rail ? Math.round(rail.getBoundingClientRect().left) : null,
+            figL: fig ? Math.round(fig.getBoundingClientRect().left) : null,
+            labR: lab ? Math.round(lab.getBoundingClientRect().right) : null,
+            trackR: track ? Math.round(track.getBoundingClientRect().right) : null,
+            h: track ? Math.round(track.getBoundingClientRect().height) : null,
+            pctInBar: !!(track && track.querySelector('.lv-cap-p'))
+          };
+        });
+    });
+    const oneLeft = function (k) {
+      return caps.every(function (c) { return c[k] === caps[0][k]; });
+    };
+    /*
+      SIDE BY SIDE, NOT STACKED, and that is the half this missed.
+
+      The first version asked only that the three rails shared a left
+      edge and the three figures shared one. Collapse the grid to
+      display:block and both are still true - everything lines up at
+      the container's left edge, stacked vertically, and the layout
+      this check exists to defend is gone.
+
+      Equal left edges say the rows agree with each other. What they
+      do not say is that the label and the bar are on the same LINE,
+      which is the whole arrangement: a column of words, then a scale.
+      So that is asked too.
+    */
+    check('THE THREE ALLOWANCE BARS SHARE A LEFT EDGE AND A COLUMN',
+          caps.length === 3 && oneLeft('railL') && oneLeft('figL'),
+          JSON.stringify(caps.map(function (c) {
+            return c.railL + '/' + c.figL; })));
+    check('  AND THE BAR SITS BESIDE ITS LABEL, not under it',
+          caps.length === 3 && caps.every(function (c) {
+            return c.railL !== null && c.labR !== null && c.railL >= c.labR;
+          }),
+          JSON.stringify(caps.map(function (c) {
+            return 'label ends ' + c.labR + ', rail starts ' + c.railL; })));
+    check('  and only the TRACKS are ragged, which is the scale',
+          caps.length === 3 &&
+          caps.map(function (c) { return c.trackR; })
+            .filter(function (v, i, a) { return a.indexOf(v) === i; }).length > 1,
+          JSON.stringify(caps.map(function (c) { return c.trackR; })));
+    check('  and the track is thin, with the percentage out of it',
+          caps.length === 3 && caps.every(function (c) {
+            return c.h !== null && c.h <= 14 && !c.pctInBar; }),
+          JSON.stringify(caps.map(function (c) {
+            return c.h + (c.pctInBar ? ' (label inside)' : ''); })));
+
+    /*
       AND IT SAYS WHICH MONTH IS BUSIEST once there is anything to be
       busiest. Separated from the assertion above because the two are
       different claims and the empty year satisfies only one of them -

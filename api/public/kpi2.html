@@ -46,6 +46,17 @@
   screen - so a filtered table downloads filtered. See report.js.
 -->
 <script src="report.js"></script>
+<!--
+  dialog.js BEFORE shell.js, because shell.js now needs it.
+
+  The "choose a password" card moved into dialog.js so that the portal
+  - which has no shell.js and is where everybody lands - could show it
+  too. That made dialog.js a dependency of shell.js on every page, and
+  these four did not have it: the card would have thrown here while
+  working everywhere else, which is the hardest kind of broken to
+  notice because the pages that are checked are the ones that work.
+-->
+<script src="dialog.js"></script>
 <script src="shell.js"></script>
 <!--
   THE SIGN-IN SCREEN. One file for all eight pages - it finds the

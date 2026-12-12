@@ -721,108 +721,25 @@
    * anything that matters.
    */
   function mustChangeCard(boot) {
-    if (byId('shellMustChange')) return;
-
-    const wrap = document.createElement('div');
-    wrap.className = 'modal-backdrop';
-    wrap.id = 'shellMustChange';
-    wrap.innerHTML =
-      '<div class="modal is-info" role="dialog" aria-modal="true" ' +
-           'aria-labelledby="mcTitle">' +
-        '<div class="modal-head">' +
-          '<span class="modal-icon" aria-hidden="true">' +
-            '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" ' +
-                 'height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>' +
-            '</svg>' +
-          '</span>' +
-          '<div>' +
-            '<h2 id="mcTitle">Choose a password</h2>' +
-            '<p class="modal-sub">The one you just used was set for you.</p>' +
-          '</div>' +
-        '</div>' +
-        '<div class="modal-body">' +
-          '<p>It was chosen by somebody else and they still know it, so it ' +
-             'is only good for getting you this far. Pick one of your own ' +
-             'and it stops working.</p>' +
-          '<label class="mc-label" for="mcCurrent">The password you just used</label>' +
-          '<input class="mc-input" id="mcCurrent" type="password" ' +
-                 'autocomplete="current-password">' +
-          '<label class="mc-label" for="mcNext">A new password</label>' +
-          '<input class="mc-input" id="mcNext" type="password" ' +
-                 'autocomplete="new-password">' +
-          '<label class="mc-label" for="mcConfirm">The same one again</label>' +
-          '<input class="mc-input" id="mcConfirm" type="password" ' +
-                 'autocomplete="new-password">' +
-          '<p class="mc-why" id="mcWhy"></p>' +
-        '</div>' +
-        '<div class="modal-foot">' +
-          '<button class="btn btn-primary" id="mcGo">Set my password</button>' +
-        '</div>' +
-      '</div>';
-
-    document.body.appendChild(wrap);
-
     /*
-      THE HANDFUL OF RULES THIS CARD NEEDS. Styles.html has no card like it
-      - it is new, because the original's version is a whole view rather
-      than a dialog - so the rules come with it rather than being added to
-      a stylesheet that is a copy of somebody else's file.
+      THE CARD MOVED TO dialog.js, and this is the one line left.
+
+      It was written here, and shell.js is loaded by the dashboard pages
+      and NOT by the portal - the portal is its own shell. So for
+      everybody whose first screen is the portal, and that is everybody,
+      a reset password produced no card: they signed in on the word the
+      master read down the phone and were never asked to replace it.
+
+      dialog.js is loaded by both, so that is where it lives now. Kept
+      as a function here rather than deleted, because eight pages reach
+      it through easShell and renaming it on all of them buys nothing.
     */
-    if (!byId('shellMustChangeCss')) {
-      const css = document.createElement('style');
-      css.id = 'shellMustChangeCss';
-      css.textContent =
-        '#shellMustChange .mc-label { display: block; font-size: 12px;' +
-        ' color: var(--text-dim); margin: 14px 0 4px; }' +
-        '#shellMustChange .mc-input { width: 100%; padding: 9px 11px;' +
-        ' border: 1px solid var(--line); border-radius: 8px; font: inherit;' +
-        ' background: var(--card); color: var(--text); box-sizing: border-box; }' +
-        '#shellMustChange .mc-why { color: var(--red); font-size: 13px;' +
-        ' margin: 12px 0 0; min-height: 18px; }';
-      document.head.appendChild(css);
-    }
-
-    const why = byId('mcWhy');
-    const go = byId('mcGo');
-    byId('mcCurrent').focus();
-
-    async function save() {
-      const current = byId('mcCurrent').value;
-      const next = byId('mcNext').value;
-      const confirm = byId('mcConfirm').value;
-
-      why.textContent = '';
-      go.disabled = true;
-      try {
-        const res = await fetch('/api/password', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: 'Bearer ' + (boot.token || tokenFromStore())
-          },
-          body: JSON.stringify({ current: current, next: next,
-                                 confirm: confirm })
-        });
-        const data = await res.json().catch(function () { return null; });
-        if (!res.ok || !data || data.ok === false) {
-          throw new Error((data && data.error) ||
-                          ('the server answered ' + res.status));
-        }
-        wrap.remove();
-        say('Your password is set. The old one has stopped working.');
-      } catch (err) {
-        why.textContent = err.message;
-        go.disabled = false;
-      }
-    }
-
-    go.addEventListener('click', save);
-    ['mcCurrent', 'mcNext', 'mcConfirm'].forEach(function (id) {
-      byId(id).addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') { e.preventDefault(); save(); }
-      });
+    easDialog.mustChange({
+      token: boot.token || tokenFromStore(),
+      onDone: say
     });
   }
+
 
 
   /**

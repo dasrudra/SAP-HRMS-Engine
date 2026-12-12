@@ -19,8 +19,24 @@
 */
 
 :root {
+  /*
+    THE THREE SERIES COLOURS, CHECKED RATHER THAN CHOSEN BY EYE.
+
+    Run through a colour-vision validator: lightness band, chroma
+    floor, separation under deuteranopia and tritanopia, separation
+    for normal vision, and contrast against the surface.
+
+    The casual teal was #0f766e and FAILED the chroma floor - 0.086
+    against a floor of 0.1, which means it reads as grey rather than
+    as a colour, and a grey series in a chart of three is the one
+    nobody can name. #0d9488 is the nearest step that passes, so the
+    screen still looks like itself.
+
+    Worst adjacent pair is now casual against violet at deltaE 21.0
+    under deuteranopia, against a target of 8.
+  */
   --ty-el: #1d4ed8;   /* earned  - the brand blue, the biggest allowance */
-  --ty-cl: #0f766e;   /* casual  - teal, far enough from blue to read */
+  --ty-cl: #0d9488;   /* casual  - teal; #0f766e read as grey and failed */
   --ty-sl: #7c3aed;   /* sick    - violet */
   --ty-ct: #64748b;   /* the four counted types, deliberately quiet */
 }
@@ -81,34 +97,58 @@
    that allowance and the FILL is how much of it is gone. Two readings from
    one shape, and both are wanted: earned leave is the biggest pot and the
    emptiest, which a percentage alone would hide. */
-.lv-cap { margin-bottom: 15px; }
-.lv-cap:last-child { margin-bottom: 0; }
-/* The heading and the bar share one wrapper so the figure ends where the
-   bar ends; the wrapper carries the proportional width. */
-.lv-cap-in { min-width: 230px; max-width: 100%; }
-.lv-cap-h {
-  display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px;
+/*
+  THE WORDS IN A COLUMN, THE BARS ON A SCALE.
+
+  The heading used to be dragged to its own bar's width so each figure
+  ended where its bar ended - three lines of text stopping at three
+  different places, which reads as a rendering fault rather than as a
+  scale. The label is a fixed column now; only the track is
+  proportional, and a ragged right edge made of BARS is exactly what a
+  shared scale looks like.
+*/
+.lv-cap {
+  display: grid; grid-template-columns: minmax(170px, 230px) 1fr;
+  align-items: center; gap: 16px; margin-bottom: 13px;
 }
-.lv-cap-n { font-size: 12px; font-weight: 700; color: var(--navy-700); }
+.lv-cap:last-child { margin-bottom: 0; }
+.lv-cap-lab {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px;
+}
+.lv-cap-n {
+  font-size: 12px; font-weight: 700; color: var(--navy-700);
+  flex: 1 0 100%;
+}
 .lv-cap-v {
-  margin-left: auto; font-size: 11.5px; color: var(--text-dim);
+  font-size: 11.5px; color: var(--text-dim);
   font-variant-numeric: tabular-nums;
 }
-.lv-cap-v b { color: var(--text); font-size: 14px; }
-.lv-cap-t {
-  position: relative; height: 22px; border-radius: 5px;
-  background: var(--surface-2); border: 1px solid var(--border);
-  overflow: hidden; min-width: 128px;
-}
-.lv-cap-t > i { display: block; height: 100%; border-radius: 4px 0 0 4px; }
-.lv-cap-t > i.is-over { background: var(--red) !important; }
+.lv-cap-v b { color: var(--text); font-size: 15px; }
+/* the percentage, out of the bar and in with the other figures */
 .lv-cap-p {
-  position: absolute; top: 0; height: 100%; display: flex; align-items: center;
-  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
-  padding: 0 7px; white-space: nowrap;
+  font-size: 10.5px; font-weight: 600; color: var(--lv-warm-ink);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.lv-cap-p.is-in { color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, .32); }
-.lv-cap-p.is-out { color: var(--text-dim); }
+.lv-cap-p.is-over { color: var(--red); font-weight: 700; }
+.lv-cap-rail { min-width: 0; }
+/*
+  THIN. This was 22px of saturated fill behind a white label - a block,
+  which is what large saturated areas always read as. The track keeps
+  its border because it has to show where the pool ENDS, which is the
+  one thing the length is carrying.
+*/
+.lv-cap-t {
+  position: relative; height: 10px; border-radius: 5px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  overflow: hidden; min-width: 60px;
+}
+.lv-cap-t > i { display: block; height: 100%; border-radius: 5px; }
+.lv-cap-t > i.is-over { background: var(--red) !important; }
+
+@media (max-width: 640px) {
+  /* the label column stops being a column when there is no room for one */
+  .lv-cap { grid-template-columns: 1fr; gap: 5px; }
+}
 
 .lv-legend {
   display: flex; gap: 14px; flex-wrap: wrap; margin-top: 13px;
