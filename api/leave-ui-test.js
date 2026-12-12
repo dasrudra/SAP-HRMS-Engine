@@ -714,13 +714,59 @@ async function main() {
     console.log('  It opens on a year that can hold rows');
     // =====================================================================
     /*
-      IT OPENED ON 2026 ONCE - the current year, which is before the record
-      starts, has no rows, cannot have any, and is not in the year picker.
-      The screen looked broken on its first load.
+      THE YEAR IT OPENS ON IS THE YEAR WE ARE IN.
+
+      Two different faults, a year apart, and the fix for the first
+      caused the second.
+
+      It once opened on a year BEFORE the record began - no rows,
+      none possible, not even in the picker - so the screen looked
+      broken on its first load. That was fixed by clamping up to
+      FIRST_YEAR, which was 2027 while the record was still going to
+      start there.
+
+      Then HR's 2026 export went in and the clamp became the fault:
+      through the whole of 2026 the screen opened on an empty 2027
+      while the year holding the data sat one choice away. Picking it
+      worked and refreshing threw it away, which reads as the data
+      vanishing - which is how it was reported.
+
+      So: never before the record starts, AND the year we are actually
+      in whenever the record covers it. Both, because either one alone
+      is a fault that has already happened.
     */
+    const thisYear = new Date().getFullYear();
     check('THE YEAR IT OPENS ON IS NOT BEFORE THE RECORD STARTS',
           Number(s0.year) >= leave.FIRST_YEAR,
           s0.year + ' vs first year ' + leave.FIRST_YEAR);
+
+    /*
+      NO ESCAPE HATCH ON THIS ONE, AND THAT IS THE WHOLE POINT.
+
+      It was first written as "today is before the record starts, OR
+      the screen opened on today" - which reads as careful and is
+      useless: putting FIRST_YEAR back to 2027 makes the first half
+      true and the check passes while the bug is present, because the
+      bug IS that the record is said to start after today. The clause
+      meant to tolerate the one case was the clause that hid it.
+
+      So it is split in two and both halves must hold. The record has
+      to cover the year we are in - it does, HR's 2026 export is in it
+      - and the screen has to open there.
+
+      ONE THING THIS CANNOT SEE, said out loud rather than left for
+      somebody to assume otherwise: while FIRST_YEAR and the current
+      year are the same number, a default of "always FIRST_YEAR" and a
+      default of "today, but never before FIRST_YEAR" give the same
+      answer, so this cannot tell them apart. It will in January.
+    */
+    check('THE RECORD COVERS THE YEAR WE ARE IN',
+          leave.FIRST_YEAR <= thisYear,
+          'the record is said to start in ' + leave.FIRST_YEAR +
+          ', and we are in ' + thisYear);
+    check('  AND THE SCREEN OPENS ON THAT YEAR, not on the start of the record',
+          Number(s0.year) === thisYear,
+          'opened on ' + s0.year + ', today is in ' + thisYear);
     check('  and the picker is showing that same year',
           Number(s0.year) === year, s0.year + ' vs ' + year);
     check('  and the summary heading names it',
@@ -1215,6 +1261,38 @@ async function main() {
           });
       }, idx);
     };
+    /*
+      THE VARIETY IS PLANTED, NOT HOPED FOR.
+
+      This read whatever the screen happened to be showing, and the day
+      the screen started opening on the current year instead of the one
+      this suite writes into, every row held the same figure and the
+      check refused to pass - correctly, because a sort over identical
+      values is in order whatever the sorting does.
+
+      It would have been easy to delete the guard and let it go green.
+      The guard was right; the fixture was the thing missing. So two
+      people get two different totals in the year actually on screen,
+      and they are taken out again below.
+    */
+    const sortWho = (s0.panelPeople || []).length
+      ? s0.panelPeople : await page.evaluate(function () {
+          return Array.prototype.slice.call(
+            document.querySelectorAll('#lvFilter option'))
+            .map(function (o) { return o.value; });
+        });
+    const planted = [];
+    if (sortWho.length >= 2) {
+      for (const [who, qty] of [[sortWho[0], 6], [sortWho[1], 2]]) {
+        const made = await api(token, 'POST', '/api/leave/add', {
+          employeeId: who, dateFrom: s0.year + '-04-10', leaveType: 'CL',
+          qty: qty, status: 'Approved', remarks: MARK + ' sort' });
+        if (made.body && made.body.ok) planted.push(who);
+      }
+      await page.reload();
+      await page.waitForTimeout(1800);
+    }
+
     const down = await sortedBy('spent', 9);
     const spread = down.filter(function (v, i) { return down.indexOf(v) === i; });
     check('CLICKING A COLUMN SORTS BY IT, biggest first',
@@ -1234,6 +1312,23 @@ async function main() {
           })) === 'spent up');
     await page.click('#lvEvReset');
     await page.waitForTimeout(300);
+
+    /* the two planted above, taken out again */
+    if (planted.length) {
+      const mine = (await api(token, 'GET', '/api/leave/rows?year=' + s0.year))
+        .body.rows.filter(function (r) {
+          return String(r.remarks || '').indexOf(MARK + ' sort') !== -1; });
+      for (const r of mine) {
+        await api(token, 'POST', '/api/leave/delete', { id: r.id });
+      }
+      const left = (await api(token, 'GET', '/api/leave/rows?year=' + s0.year))
+        .body.rows.filter(function (r) {
+          return String(r.remarks || '').indexOf(MARK + ' sort') !== -1; });
+      check('  and the rows planted to sort on are gone again',
+            left.length === 0, left.length + ' left behind');
+      await page.reload();
+      await page.waitForTimeout(1800);
+    }
 
     /*
       AND SOMEBODY WHO HAS LEFT IS OUT OF IT UNTIL ASKED FOR.
@@ -1374,10 +1469,31 @@ async function main() {
     console.log('');
     console.log('  The panel follows the form, and can be pointed elsewhere');
     // =====================================================================
+    /*
+      PEOPLE THE PICKER ACTUALLY HOLDS, which is not the whole directory.
+
+      The form's picker leaves out anybody who joined AFTER the year on
+      screen - a 2027 joiner has no 2026 leave and should not be
+      offered for it. That was invisible while the screen always opened
+      on 2027; the day it started opening on the year we are in, this
+      asked for people the picker did not have and Playwright spent
+      thirty seconds retrying a selectOption before the run died.
+
+      So the list is read off the picker itself rather than off the
+      directory. If the two disagree it is the picker that decides what
+      can be clicked.
+    */
+    const onPicker = await page.evaluate(function () {
+      return Array.prototype.slice.call(
+        document.querySelectorAll('#lvEmp option'))
+        .map(function (o) { return o.value; })
+        .filter(function (v) { return v && v !== '*'; });
+    });
     const people = (await api(token, 'GET', '/api/leave/people')).body.people
-      .filter(function (p) { return p.active; });
+      .filter(function (p) { return p.active; })
+      .filter(function (p) { return onPicker.indexOf(p.employee_id) !== -1; });
     if (people.length < 2) {
-      console.log('  .. fewer than two active people on this directory');
+      console.log('  .. fewer than two people the form can be pointed at');
     } else {
       const a = people[0], b = people[1];
 
@@ -1866,6 +1982,133 @@ async function main() {
           plain.calls === 0 && /2027-01-01/.test(plain.out) &&
           /people in the file/.test(plain.out),
           plain.calls + ' calls: ' + plain.out.replace(/\s+/g, ' ').slice(0, 110));
+
+    // =====================================================================
+    console.log('');
+    console.log('  Changing the year');
+    // =====================================================================
+    /*
+      THE SCREEN SAYS IT IS BUSY WHILE IT IS OUT OF DATE.
+
+      Every figure here belongs to one year, so changing it repaints all
+      of them from a fetch. Without the dim, the screen sat showing LAST
+      year's numbers under the new year's heading until the reply landed
+      and then snapped - telling the truth about a year nobody had asked
+      about for as long as it took.
+
+      THE REPLY IS HELD BACK ON PURPOSE. The first version of this check
+      simply changed the year and looked: on a local server the fetch
+      had already finished, so it saw a settled screen and reported no
+      dim at all. It could not have told a working fade from a deleted
+      one. Holding boot for a moment is the only way the window exists
+      to be looked at.
+    */
+    const years = await page.evaluate(function () {
+      return Array.prototype.slice.call(
+        document.querySelectorAll('#lvYear option'))
+        .map(function (o) { return o.value; });
+    });
+    const other = years.filter(function (y) {
+      return Number(y) !== Number(s0.year); })[0];
+
+    if (!other) {
+      console.log('    - skipped: only one year in the picker');
+    } else {
+      await page.route('**/api/leave/boot*', async function (route) {
+        await new Promise(function (r) { setTimeout(r, 900); });
+        return route.continue();
+      });
+      const seeState = function () {
+        return page.evaluate(function () {
+          const card = document.querySelector('#view-leave .card');
+          return {
+            busy: document.getElementById('page')
+                    .classList.contains('is-swapping'),
+            opacity: Number(getComputedStyle(card).opacity),
+            clickable: getComputedStyle(card).pointerEvents !== 'none',
+            fresh: document.querySelectorAll('#view-leave .card.is-fresh').length
+          };
+        });
+      };
+
+      const settled = await seeState();
+      page.selectOption('#lvYear', other).catch(function () { /* awaited below */ });
+      await page.waitForTimeout(350);
+      const during = await seeState();
+
+      check('CHANGING THE YEAR DIMS THE FIGURES WHILE THEY ARE OUT OF DATE',
+            settled.opacity === 1 && during.busy &&
+            during.opacity < 0.7,
+            'settled ' + settled.opacity + ', mid-swap ' +
+            JSON.stringify(during));
+      check('  and nothing half-drawn can be clicked',
+            during.clickable === false, String(during.clickable));
+
+      /*
+        WAITED FOR, NOT TIMED. The settle class is on for half a second
+        and the first version of this looked a second and a half after
+        the swap began - by which point it had come and gone, and the
+        check reported "0 cards settling" against a feature that was
+        working. Timing a thing that is deliberately brief is how a
+        test ends up asserting its own stopwatch.
+      */
+      let settledIn = true;
+      /*
+        WAITED ON THE OPACITY, NOT ON THE CLASS.
+
+        Taking the class off starts a fade; it does not finish one. The
+        first version waited for the class and read the opacity the
+        instant it went, caught the transition a third of the way back,
+        and failed at 0.38 - on a screen that was in the middle of
+        doing exactly the right thing.
+
+        What a person sees is the figures being readable again, so that
+        is what is waited for.
+      */
+      await page.waitForFunction(function () {
+        const card = document.querySelector('#view-leave .card');
+        return !document.getElementById('page')
+                  .classList.contains('is-swapping') &&
+               Number(getComputedStyle(card).opacity) === 1;
+      }, null, { timeout: 20000 });
+      const back = await seeState();
+      check('  AND THEY COME BACK, rather than staying grey',
+            !back.busy && back.opacity === 1 && back.clickable,
+            JSON.stringify(back));
+
+      try {
+        await page.waitForFunction(function () {
+          return document.querySelectorAll('#view-leave .card.is-fresh')
+                   .length > 0;
+        }, null, { timeout: 3000 });
+      } catch (e) { settledIn = false; }
+      check('  and the rows settle in rather than appearing at once',
+            settledIn, 'no card was ever marked to settle');
+
+      check('  and the year that was picked is the year on screen',
+            (await page.inputValue('#lvYear')) === other,
+            (await page.inputValue('#lvYear')) + ' vs ' + other);
+
+      /*
+        AND IT CLEARS ITSELF. A card left carrying the settle class
+        never animates again, so the SECOND year change would be the
+        flat snap this whole section exists to remove - and every
+        check above would still pass.
+      */
+      let cleared = true;
+      try {
+        await page.waitForFunction(function () {
+          return document.querySelectorAll('#view-leave .card.is-fresh')
+                   .length === 0;
+        }, null, { timeout: 3000 });
+      } catch (e) { cleared = false; }
+      check('  and the settling is taken off again, so it can run next time',
+            cleared, 'the class was never removed');
+
+      await page.unroute('**/api/leave/boot*');
+      await page.selectOption('#lvYear', String(s0.year));
+      await page.waitForTimeout(1200);
+    }
 
     // =====================================================================
     console.log('');

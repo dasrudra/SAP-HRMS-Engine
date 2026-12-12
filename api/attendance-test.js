@@ -825,8 +825,25 @@ console.log('  The whole thing, over HTTP, against real rows');
      declines to draw them is one devtools tab from handing the lot
      over.
    */
-   const bootSee = await api('GET', '/api/leave/boot', null, seeTok);
-   const bootAll = await api('GET', '/api/leave/boot');
+   /*
+     ASKED FOR A YEAR THAT HOLDS SOMETHING, AND NOT THE DEFAULT.
+
+     boot opens on the year we are in. This suite writes into 2029, so
+     the default year came back empty for BOTH accounts and the check
+     compared nought rows against nought rows - which it refused, and
+     was right to: that comparison would pass just as well with the
+     guard deleted.
+
+     A row is planted here rather than relying on an earlier section
+     still having one, because the point of the check is the gap
+     between the two replies and there has to be something in the gap.
+   */
+   await api('POST', '/api/leave/add', {
+     employeeId: can.employee_id, dateFrom: '2029-02-14', leaveType: 'CL',
+     qty: 1, status: 'Approved', remarks: MARK + ' level' });
+
+   const bootSee = await api('GET', '/api/leave/boot?year=2029', null, seeTok);
+   const bootAll = await api('GET', '/api/leave/boot?year=2029');
    chk('AND THE LEDGER IS NOT IN WHAT THEY ARE SENT, not merely hidden',
        (bootSee.body.rows || []).length === 0 &&
        (bootAll.body.rows || []).length > 0,

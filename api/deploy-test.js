@@ -705,6 +705,64 @@ async function main() {
   check('NO FILE HERE OPENS AN ABSOLUTE PATH OUTSIDE THE PROJECT',
         strays.length === 0, strays.slice(0, 4).join('   '));
 
+
+  // =======================================================================
+  console.log('');
+  console.log('  Every table wears the same heading');
+  // =======================================================================
+  /*
+    ONE HEADING STYLE, DEFINED ONCE.
+
+    The Annual Leave ledger grew its own - a gradient and a warm rule
+    under it - while every other table in the system kept a flat
+    coloured strip. The same information wore two faces depending on
+    which screen you reached it from.
+
+    So the ledger's treatment moved into app.css and is every table's
+    now. Which only stays true if no page quietly defines its own
+    again, and the way that happens is somebody styling one screen
+    without knowing the shared rule exists.
+
+    SOURCE AND NOT A BROWSER, deliberately. The question is "does any
+    stylesheet redefine this", and that is a question about the files -
+    a browser check would need every page opened and signed into, and
+    would still only cover the tables that happened to be on screen.
+  */
+  const PUBLIC = path.join(__dirname, 'public');
+  const sheets = fs.readdirSync(PUBLIC)
+    .filter(function (f) { return /\.(css|html)$/.test(f); })
+    .filter(function (f) { return f !== 'app.css'; });
+
+  const owns = [];
+  sheets.forEach(function (f) {
+    const text = fs.readFileSync(path.join(PUBLIC, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    text.split('\n').forEach(function (line, i) {
+      /*
+        A rule whose selector ends in `thead th` and which sets a
+        background. :hover is allowed - it is a state on the shared
+        rule, not a replacement for it.
+      */
+      if (!/thead\s+th\b/.test(line)) return;
+      if (/:hover/.test(line)) return;
+      if (!/\bbackground\b/.test(line) && !/\{/.test(line)) return;
+      if (/\bbackground\s*:/.test(line)) {
+        owns.push(f + ':' + (i + 1) + '  ' + line.trim().slice(0, 56));
+      }
+    });
+  });
+  check('NO PAGE DEFINES ITS OWN TABLE HEADING - they all share app.css',
+        owns.length === 0, owns.slice(0, 4).join('   '));
+
+  /* and the shared one is the ledger's: a gradient, pale ink, a rule under */
+  const appCss = fs.readFileSync(path.join(PUBLIC, 'app.css'), 'utf8');
+  const headRule = (appCss.match(/\n\s*thead th \{[^}]*\}/) || [''])[0];
+  check('  and the shared one is the treatment that was asked for',
+        /linear-gradient/.test(headRule) &&
+        /border-bottom:\s*2px solid/.test(headRule) &&
+        /color:\s*#e8eef7/.test(headRule),
+        headRule.replace(/\s+/g, ' ').trim().slice(0, 120) || '(no rule found)');
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');

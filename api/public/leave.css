@@ -662,13 +662,13 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
    Scoped to #lvLedger, because the same base table is used by every other
    screen in the system and none of them asked for this.
 */
-#lvLedger thead th {
-  background: linear-gradient(180deg, #2f3d52, #26303f);
-  color: #e8eef7;
-  letter-spacing: .1em; font-size: 9.5px;
-  padding: 11px 16px;
-  border-bottom: 2px solid var(--lv-clip);
-}
+/*
+  The gradient, the pale ink and the warm rule under it moved to
+  app.css and are every table's heading now - this one was where they
+  were worked out. Nothing is left here, because repeating them would
+  be two places to change the next time and one of them would be
+  missed.
+*/
 #lvLedger tbody td {
   padding: 11px 16px;
   border-top: 1px solid var(--lv-warm-edge);
@@ -753,13 +753,11 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
    not.
    ========================================================================= */
 #lvEveryone { width: 100%; }
+/* Only what is this table's own: eleven columns want tighter padding,
+   and every one of them can be clicked to sort by. */
 #lvEveryone thead th {
-  background: linear-gradient(180deg, #2f3d52, #26303f);
-  color: #e8eef7;
-  letter-spacing: .08em; font-size: 9.5px;
   padding: 10px 12px;
-  border-bottom: 2px solid var(--lv-clip);
-  cursor: pointer; user-select: none; white-space: nowrap;
+  cursor: pointer; user-select: none;
 }
 #lvEveryone thead th:hover { background: linear-gradient(180deg, #3a4a62, #2f3b4d); }
 /* which column is doing the sorting, and which way */
@@ -793,3 +791,57 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
 #lvEveryone tr.lv-gone td { opacity: .55; }
 #lvEveryone thead th:nth-child(1) { width: 210px; }
 #lvEveryone thead th:nth-child(2) { width: 90px; }
+
+
+/* =========================================================================
+   CHANGING THE YEAR
+   =========================================================================
+   Every figure on this screen belongs to one year, so changing it
+   repaints all of them from a fetch that takes a moment. Without this
+   the screen sat showing last year's numbers under the new year's
+   heading until the reply landed, then snapped - telling the truth
+   about a year nobody had asked about for as long as it took.
+
+   The cards dim while they are out of date and come back when they are
+   right. The heading row and the year picker do NOT dim: they are what
+   was just changed, and greying out the control somebody is using
+   makes a page feel broken rather than busy.
+
+   SHORT, AND SLOWER COMING BACK THAN GOING OUT. Dimming is a reply to
+   a click and should be immediate; the return is the eye following
+   figures onto the screen and wants the extra moment. A long fade in
+   both directions is just a slow screen.
+   ========================================================================= */
+#view-leave .card {
+  transition: opacity .22s ease-out;
+}
+#page.is-swapping #view-leave .card {
+  opacity: .38;
+  transition: opacity .1s ease-in;
+  /* nothing in a half-drawn card should be clickable */
+  pointer-events: none;
+}
+
+/*
+  THE SAME FOR THE ROWS THEMSELVES, so a table that gains or loses
+  people does not jump. Keyed on the year, so it runs when the year
+  changes and not on every small repaint - a ledger that re-animates
+  each time somebody presses Undo is a ledger nobody can read.
+*/
+@keyframes lv-settle {
+  from { opacity: 0; transform: translateY(3px); }
+  to   { opacity: 1; transform: none; }
+}
+#view-leave .card.is-fresh tbody tr,
+#view-leave .card.is-fresh .lv-meter,
+#view-leave .card.is-fresh .lv-count {
+  animation: lv-settle .26s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #view-leave .card,
+  #page.is-swapping #view-leave .card { transition: none; }
+  #view-leave .card.is-fresh tbody tr,
+  #view-leave .card.is-fresh .lv-meter,
+  #view-leave .card.is-fresh .lv-count { animation: none; }
+}

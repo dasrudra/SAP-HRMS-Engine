@@ -2393,10 +2393,27 @@
     position: sticky; top: 0; z-index: 2;
   }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  /*
+    ONE HEADING STYLE FOR EVERY TABLE IN THE SYSTEM.
+
+    This was a flat --navy-700 everywhere, and the Annual Leave ledger
+    had grown its own: a slight gradient and a warm rule under it. That
+    one looked like something; the rest looked like a coloured strip.
+    Having two was worse than either - the same information wore two
+    faces depending on which screen you reached it from.
+
+    So the ledger's treatment is the treatment, here, for all of them.
+    The gradient is shallow on purpose: enough to lift the bar off a
+    white card, not so much that it reads as a button. The rule beneath
+    is the one piece of warmth on an otherwise cold bar, and it is what
+    makes the heading look deliberate rather than painted on.
+  */
   thead th {
-    background: var(--navy-700); color: #fff;
-    text-align: left; padding: 10px 16px; white-space: nowrap;
-    font-size: 10px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+    background: linear-gradient(180deg, #2f3d52, #26303f);
+    color: #e8eef7;
+    text-align: left; padding: 11px 16px; white-space: nowrap;
+    font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+    border-bottom: 2px solid var(--table-head-rule, #b4561f);
     position: sticky; top: 0; z-index: 1;
   }
   th.r, td.r { text-align: right; }

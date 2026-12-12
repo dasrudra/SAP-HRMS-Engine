@@ -1729,9 +1729,39 @@
     renderPanel();
   }
 
-  /** Re-reads everything after a write. One call, so the graph, the ledger
-      and the panel cannot be showing three different moments. */
+  /**
+   * Re-reads everything after a write, or after the year changes. One
+   * call, so the graph, the ledger and the panel cannot be showing
+   * three different moments.
+   *
+   * AND IT FADES, WHICH IS NOT DECORATION.
+   *
+   * Every figure on this screen belongs to one year. Changing the year
+   * repaints all of them from a fetch that takes a moment, and with no
+   * fade the screen simply sat there showing LAST year's numbers under
+   * the new year's heading until the reply landed, then snapped. For
+   * as long as that took, the screen was telling the truth about a
+   * year nobody had asked about.
+   *
+   * So the content dims while it is out of date and comes back when it
+   * is right again. The year picker and the headings stay at full
+   * strength - they are what was just changed, and dimming the control
+   * somebody is using makes the page feel broken rather than busy.
+   *
+   * The class goes on in a finally, so a failed fetch leaves a
+   * readable screen rather than a permanently grey one.
+   */
   async function refresh() {
+    const page = document.getElementById('page');
+    if (page) page.classList.add('is-swapping');
+    try {
+      await repaint();
+    } finally {
+      if (page) page.classList.remove('is-swapping');
+    }
+  }
+
+  async function repaint() {
     const boot = await get('/api/leave/boot?year=' + state.year);
     state.boot = boot;
     state.year = boot.year;
@@ -2272,7 +2302,36 @@
     state.look = '';
     await refresh();
     fillControls();
+    /*
+      THE ROWS SETTLE IN, and only when the YEAR changed - not on every
+      repaint. The ledger reloads after each Undo too, and a table that
+      re-animates every time somebody presses a button is a table
+      nobody can read.
+
+      Taken off after it has run so the next change can put it back; an
+      animation class left on an element never plays twice.
+    */
+    settle();
   });
+
+  function settle() {
+    const cards = document.querySelectorAll('#view-leave .card');
+    Array.prototype.forEach.call(cards, function (c) {
+      c.classList.remove('is-fresh');
+    });
+    /* read something off the layout, so the browser cannot batch the
+       remove and the add into no change at all */
+    void document.body.offsetWidth;
+    Array.prototype.forEach.call(cards, function (c) {
+      c.classList.add('is-fresh');
+    });
+    clearTimeout(settle.timer);
+    settle.timer = setTimeout(function () {
+      Array.prototype.forEach.call(cards, function (c) {
+        c.classList.remove('is-fresh');
+      });
+    }, 500);
+  }
 
   /*
     THE FORM'S EMPLOYEE DRAGS THE PANEL WITH IT. Changing who the row is

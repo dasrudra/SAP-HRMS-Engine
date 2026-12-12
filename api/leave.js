@@ -82,15 +82,25 @@ const LIMIT = { EL: 16, CL: 10, SL: 14 };
 */
 
 /*
-  THE RECORD STARTS HERE. "No 2026 data here. Will be maintained from
-  January 2027."
+  THE RECORD STARTS HERE, AND IT STARTS EARLIER THAN IT USED TO.
 
-  Which is why there is no carry-over and no opening balance: there is no
-  earlier year to carry anything from. The year picker offers this year
-  onwards, so that nobody records leave into 2024 by mistyping a date and
-  then cannot find it again.
+  This was 2027, on the rule written at the time: "No 2026 data here.
+  Will be maintained from January 2027." That stopped being true the
+  day HR's attendance export went in - January to November 2026 is
+  real, recorded, and December follows at the end of this month.
+
+  It was not only the picker's lower bound. The year a screen OPENS on
+  is max(this, the current year), so through the whole of 2026 the
+  Annual Leave screen opened on an empty 2027 while the year that
+  actually held the data sat one choice away. Picking 2026 worked and
+  refreshing threw it away again, which reads as the data vanishing.
+
+  Still the reason there is no carry-over and no opening balance: there
+  is no earlier year to carry anything from. And still a floor, so that
+  nobody records leave into 2024 by mistyping a date and then cannot
+  find it again.
 */
-const FIRST_YEAR = 2027;
+const FIRST_YEAR = 2026;
 
 /*
   THE SEVEN TYPES.
