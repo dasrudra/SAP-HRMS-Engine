@@ -4785,14 +4785,40 @@ const HOST = process.env.HOST || '0.0.0.0';
   });
   if (!broken.length) return;
 
+  const fsx = require('fs');
   const where = function (name) {
     try {
       const file = require.resolve('./' + (name === 'leaveStore'
         ? 'leave-store' : name));
-      const when = require('fs').statSync(file).mtime
+      const when = fsx.statSync(file).mtime
         .toISOString().replace('T', ' ').slice(0, 19);
       return file + '   (last written ' + when + ')';
     } catch (e) { return '(could not find the file)'; }
+  };
+
+  /*
+    AND THE ONE CAUSE THAT LOOKS LIKE NOTHING AT ALL.
+
+    require('./content') tries ./content as an EXACT filename before it
+    tries ./content.js. So a file called `content`, with no extension,
+    sitting beside content.js, is loaded instead of it - silently, and
+    for as long as it is there. Editing content.js then changes
+    nothing, grep finds the export in a file nobody is running, and
+    every reading of the code is correct about a file that is not
+    being used.
+
+    That is exactly what happened: an `api\content` dated a week
+    earlier, shadowing api\content.js, and six rounds spent on it.
+    Nothing in the system could see it, so the resolved path is
+    checked for its extension and the sentence says what to delete.
+  */
+  const shadowed = function (name) {
+    const base = name === 'leaveStore' ? 'leave-store' : name;
+    try {
+      const file = require.resolve('./' + base);
+      if (/\.(js|json|node)$/i.test(file)) return '';
+      return file;
+    } catch (e) { return ''; }
   };
 
   console.error('');
@@ -4812,11 +4838,30 @@ const HOST = process.env.HOST || '0.0.0.0';
     console.error('      ' + where(m));
   });
   console.error('');
-  console.error('  That file is older than the routes in server.js. Replace');
-  console.error('  it with the current one and restart. If it looks right,');
-  console.error('  the path above is the copy actually being run - which');
-  console.error('  may not be the one that was edited.');
-  console.error('');
+
+  /* the one cause that explains an edited file changing nothing */
+  const ghosts = Object.keys(seen)
+    .map(function (m) { return [m, shadowed(m)]; })
+    .filter(function (x) { return x[1]; });
+
+  if (ghosts.length) {
+    ghosts.forEach(function (g) {
+      console.error('  THERE IS A FILE WITH NO .js EXTENSION SHADOWING IT:');
+      console.error('      ' + g[1]);
+      console.error('');
+      console.error('  Node loads an exact filename before it tries .js, so');
+      console.error('  that file is being run and ' + g[0] + '.js is not.');
+      console.error('  DELETE it - the .js beside it is the real one:');
+      console.error('      del "' + g[1] + '"');
+      console.error('');
+    });
+  } else {
+    console.error('  That file is older than the routes in server.js. Replace');
+    console.error('  it with the current one and restart. If it looks right,');
+    console.error('  the path above is the copy actually being run - which');
+    console.error('  may not be the one that was edited.');
+    console.error('');
+  }
 })();
 
 app.listen(PORT, HOST, function () {

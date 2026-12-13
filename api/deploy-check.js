@@ -167,6 +167,39 @@ function checkBasics() {
 // The database
 // ===========================================================================
 async function checkDatabase() {
+  /*
+    IS ANY MODULE BEING SHADOWED BY A FILE WITH NO EXTENSION.
+
+    require('./content') tries ./content as an exact filename BEFORE
+    ./content.js. So a file called `content`, no extension, beside
+    content.js is the one that runs - silently, for as long as it is
+    there. Editing content.js then changes nothing and every reading
+    of the code is correct about a file nobody is running.
+
+    It happened: an api\content dated a week before its .js, and six
+    rounds went into an attachment bug whose whole cause was that one
+    extra file. It is a second to check and it is checked here too,
+    because this is the tool somebody runs when a thing will not work.
+  */
+  const ghosts = fs.readdirSync(__dirname)
+    .filter(function (f) { return f.indexOf('.') === -1; })
+    .filter(function (f) {
+      try { return fs.statSync(path.join(__dirname, f)).isFile(); }
+      catch (e) { return false; }
+    })
+    .filter(function (f) { return fs.existsSync(path.join(__dirname, f + '.js')); });
+
+  if (ghosts.length) {
+    stop(ghosts.length + ' file(s) with no extension are hiding a .js beside them: ' +
+         ghosts.join(', '),
+         ['Node loads an exact filename before it tries .js, so these are',
+          'what runs and the .js files next to them are ignored. Editing',
+          'the .js changes nothing at all. Delete them:'].concat(
+            ghosts.map(function (f) { return '    del "' + path.join(__dirname, f) + '"'; })));
+  } else {
+    ok('no stray file is hiding a .js module beside it');
+  }
+
   head('THE DATABASE');
 
   const where = (process.env.PGHOST || '127.0.0.1') + ':' +
