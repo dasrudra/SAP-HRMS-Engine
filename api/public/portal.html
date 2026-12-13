@@ -1512,7 +1512,19 @@
     let data = null;
     try { data = await res.json(); } catch (e) { /* not JSON */ }
     if (!res.ok || !data || data.ok === false) {
-      throw new Error((data && data.error) ||
+      /*
+        `message` AS WELL AS `error`, because the server writes both.
+
+        Routes that refuse something carefully answer { ok:false,
+        message: '...' } - the sentence is the whole point of them.
+        This read only `error`, so every one of those sentences was
+        thrown away and replaced with "the server answered 400", and
+        the person was told a number instead of what to do about it.
+
+        It showed up on attachments: the reply named the SQL file to
+        run and the dialog said "could not attach that file" instead.
+      */
+      throw new Error((data && (data.error || data.message)) ||
                       ('the server answered ' + res.status));
     }
     return data;

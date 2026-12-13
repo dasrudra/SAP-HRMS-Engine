@@ -195,10 +195,42 @@ async function checkDatabase() {
     count cannot say WHICH migration was missed, and "run them all again"
     is not advice anybody should act on against a live database.
   */
+  /*
+    THIS LIST STOPPED AT 23 AND SIX MIGRATIONS WENT BY.
+
+    The whole point of naming tables rather than counting them is to say
+    WHICH file was missed - and it only knew about three. So when
+    db/26-knowledge-file.sql was never run on the machine this checks,
+    this said "25 tables, and the three newest are all there" and meant
+    it: the three it knew about were there. Every attachment failed for
+    weeks and the one tool whose job is to catch exactly that reported
+    all clear.
+
+    Everything from 21 onwards is here now, and anything added after
+    this belongs here on the same day it is written.
+  */
   const needed = {
     'chat_image': 'db\\21-chat-image.sql',
     'app_setting': 'db\\22-settings.sql',
-    'team_photo': 'db\\23-team-photo.sql'
+    'team_photo': 'db\\23-team-photo.sql',
+    'leave_tx': 'db\\25-leave.sql',
+    'knowledge_file': 'db\\26-knowledge-file.sql',
+    'leave_file': 'db\\27-leave-file.sql'
+  };
+
+  /*
+    AND THE COLUMNS THAT ARRIVED WITHOUT A TABLE OF THEIR OWN, which a
+    table check cannot see at all. 24, 28 and 29 add columns to tables
+    that already existed, so skipping one of those files leaves a
+    database that looks complete and fails at the one feature it
+    carries.
+  */
+  const neededColumns = {
+    'learn.added_by': 'db\\24-learn-added.sql',
+    'account.leave_access': 'db\\25-leave.sql',
+    'leave_tx.file_id': 'db\\27-leave-file.sql',
+    'leave_tx.undone_at': 'db\\28-leave-undo.sql',
+    'account.leave_manage': 'db\\29-leave-manage.sql'
   };
   const have = (await db.query(
     `SELECT table_name FROM information_schema.tables
@@ -213,7 +245,61 @@ async function checkDatabase() {
           'each of these in order, F5 after each one:'].concat(
             missing.map(function (t) { return '    ' + needed[t]; })));
   } else {
-    ok(have.length + ' tables, and the three newest are all there');
+    ok(have.length + ' tables, and every migration\u2019s own table is there');
+  }
+
+  /* ---- and the columns the later migrations added ---- */
+  const cols = await db.query(
+    `SELECT table_name || '.' || column_name AS c
+       FROM information_schema.columns WHERE table_schema = 'public'`);
+  const haveCols = cols.map(function (r) { return r.c; });
+  const missingCols = Object.keys(neededColumns).filter(function (c) {
+    return haveCols.indexOf(c) === -1;
+  });
+  if (missingCols.length) {
+    stop(missingCols.length + ' column(s) are missing: ' + missingCols.join(', '),
+         ['In pgAdmin, signed in as postgres: Query Tool, Open File, pick',
+          'each of these in order, F5 after each one:'].concat(
+            missingCols.map(function (c) { return '    ' + neededColumns[c]; })));
+  } else {
+    ok('and every column the later migrations added');
+  }
+
+  /*
+    ---- CAN THE API ACCOUNT ACTUALLY WRITE TO THEM ----
+
+    A table can be there and still be unusable. This server connects as
+    tvl_api and the tables are created by postgres, so a migration run
+    without its GRANT leaves a table that exists, that postgres can read
+    in pgAdmin, and that the API cannot write a byte to. The failure
+    then arrives as a 500 from somewhere else entirely.
+
+    Asked rather than assumed, of the two stores that take uploads.
+  */
+  const writable = [];
+  for (const t of ['knowledge_file', 'leave_file']) {
+    if (have.indexOf(t) === -1) continue;
+    const may = await db.query(
+      `SELECT has_table_privilege($1, $2, 'INSERT') AS ins,
+              has_table_privilege($1, $2, 'SELECT') AS sel`,
+      [process.env.PGUSER || 'postgres', t]);
+    if (!may[0] || !may[0].ins || !may[0].sel) writable.push(t);
+  }
+  const asWho = process.env.PGUSER || 'postgres';
+  if (writable.length) {
+    stop(asWho + ' cannot write to: ' + writable.join(', '),
+         ['The table is there but this server may not use it, so every',
+          'upload fails with a message about something else. Run the',
+          'GRANT at the end of the matching db\\*.sql as postgres.']);
+  } else {
+    /*
+      THE ACCOUNT IS NAMED, because that is the whole of the question.
+      pgAdmin connects as postgres and the server connects as tvl_api,
+      so "the table is there" can be true in one window and useless in
+      the other - and a check that does not say whose permission it
+      asked about invites exactly that confusion.
+    */
+    ok('and ' + asWho + ' may write to the attachment stores');
   }
 
   // ---- is there anything in it ------------------------------------------

@@ -708,6 +708,72 @@ async function main() {
 
   // =======================================================================
   console.log('');
+  console.log('  Every migration is one deploy-check knows about');
+  // =======================================================================
+  /*
+    THE LIST WENT STALE AND NOBODY NOTICED FOR SIX MIGRATIONS.
+
+    deploy-check.js names the tables it expects rather than counting
+    them, so that it can say WHICH file was missed. It knew about three,
+    the last of them db/23-team-photo.sql, and 24 through 29 went by
+    without being added.
+
+    The cost was real: db/26-knowledge-file.sql had never been run on
+    the machine this checks, every Knowledge Share attachment failed,
+    and deploy-check reported "the three newest are all there" - which
+    was true of the three it knew about and worthless. Two rounds went
+    into hunting a cause that this tool existed to name.
+
+    So the list is checked against the migrations themselves. A new
+    db/NN-*.sql that creates a table or adds a column and is not
+    mentioned in deploy-check fails HERE, on the day it is written,
+    rather than on somebody's machine a month later.
+  */
+  const dbDir = path.join(__dirname, '..', 'db');
+  const migrations = fs.readdirSync(dbDir)
+    .filter(function (f) { return /^\d\d-.*\.sql$/.test(f); })
+    .filter(function (f) { return Number(f.slice(0, 2)) >= 21; });
+
+  /*
+    COMMENTS STRIPPED FIRST, and that is not tidiness.
+
+    The first version searched the whole file, and deploy-check.js
+    explains in prose WHY this list went stale - naming
+    db/26-knowledge-file.sql as the example. So the comment about the
+    file being missed satisfied the check that it was not missed.
+    Deleting the real entry changed nothing and this passed.
+
+    A check a comment can satisfy is a check about spelling.
+  */
+  const checkSrc = fs.readFileSync(
+    path.join(__dirname, 'deploy-check.js'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n').filter(function (l) { return !/^\s*\/\//.test(l); })
+    .join('\n');
+
+  /*
+    Only the files that put something NEW in the database are expected -
+    a migration that backfills rows or rewrites a view has nothing for a
+    schema check to look for.
+  */
+  const unmentioned = migrations.filter(function (f) {
+    const sql = fs.readFileSync(path.join(dbDir, f), 'utf8');
+    const makes = /CREATE TABLE/i.test(sql) || /ADD COLUMN/i.test(sql);
+    if (!makes) return false;
+    return checkSrc.indexOf(f) === -1;
+  });
+
+  check('EVERY MIGRATION THAT ADDS SOMETHING IS NAMED IN deploy-check.js',
+        unmentioned.length === 0,
+        unmentioned.length
+          ? 'not mentioned: ' + unmentioned.join(', ') +
+            ' - add the table or column each one creates to `needed` or ' +
+            '`neededColumns` there'
+          : migrations.length + ' migration(s) from 21 on, all named');
+
+
+  // =======================================================================
+  console.log('');
   console.log('  Every table wears the same heading');
   // =======================================================================
   /*

@@ -2522,7 +2522,40 @@ app.post('/api/knowledge/chunk', requireAuth, async function (req, res) {
     */
     res.status(out.ok ? 200 : 400).json(out);
   } catch (err) {
-    fail(res, err, 'could not attach that file');
+    /*
+      THIS ONE SAYS WHAT WENT WRONG, which fail() deliberately does not.
+
+      fail() sends a sentence and puts the real error in eas.log, and
+      that is right nearly everywhere: a stranger reading a 500 should
+      not be handed the database's internals.
+
+      It is wrong here, and it has cost two rounds to find out. Every
+      attachment failure on the machine this runs for came back as the
+      words "could not attach that file" - which describes the symptom
+      and names nothing - while the cause sat in a log file nobody was
+      reading at the moment they needed it. The first guess cost a day;
+      the second was wrong too.
+
+      So this route answers with the database's own words. It is an
+      internal tool on an office network, behind a sign-in, and the
+      person reading the message is the one who has to fix it. The
+      error still goes to the log as well.
+
+      Postgres names the two likely ones, so they are turned into
+      something to do rather than something to decode.
+    */
+    const code = err && err.code;
+    const say =
+      code === '42P01'
+        ? 'The attachments table is not there. Run ' +
+          'db/26-knowledge-file.sql against this database, as postgres.'
+      : code === '42501'
+        ? 'The API account may not write to the attachments table. Run ' +
+          'the GRANT at the end of db/26-knowledge-file.sql, as postgres.'
+      : 'The database refused it: ' + (err && err.message || 'no reason given') +
+        (code ? ' [' + code + ']' : '');
+    console.error('[api] could not attach that file:', err && err.stack || err);
+    res.status(500).json({ ok: false, message: say, code: code || null });
   }
 });
 
