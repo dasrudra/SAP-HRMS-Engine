@@ -504,6 +504,23 @@ async function checkReach() {
       ok('  or the number     http://' + n.address + ':' + PORT +
          '   (' + n.card + ')');
     });
+    /*
+      AND WHERE EACH OF THEM STOPS WORKING.
+
+      The name is resolved by NetBIOS, which does not cross between
+      sites: a colleague at another plant types the name, their own
+      network has never heard of it, and Chrome says
+      DNS_PROBE_FINISHED_NXDOMAIN - which reads like the server is down
+      when it is answering perfectly for everybody in this building.
+
+      That came in as "a user from Dhaka cannot connect", and the
+      answer is not a setting on this machine. It is said here because
+      this is the list people copy the address out of.
+    */
+    skip('the NAME resolves only on this plant\u2019s own network');
+    skip('somebody at another site needs the NUMBER, and the two sites must');
+    skip('be routed to each other - an IT question, not a setting here');
+    skip('a name that will not resolve reads as DNS_PROBE_FINISHED_NXDOMAIN');
   }
 
   const busy = await portBusy(PORT);

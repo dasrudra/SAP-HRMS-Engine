@@ -229,6 +229,7 @@ rem  buries the word that is actually being looked for.
 :good
 echo.
 echo   Running, and it has the leave routes.
+call :wiring
 echo.
 popd
 exit /b 0
@@ -323,6 +324,40 @@ rem  The end of the log, printed here rather than pointed at. Being told
 rem  where the answer is, on a machine you are about to walk away from, is
 rem  not the same as being given it.
 rem --------------------------------------------------------------------------
+rem ---------------------------------------------------------------------------
+rem  :wiring - did the server complain about itself on the way up
+rem ---------------------------------------------------------------------------
+rem  server.js checks, before it serves anything, that every function its
+rem  routes call is actually exported by the module they call it on. When one
+rem  is missing it prints the name, the file it loaded, and when that file
+rem  was last written.
+rem
+rem  It printed that into eas.log, which is where everything the task runs
+rem  goes - and nobody reads a log file at the moment they are standing at a
+rem  prompt wondering why one feature is broken. A diagnostic nobody sees is
+rem  not a diagnostic. So it is pulled out and shown HERE, where the person
+rem  who just restarted is already looking.
+rem
+rem  Nothing is printed when there is nothing wrong.
+rem ---------------------------------------------------------------------------
+:wiring
+if not exist "%LOG%" exit /b 0
+set "WIRED="
+for /f "usebackq delims=" %%L in (`powershell -NoProfile -Command ^
+  "$t=@(Get-Content '%LOG%' -Tail 400 -ErrorAction SilentlyContinue);" ^
+  "for($i=$t.Count-1;$i -ge 0;$i--){ if($t[$i] -match 'THIS COPY IS INCOMPLETE'){" ^
+  "$e=[Math]::Min($i+16,$t.Count-1); ($t[$i..$e] -join [char]10); break } }"`) do (
+  if not defined WIRED echo.
+  set "WIRED=1"
+  echo   %%L
+)
+if defined WIRED (
+  echo.
+  echo   Those lines are from this start. Until it is fixed, the screens
+  echo   that use those functions fail with a message about something else.
+)
+exit /b 0
+
 :tail
 if not exist "%LOG%" (
   echo   There is no api\eas.log yet, so the task never reached node.
