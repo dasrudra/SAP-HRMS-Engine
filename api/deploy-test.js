@@ -763,6 +763,42 @@ async function main() {
     return checkSrc.indexOf(f) === -1;
   });
 
+  /*
+    AND THE ATTACHMENT CHECK RUNS AND CLEANS UP AFTER ITSELF.
+
+    check-attachments.js exists because three guesses were made from
+    the words "could not attach that file" and all three were wrong.
+    It writes a share and an attachment and removes both, so a broken
+    version of it would either fail outright or leave rows behind -
+    and a diagnostic that leaves rows behind is worse than none,
+    because the next person finds them and starts investigating those.
+  */
+  /*
+    READ OFF THE SCRIPT'S OWN REPORT, not by querying the database -
+    this file deliberately has no db handle. The script writes a share
+    and an attachment and then checks the cascade took both away, and
+    says so in words; if it did not clean up, that line is missing and
+    this fails.
+  */
+  let ranOk = true, said = '';
+  try {
+    said = require('child_process')
+      .execSync('node check-attachments.js', { cwd: __dirname }).toString();
+  } catch (e) {
+    ranOk = false;
+    said = String((e.stdout || '') + (e.stderr || ''));
+  }
+  check('check-attachments.js RUNS AND PASSES on a healthy database',
+        ranOk && /Nothing here stops an attachment/.test(said),
+        said.replace(/\s+/g, ' ').slice(0, 220));
+  check('  and it writes a real attachment rather than only looking',
+        /AN ATTACHMENT CAN BE WRITTEN/.test(said) &&
+        /read back whole/.test(said),
+        said.replace(/\s+/g, ' ').slice(0, 160));
+  check('  and it takes what it made away again',
+        /took the attachment with it/.test(said),
+        said.replace(/\s+/g, ' ').slice(0, 160));
+
   check('EVERY MIGRATION THAT ADDS SOMETHING IS NAMED IN deploy-check.js',
         unmentioned.length === 0,
         unmentioned.length
