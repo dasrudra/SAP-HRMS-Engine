@@ -799,6 +799,68 @@ async function main() {
         /took the attachment with it/.test(said),
         said.replace(/\s+/g, ' ').slice(0, 160));
 
+  // =======================================================================
+  console.log('');
+  console.log('  Every route calls something that exists');
+  // =======================================================================
+  /*
+    THE BUG THAT COST FOUR ROUNDS.
+
+    server.js called content.addKnowledgeChunk(...). On the machine this
+    is for, content.js was an older copy that did not export it - so the
+    call was `undefined(...)`, which throws TypeError, which the route
+    caught and turned into "could not attach that file". Every Knowledge
+    Share attachment failed, and the message named a file rather than a
+    function.
+
+    Nothing could see it. The route is there, the function is there, the
+    table is there, the privileges are there - and the one line joining
+    them was missing. Three separate guesses were made from that
+    sentence and all three were wrong.
+
+    So: every `module.method(` in server.js is checked against what the
+    module actually exports. A method that is called and not exported
+    fails here, by name, in a second - which is the whole difference
+    between this and four days.
+  */
+  const serverSrc = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n').filter(function (l) { return !/^\s*\/\//.test(l); })
+    .join('\n');
+
+  /* the local modules server.js requires, as the names it calls them by */
+  const required = {};
+  const reqRe = /const\s+(\w+)\s*=\s*require\('\.\/([\w-]+)'\)/g;
+  let hit;
+  while ((hit = reqRe.exec(serverSrc)) !== null) {
+    required[hit[1]] = hit[2];
+  }
+
+  const absent = [];
+  Object.keys(required).forEach(function (asName) {
+    let mod;
+    try { mod = require('./' + required[asName]); }
+    catch (e) { absent.push(asName + ' - the module itself: ' + e.message); return; }
+    if (!mod || typeof mod !== 'object') return;
+
+    const callRe = new RegExp('\\b' + asName + '\\.(\\w+)\\s*\\(', 'g');
+    const called = {};
+    let c;
+    while ((c = callRe.exec(serverSrc)) !== null) called[c[1]] = true;
+
+    Object.keys(called).forEach(function (fn) {
+      if (typeof mod[fn] === 'undefined') {
+        absent.push(asName + '.' + fn + '()  - ' + required[asName] +
+                    '.js does not export it');
+      }
+    });
+  });
+
+  check('EVERY FUNCTION server.js CALLS ON A MODULE IS ACTUALLY EXPORTED',
+        absent.length === 0,
+        absent.length ? absent.slice(0, 5).join('   ')
+                      : Object.keys(required).length + ' module(s) checked');
+
   check('EVERY MIGRATION THAT ADDS SOMETHING IS NAMED IN deploy-check.js',
         unmentioned.length === 0,
         unmentioned.length
