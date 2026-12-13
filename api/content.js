@@ -746,6 +746,29 @@ async function addKnowledgeChunk(d, employeeId) {
     return { ok: false, message: 'That piece of "' + name + '" arrived empty.' };
   }
 
+  /*
+    IS THERE ANYWHERE TO PUT IT, asked before anything is attempted.
+
+    db/26-knowledge-file.sql creates the table these bytes go into, and
+    on a database where that file has not been run every attachment
+    fails - from the INSERT, as an exception, which the route turns
+    into the words "could not attach that file". That sentence is true
+    and useless: it describes the symptom of a setup step nobody did
+    and sends whoever reads it looking through the upload code.
+
+    It cost a long hunt to find, so it is named here. One cheap query
+    before the work, and the reply says which file to run.
+  */
+  const haveStore = await db.query(
+    "SELECT to_regclass('public.knowledge_file') IS NOT NULL AS ok");
+  if (!haveStore[0] || !haveStore[0].ok) {
+    return { ok: false,
+             message: 'There is nowhere to store attachments on this ' +
+                      'server yet. Run db/26-knowledge-file.sql against ' +
+                      'the database, then try again - the share itself ' +
+                      'is already saved.' };
+  }
+
   /* Derived from the upload id, so the pieces of one file find each other
      and two files being attached at once cannot collide. */
   const fileId = 'KF' + uploadId;
@@ -850,13 +873,27 @@ async function knowledgeFileBytes(fileId) {
  * unknown OR the caller is not the author, and the two are told apart
  * afterwards only to say something useful.
  */
-async function deleteKnowledge(employeeId, shareId) {
+/**
+ * Removes a share. The author, or the master.
+ *
+ * `isMaster` is passed in rather than looked up, because who may do this
+ * is a decision about the request and server.js is where the other ones
+ * like it are made. See the note on the route for why the master was
+ * added and why an admin was not.
+ */
+async function deleteKnowledge(employeeId, shareId, isMaster) {
   const id = String(shareId || '').trim();
   const me = String(employeeId || '');
 
-  const gone = await db.query(
-    'DELETE FROM knowledge WHERE share_id = $1 AND author_id = $2 RETURNING share_id',
-    [id, me]);
+  if (!id) return { ok: false, message: 'No share was named to remove.' };
+
+  const gone = isMaster
+    ? await db.query(
+        'DELETE FROM knowledge WHERE share_id = $1 RETURNING share_id',
+        [id])
+    : await db.query(
+        'DELETE FROM knowledge WHERE share_id = $1 AND author_id = $2 ' +
+        'RETURNING share_id', [id, me]);
   if (gone.length) return { ok: true };
 
   const exists = await db.query(

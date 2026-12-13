@@ -3315,6 +3315,254 @@ async function main() {
         knBad.body.ok === false && /needs a title/i.test(knBad.body.message || ''),
         JSON.stringify(knBad));
 
+  // ---- attaching a file, and what happens when there is nowhere to put it ----
+  /*
+    AN ATTACHMENT GOES IN AND COMES BACK OUT.
+
+    The dialog has had an Attachments field since the chunk route was
+    written, and nothing ever drove it end to end - so "it is offered"
+    was checked above and "it works" was not. On the machine this runs
+    for, every attachment failed.
+
+    The cause was not in the code at all: db/26-knowledge-file.sql had
+    never been run there, so the INSERT threw and the route turned the
+    exception into the words "could not attach that file" - true,
+    useless, and it cost a long hunt. Both halves are driven here: the
+    file stores when the table is there, and when it is not the reply
+    NAMES THE FILE TO RUN rather than describing the symptom.
+  */
+  const knShare = (await p.evaluate(async function () {
+    const res = await fetch('/api/knowledge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+      body: JSON.stringify({ title: 'TEST-PRT attach', body: 'with a file' })
+    });
+    return (await res.json()).share;
+  })) || {};
+
+  const sendChunk = function (shareId, name) {
+    return p.evaluate(async function (args) {
+      const bytes = new Uint8Array(3000);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+      let raw = '';
+      for (let i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+      const res = await fetch('/api/knowledge/chunk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json',
+                   Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+        body: JSON.stringify({
+          share_id: args.id, uploadId: 'Uprtuitest01', index: 0, total: 1,
+          size: bytes.length, name: args.name, mime: 'application/pdf',
+          data: btoa(raw)
+        })
+      });
+      return { status: res.status, body: await res.json() };
+    }, { id: shareId, name: name });
+  };
+
+  const attached = await sendChunk(knShare.id, 'prt-probe.pdf');
+  check('AN ATTACHMENT IS ACCEPTED AND STORED',
+        attached.status === 200 && attached.body.ok === true,
+        JSON.stringify(attached).slice(0, 180));
+  check('  and the bytes are in the database, whole',
+        (await db.query(
+          'SELECT octet_length(bytes) AS n, complete FROM knowledge_file ' +
+          ' WHERE share_id = $1', [knShare.id]))
+          .every(function (r) { return Number(r.n) === 3000 && r.complete; }),
+        JSON.stringify(await db.query(
+          'SELECT name, octet_length(bytes) AS n, complete FROM knowledge_file ' +
+          ' WHERE share_id = $1', [knShare.id])));
+
+  /*
+    AND WITH THE TABLE GONE, THE REPLY SAYS WHICH FILE TO RUN. Renamed
+    rather than dropped, and put straight back - the point is the
+    sentence, not the schema.
+  */
+  await db.query('ALTER TABLE knowledge_file RENAME TO knowledge_file_prt');
+  let noStore;
+  try {
+    noStore = await sendChunk(knShare.id, 'prt-probe-2.pdf');
+  } finally {
+    await db.query('ALTER TABLE knowledge_file_prt RENAME TO knowledge_file');
+  }
+  check('AND WITH NOWHERE TO STORE IT, THE REPLY NAMES THE FILE TO RUN',
+        noStore.body.ok === false &&
+        /26-knowledge-file\.sql/.test(noStore.body.message || ''),
+        JSON.stringify(noStore).slice(0, 220));
+
+  // ---- removing a share ----
+  /*
+    IT NEVER WORKED FROM THE PAGE AT ALL.
+
+    knDelete posts { share_id }, the route read `id`. So shareId
+    arrived empty, the DELETE matched nothing, and the screen said
+    "That share no longer exists" over a share that was still sitting
+    in the list. Reported as "if I delete it, it's not getting
+    deleted", which is exactly what it did.
+
+    Driven with the name the PAGE sends, because that is the one that
+    was wrong.
+  */
+  const delAs = function (shareId, token) {
+    return p.evaluate(async function (args) {
+      const res = await fetch('/api/knowledge/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json',
+                   Authorization: 'Bearer ' + args.token },
+        body: JSON.stringify({ share_id: args.id })
+      });
+      return { status: res.status, body: await res.json() };
+    }, { id: shareId, token: token });
+  };
+  const stillThere = async function (id) {
+    return (await db.query(
+      'SELECT count(*)::int AS n FROM knowledge WHERE share_id = $1', [id]))[0].n;
+  };
+
+  const ownGone = await delAs(knShare.id,
+    await p.evaluate(function () { return sessionStorage.getItem('easToken'); }));
+  check('THE AUTHOR CAN REMOVE THEIR OWN, with the field the page sends',
+        ownGone.body.ok === true && (await stillThere(knShare.id)) === 0,
+        JSON.stringify(ownGone.body) + ', rows left ' +
+        (await stillThere(knShare.id)));
+
+  /*
+    AND IT TAKES THE ATTACHMENT WITH IT, by the cascade in
+    db/26-knowledge-file.sql - a file left behind with no share is a
+    row nobody can reach and nobody can delete.
+  */
+  check('  and the attachment goes with it',
+        (await db.query(
+          'SELECT count(*)::int AS n FROM knowledge_file WHERE share_id = $1',
+          [knShare.id]))[0].n === 0);
+
+  /*
+    A COLLEAGUE STILL CANNOT, which is the half of the original rule
+    that was right and stays. THE MASTER CAN, which is the half that was
+    missing: somebody leaves or posts twice and the only person who
+    could tidy it was the one who can no longer sign in.
+  */
+  const theirs = (await db.query(
+    `INSERT INTO knowledge (share_id, title, body, tags, author, author_id)
+     VALUES ($1, 'TEST-PRT theirs', 'b', '[]'::jsonb, 'Someone', $2)
+     RETURNING share_id`,
+    ['KTESTPRT' + KN_ID, VIEWER_ID]))[0].share_id;
+
+  /*
+    AND A DELETE THAT NAMES NOTHING IS REFUSED IN WORDS. Without the
+    guard an empty id falls through to a DELETE that matches nothing
+    and then to "That share no longer exists" - which is true of a
+    share nobody asked about and tells the caller they got the id
+    wrong when they sent none.
+  */
+  const named = await delAs('', signToken(ADMIN_ID, 'ADMIN'));
+  check('A DELETE THAT NAMES NO SHARE IS REFUSED, and says that',
+        named.body.ok === false && /no share was named/i.test(named.body.message || ''),
+        JSON.stringify(named.body));
+
+  const byPeer = await delAs(theirs, signToken(ADMIN_ID, 'ADMIN'));
+  check('A COLLEAGUE CANNOT REMOVE SOMEBODY ELSE\'S - not even an admin',
+        byPeer.body.ok === false && (await stillThere(theirs)) === 1,
+        JSON.stringify(byPeer.body) + ', rows left ' + (await stillThere(theirs)));
+
+  /*
+    THE MASTER IS LOOKED UP RATHER THAN INVENTED. This file's own
+    fixtures are an admin and a viewer, and making a third would mean
+    a third account to sweep - the real one is already there and is
+    the account the rule is actually about.
+  */
+  const masterRow = (await db.query(
+    "SELECT employee_id FROM account WHERE role = 'MASTER' LIMIT 1"))[0];
+  if (!masterRow) {
+    check('BUT THE MASTER CAN, so a share can be tidied up after somebody goes',
+          false, '(no master account on this database to try it with)');
+  } else {
+    const byMaster = await delAs(theirs,
+      signToken(masterRow.employee_id, 'MASTER'));
+    check('BUT THE MASTER CAN, so a share can be tidied up after somebody goes',
+          byMaster.body.ok === true && (await stillThere(theirs)) === 0,
+          JSON.stringify(byMaster.body) + ', rows left ' +
+          (await stillThere(theirs)));
+  }
+
+  /*
+    AND THE BUTTON IS THERE TO PRESS.
+
+    The route allowing it and the page drawing it are two different
+    things, and the second is the one somebody actually uses: a master
+    who can delete by curl and not by clicking has not been given
+    anything. Driven on the page, on a share that is not theirs.
+  */
+  const seenByMaster = (await db.query(
+    `INSERT INTO knowledge (share_id, title, body, tags, author, author_id)
+     VALUES ($1, 'TEST-PRT seen', 'b', '[]'::jsonb, 'Someone Else', $2)
+     RETURNING share_id`,
+    ['KTESTPRTB' + KN_ID, VIEWER_ID]))[0].share_id;
+
+  if (masterRow) {
+    const mp = await context.newPage();
+    await mp.goto(PAGE);
+    await mp.evaluate(function (t) { sessionStorage.setItem('easToken', t); },
+                      signToken(masterRow.employee_id, 'MASTER'));
+    await mp.goto(PAGE);
+    await mp.waitForTimeout(1800);
+    await mp.evaluate(function () {
+      window.__portalScreen.showView('knowledge');
+    });
+    await mp.waitForTimeout(1400);
+    const opened = await mp.evaluate(function (id) {
+      const row = document.querySelector('.kn-item[data-id="' + id + '"]');
+      if (!row) return null;
+      row.click();
+      return true;
+    }, seenByMaster);
+    await mp.waitForTimeout(900);
+    const btn = await mp.evaluate(function () {
+      const d = document.getElementById('knDelete');
+      return d ? { hidden: d.hidden, label: d.textContent.trim() } : null;
+    });
+    check('AND THE MASTER SEES THE BUTTON ON A SHARE THAT IS NOT THEIRS',
+          opened === true && !!btn && btn.hidden === false,
+          JSON.stringify({ opened: opened, button: btn }));
+    check('  and it says so, so removing a colleague\'s is never a slip',
+          !!btn && /remove this/i.test(btn.label), btn ? btn.label : '-');
+    await mp.close();
+  }
+
+  /*
+    AND NOBODY ELSE SEES IT.
+
+    Only the other half of this was checked - that the master sees the
+    button - and telling EVERY account it may remove anything passed
+    just as well: the server would still refuse them, so nothing broke
+    except what a colleague is shown. A Remove button on somebody
+    else's note that answers "only the person who shared this can
+    remove it" is worse than no button, because it invites the press.
+
+    Driven on this file's own admin, who is deliberately not a master.
+  */
+  const ap = await context.newPage();
+  await ap.goto(PAGE);
+  await ap.evaluate(function (t) { sessionStorage.setItem('easToken', t); },
+                    signToken(ADMIN_ID, 'ADMIN'));
+  await ap.goto(PAGE);
+  await ap.waitForTimeout(1800);
+  await ap.evaluate(function () { window.__portalScreen.showView('knowledge'); });
+  await ap.waitForTimeout(1400);
+  const asAdmin = await ap.evaluate(function (id) {
+    const row = document.querySelector('.kn-item[data-id="' + id + '"]');
+    if (!row) return { opened: false };
+    row.click();
+    const d = document.getElementById('knDelete');
+    return { opened: true, hidden: d ? d.hidden : null };
+  }, seenByMaster);
+  check('AND AN ADMIN SEES NO REMOVE BUTTON ON SOMEBODY ELSE\'S',
+        asAdmin.opened === true && asAdmin.hidden === true,
+        JSON.stringify(asAdmin));
+  await ap.close();
+  await db.query('DELETE FROM knowledge WHERE share_id = $1', [seenByMaster]);
+
   await sweepShares();
   check('and nothing this file shared is left behind',
         (await db.query(

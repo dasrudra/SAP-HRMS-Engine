@@ -407,29 +407,61 @@ async function main() {
   console.log('  Removing a share');
   // =======================================================================
   /*
-    THE AUTHOR'S AND NOBODY ELSE'S, not even a master's. This is a page
-    people post half-finished thoughts to, and a note somebody else can
-    delete is a note people think twice about writing.
+    THE AUTHOR'S, AND THE MASTER'S. It used to be the author's and
+    nobody else's, a master included, and the reasoning was sound as
+    far as it went: this is a page people post half-finished thoughts
+    to, and a note a COLLEAGUE can delete is a note people think twice
+    about writing.
+
+    That still holds for colleagues and is still driven below. What it
+    did not cover is somebody leaving, or posting the same thing
+    twice, or attaching the wrong document - the only person who could
+    tidy it up was the one who could no longer sign in. The owner of
+    the system asked for the master to be able to, and the master
+    only: four admins deleting each other's notes would bring the
+    chilling effect straight back.
+
+    THE FIELD IS share_id, which is what the page sends. The route
+    read `id`, so nothing was ever deleted from the screen at all - it
+    said "That share no longer exists" over a share still sitting in
+    the list. Both names work now; this drives the page's.
   */
-  r = await call('POST', '/api/knowledge/delete', tOther, { id: share.id });
+  r = await call('POST', '/api/knowledge/delete', tOther,
+                 { share_id: share.id });
   check('A COLLEAGUE CANNOT REMOVE SOMEBODY ELSE\'S SHARE',
         r.body.ok === false, r.body.message);
-  r = await call('POST', '/api/knowledge/delete', tAdmin, { id: share.id });
-  check('nor can an ADMIN', r.body.ok === false, r.body.message);
-  r = await call('POST', '/api/knowledge/delete', tMaster, { id: share.id });
-  check('NOR CAN A MASTER - this is not about rank',
-        r.body.ok === false,
-        'a note a master can delete is a note people think twice about writing');
+  r = await call('POST', '/api/knowledge/delete', tAdmin,
+                 { share_id: share.id });
+  check('NOR CAN AN ADMIN - there are four of them, and that is the ' +
+        'chilling effect back',
+        r.body.ok === false, r.body.message);
 
   check('and it is still there',
         (await db.query('SELECT 1 FROM knowledge WHERE share_id = $1',
                         [share.id])).rows.length === 1);
 
-  r = await call('POST', '/api/knowledge/delete', tUser, { id: share.id });
+  r = await call('POST', '/api/knowledge/delete', tUser,
+                 { share_id: share.id });
   check('the author can', r.body.ok === true, r.body.message);
   check('and it is gone',
         (await db.query('SELECT 1 FROM knowledge WHERE share_id = $1',
                         [share.id])).rows.length === 0);
+
+  /*
+    AND THE MASTER CAN, on a share of its own so that proving it does
+    not take the author's case away from the checks above.
+  */
+  r = await call('POST', '/api/knowledge', tUser,
+                 { title: 'One for the master to tidy', body: 'left behind' });
+  const orphan = r.body.share;
+  r = await call('POST', '/api/knowledge/delete', tMaster,
+                 { share_id: orphan.id });
+  check('AND THE MASTER CAN REMOVE SOMEBODY ELSE\'S, which is what the ' +
+        'author leaving needs',
+        r.body.ok === true, r.body.message);
+  check('  and it really is gone, not just reported gone',
+        (await db.query('SELECT 1 FROM knowledge WHERE share_id = $1',
+                        [orphan.id])).rows.length === 0);
 
   r = await call('POST', '/api/knowledge/delete', tUser, { id: share.id });
   check('removing it twice says it is gone, not that it is not yours',

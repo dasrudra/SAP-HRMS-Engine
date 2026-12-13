@@ -792,7 +792,11 @@ console.log('  The whole thing, over HTTP, against real rows');
  const lvView = (await db.query(
    "SELECT a.employee_id FROM account a " +
    "  JOIN team t ON t.employee_id = a.employee_id " +
-   " WHERE a.employee_id <> $1 AND a.role <> 'MASTER' LIMIT 1",
+   " WHERE a.employee_id <> $1 AND a.role <> 'MASTER' " +
+   /* ordered, so the same person is chosen on every run - LIMIT 1 with
+      no ORDER BY picked a different one each time and made the check
+      below pass or fail depending on whose rows it landed on */
+   " ORDER BY a.employee_id LIMIT 1",
    [can.employee_id]))[0];
  if (!lvView) {
    console.log('    - skipped: no second account to try this with');
@@ -873,7 +877,7 @@ console.log('  The whole thing, over HTTP, against real rows');
         dateFrom: '2029-03-01', leaveType: 'EL', qty: 1, status: 'Approved' }],
      ['POST', '/api/leave/add', { employeeId: lvView.employee_id,
         dateFrom: '2029-03-01', leaveType: 'EL', qty: 1, status: 'Approved',
-        remarks: MARK }],
+        remarks: MARK + ' REFUSED' }],
      ['POST', '/api/leave/crosscheck', { text: DHEAD }],
      ['POST', '/api/leave/crosscheck/apply', { text: DHEAD }],
      ['POST', '/api/leave/undo', { id: 1 }],
@@ -886,10 +890,19 @@ console.log('  The whole thing, over HTTP, against real rows');
    chk('UPLOADING, RECORDING AND THE LEDGER ALL REFUSE THEM',
        open.length === 0, 'still open: ' + JSON.stringify(open));
 
-   /* and nothing of theirs was written on the way through */
+   /*
+     AND NOTHING OF THEIRS WAS WRITTEN ON THE WAY THROUGH.
+
+     Counted on the remark THESE attempts carry and nothing else. It
+     used to count every row of this suite's for that person, and
+     other sections write plenty - so whether it passed depended on
+     which account the unordered query above happened to pick. It
+     failed about one run in four, saying "11 row(s) got through" when
+     none had.
+   */
    const stray = (await api('GET', '/api/leave/rows?year=2029')).body.rows
      .filter(function (r) { return r.employee_id === lvView.employee_id &&
-                                   String(r.remarks).indexOf(MARK) !== -1; });
+                                   /REFUSED/.test(String(r.remarks)); });
    chk('  and none of those attempts wrote anything',
        stray.length === 0, stray.length + ' row(s) got through');
 

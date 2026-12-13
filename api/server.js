@@ -2473,6 +2473,13 @@ app.get('/api/knowledge', requireAuth, async function (req, res) {
   try {
     const data = await content.getKnowledge(req.user.employeeId);
     data.ok = true;
+    /*
+      WHETHER THIS ACCOUNT MAY REMOVE SOMEBODY ELSE'S, so the page can
+      decide whether to draw the button. The rule itself is enforced on
+      the delete route - this only says what is worth drawing, which is
+      the same division renderKnShare already works to.
+    */
+    data.canRemoveAny = String(req.user.role) === 'MASTER';
     res.json(data);
   } catch (err) {
     fail(res, err, 'could not read the shares');
@@ -2571,22 +2578,38 @@ app.post('/api/knowledge', requireAuth, async function (req, res) {
 
 
 // ---------------------------------------------------------------------------
-// POST /api/knowledge/delete - remove a share. THE AUTHOR ONLY.
+// POST /api/knowledge/delete - the author, or the master.
 // ---------------------------------------------------------------------------
 /*
-  requireAuth and no more, because the check is not about rank: it is the
-  author and nobody else, not even a master. Knowledge.gs decided that
-  deliberately - this is a page people post half-finished thoughts to, and
-  a note somebody else can delete is a note people think twice about
-  writing. The awkward case, a share whose author has left, is rare; the
-  chilling effect would be constant.
+  IT WAS THE AUTHOR AND NOBODY ELSE, NOT EVEN A MASTER, and Knowledge.gs
+  chose that deliberately: this is a page people post half-finished
+  thoughts to, and a note somebody else can delete is a note people
+  think twice about writing.
 
-  So requireMaster here would be the wrong guard, not a stricter one.
+  That reasoning is about PEERS and it still holds for them - nobody can
+  reach into a colleague's share. What it does not cover is the case the
+  owner of the system actually has: somebody leaves, or posts the same
+  thing twice, or attaches the wrong document, and the only person who
+  could tidy it up is the one who can no longer sign in. The awkward
+  case was called rare; it is not rare, it is just slow.
+
+  So the master is added and nobody else. Not "an admin" - there are
+  four of those and the chilling effect would be back - and not as a
+  rank check, because this is one named permission rather than a
+  ladder.
+
+  ROUTE READS share_id, which is what the page has always sent. It read
+  `id`, so shareId arrived empty, the delete matched nothing, and the
+  screen said "That share no longer exists" over a share that was still
+  there. Both names are accepted now rather than one being corrected,
+  because the wrong one is the one in the wild.
 */
 app.post('/api/knowledge/delete', requireAuth, async function (req, res) {
   try {
+    const b = req.body || {};
     const out = await content.deleteKnowledge(
-      req.user.employeeId, (req.body || {}).id);
+      req.user.employeeId, b.share_id || b.id,
+      String(req.user.role) === 'MASTER');
     res.status(out.ok ? 200 : 400).json(out);
   } catch (err) {
     fail(res, err, 'could not remove that share');

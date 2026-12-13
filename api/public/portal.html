@@ -6776,14 +6776,32 @@
 
     KN.openId = share ? share.id : '';
 
-    // REMOVE IS THE AUTHOR'S ALONE, an admin included. Everyone else gets
-    // Download and no Remove at all - hidden rather than disabled, because
-    // a greyed button says "there is something here you may not do" and
-    // the truth is simply that it is not their share. The server enforces
-    // the same rule; this only decides what is worth drawing.
+    /*
+      REMOVE IS THE AUTHOR'S, AND THE MASTER'S.
+
+      It was the author's alone, an admin included, and that is still
+      right for colleagues: a note somebody else can delete is a note
+      people think twice about writing. What it did not cover is
+      somebody leaving, or posting the same thing twice - the only
+      person who could tidy it was the one who could no longer sign
+      in.
+
+      So the master sees the button too, and nobody else does. Hidden
+      rather than disabled, because a greyed button says "there is
+      something here you may not do" and the truth for a colleague is
+      simply that it is not their share.
+
+      canRemoveAny comes from the server, which enforces the same rule
+      on the route. This only decides what is worth drawing.
+    */
     const mine = Boolean(share && KN.data && share.authorId &&
                          share.authorId === KN.data.me);
-    if (del) del.hidden = !mine;
+    const mayRemoveAny = Boolean(KN.data && KN.data.canRemoveAny);
+    if (del) {
+      del.hidden = !(share && (mine || mayRemoveAny));
+      /* said out loud, so removing a colleague's is never a slip */
+      del.textContent = (!mine && mayRemoveAny) ? 'Remove this' : 'Remove';
+    }
 
     const get = document.getElementById('knDownload');
     if (get) {
@@ -7535,8 +7553,25 @@
     bind('knDelete', 'click', function () {
       const share = knShareById(KN.openId);
       if (!share) return;
-      if (!window.confirm('Remove "' + share.title + '"? Its attachments go to ' +
-                          'the Drive bin.')) return;
+      /*
+        THE QUESTION NAMES WHOSE IT IS when it is not yours, because
+        removing a colleague's share is a different act from tidying up
+        your own and the confirmation is the only place that can say
+        so.
+
+        AND IT NO LONGER SAYS "the Drive bin". Nothing has gone to
+        Drive since db/26-knowledge-file.sql; the attachments are rows
+        in this database and the delete cascades to them, which is
+        gone for good rather than recoverable from a bin. Telling
+        somebody their file is retrievable when it is not is the one
+        kind of wrong a confirmation must never be.
+      */
+      const mineNow = Boolean(KN.data && share.authorId === KN.data.me);
+      const who = mineNow ? '' : ' It was shared by ' +
+                  (share.author || share.authorId) + '.';
+      if (!window.confirm('Remove "' + share.title + '"?' + who +
+                          ' Anything attached to it goes with it, and ' +
+                          'cannot be got back.')) return;
 
       post('/api/knowledge/delete', { share_id: share.id })
         .then(function () { KN.openId = ''; loadKnowledge(); })
