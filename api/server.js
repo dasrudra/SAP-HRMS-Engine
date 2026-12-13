@@ -4743,6 +4743,82 @@ function lanAddresses() {
 */
 const HOST = process.env.HOST || '0.0.0.0';
 
+/*
+  ---------------------------------------------------------------------------
+  DOES EVERY ROUTE HAVE THE FUNCTION IT CALLS - asked at startup, out loud
+  ---------------------------------------------------------------------------
+
+  content.addKnowledgeChunk is not a function. That one missing name cost
+  four rounds, because nothing said it: the route called undefined(...),
+  the TypeError was caught, and what reached the screen was "could not
+  attach that file". The route was right, the table was right, the
+  privileges were right, and the join between two files was missing.
+
+  A server that starts cleanly and then fails on one feature is the worst
+  shape this can take. So the question is asked once, here, before anything
+  is served - and the answer names the file, where it was loaded FROM, and
+  when it was last written.
+
+  That last part is the point. When a copy on disk and a copy being run
+  disagree, no amount of reading the code finds it; the path and the
+  timestamp do, in one line.
+*/
+(function checkWiring() {
+  const need = {
+    content: ['addKnowledgeChunk', 'knowledgeFileBytes', 'getKnowledge',
+              'createKnowledge', 'deleteKnowledge'],
+    leaveStore: ['add', 'rows', 'summary', 'people', 'undo', 'canManage',
+                 'applyCrosscheck', 'fileBytes'],
+    accounts: ['grantToEmployeeId', 'ensureAccountFor', 'resetPassword',
+               'mustChangeFor'],
+    attendance: ['parse', 'compare']
+  };
+  const mods = { content: content, leaveStore: leaveStore,
+                 accounts: accounts, attendance: attendance };
+
+  const broken = [];
+  Object.keys(need).forEach(function (name) {
+    const mod = mods[name];
+    need[name].forEach(function (fn) {
+      if (!mod || typeof mod[fn] !== 'function') broken.push(name + '.' + fn);
+    });
+  });
+  if (!broken.length) return;
+
+  const where = function (name) {
+    try {
+      const file = require.resolve('./' + (name === 'leaveStore'
+        ? 'leave-store' : name));
+      const when = require('fs').statSync(file).mtime
+        .toISOString().replace('T', ' ').slice(0, 19);
+      return file + '   (last written ' + when + ')';
+    } catch (e) { return '(could not find the file)'; }
+  };
+
+  console.error('');
+  console.error('  ========================================================');
+  console.error('   THIS COPY IS INCOMPLETE AND SOME SCREENS WILL FAIL');
+  console.error('  ========================================================');
+  console.error('');
+  console.error('  These are called by a route and are not there:');
+  broken.forEach(function (b) { console.error('      ' + b + '()'); });
+  console.error('');
+  const seen = {};
+  broken.forEach(function (b) {
+    const m = b.split('.')[0];
+    if (seen[m]) return;
+    seen[m] = true;
+    console.error('  ' + m + ' was loaded from');
+    console.error('      ' + where(m));
+  });
+  console.error('');
+  console.error('  That file is older than the routes in server.js. Replace');
+  console.error('  it with the current one and restart. If it looks right,');
+  console.error('  the path above is the copy actually being run - which');
+  console.error('  may not be the one that was edited.');
+  console.error('');
+})();
+
 app.listen(PORT, HOST, function () {
   const lan = lanAddresses();
   console.log('');
