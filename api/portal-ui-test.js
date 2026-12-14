@@ -3633,6 +3633,70 @@ async function main() {
         onPosting.length === 0,
         'downloads from one press of Share it: ' + JSON.stringify(onPosting));
 
+  /*
+    AND WHAT THE CARD SAYS WHERE A DOWNLOAD CAN BE REFUSED.
+
+    Chrome treats a download as insecure when the PAGE that starts it is
+    http, whatever the file is fetched through - so pressing Download it
+    on this system is met with "Insecure download blocked". The page
+    cannot tell: the anchor is clicked, the click succeeds, and no event
+    or promise ever says the file was refused. From the screen's side it
+    worked, which is exactly why this was reported as the content not
+    showing rather than as a download being stopped.
+
+    So the card says beforehand where the file went and which button
+    brings it back, and only where that can happen. isSecureContext is
+    FALSE over the machine name and TRUE on localhost, because Chrome
+    counts localhost as secure and does not block there.
+
+    Which is also why this is driven on a page of its own with the flag
+    forced: every other page in this file is on 127.0.0.1, where the
+    real value is true and the hint correctly never appears - so testing
+    it there could only ever have confirmed the quiet half.
+  */
+  const insecurePage = await context.newPage();
+  await insecurePage.addInitScript(function (t) {
+    sessionStorage.setItem('easToken', t);
+    Object.defineProperty(window, 'isSecureContext',
+      { get: function () { return false; }, configurable: true });
+  }, signToken(ADMIN_ID, 'ADMIN'));
+  await insecurePage.goto(BASE + '/portal.html');
+  await insecurePage.waitForLoadState('networkidle');
+  await insecurePage.evaluate(function () {
+    window.__portalScreen.showView('knowledge');
+  });
+  await insecurePage.waitForTimeout(800);
+  await insecurePage.evaluate(function (id) {
+    const row = document.querySelector('.kn-item[data-id="' + id + '"]');
+    if (row) row.click();
+  }, asPptx.share);
+  await insecurePage.waitForTimeout(1300);
+
+  const overHttp = await insecurePage.evaluate(function () {
+    const k = document.querySelector('.kn-noshow-keep');
+    return { secure: window.isSecureContext, card: !!document.querySelector('.kn-noshow'),
+             hint: !!k, text: k ? k.textContent : '' };
+  });
+  await insecurePage.close();
+
+  check('OVER http, THE CARD SAYS A BLOCKED DOWNLOAD IS NOT A LOST ONE',
+        overHttp.card === true && overHttp.hint === true &&
+        /Keep/.test(overHttp.text) && /Insecure download blocked/.test(overHttp.text),
+        JSON.stringify(overHttp).slice(0, 220));
+
+  /*
+    AND NOT ON localhost, where Chrome does not block and the sentence
+    would be about a problem the reader cannot have.
+  */
+  const onLocalhost = await p.evaluate(function () {
+    return { secure: window.isSecureContext,
+             card: !!document.querySelector('.kn-noshow'),
+             hint: !!document.querySelector('.kn-noshow-keep') };
+  });
+  check('  and NOT on localhost, where Chrome does not block',
+        onLocalhost.secure === true && onLocalhost.hint === false,
+        JSON.stringify(onLocalhost));
+
   // ---- removing a share ----
   /*
     IT NEVER WORKED FROM THE PAGE AT ALL.

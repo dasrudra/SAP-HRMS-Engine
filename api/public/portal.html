@@ -115,6 +115,17 @@
     max-width: 40ch; line-height: 1.5;
   }
   .kn-noshow-get { margin-top: 4px; }
+  /*
+    Quieter than the reason above it and narrower than the name: this is
+    a footnote about the browser, not about the file, and it must not
+    read as the card's message.
+  */
+  .kn-noshow-keep {
+    font-size: 11px; color: rgba(234, 241, 251, .48);
+    max-width: 44ch; line-height: 1.5; margin-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, .10); padding-top: 10px;
+  }
+  .kn-noshow-keep b { color: rgba(234, 241, 251, .72); font-weight: 600; }
 
   .kn-portal.is-soon { opacity: .5; cursor: not-allowed; }
   .kn-portal.is-soon:hover { transform: none; box-shadow: none; }
@@ -7139,6 +7150,43 @@
     plainly rather than apologetically: there is nothing wrong, a
     presentation simply is not a thing a browser draws.
   */
+  /*
+    WHY A DOWNLOAD FROM THIS PAGE CAN BE REFUSED, SAID ON THE PAGE.
+
+    Chrome treats a download as insecure when the page that STARTS it is
+    plain http - whatever the file is fetched through. This system is
+    http, so a download it begins can be stopped with "Insecure download
+    blocked", and the page is told nothing at all: the anchor is clicked,
+    the click succeeds, and no event, error or promise ever says the file
+    was refused. From the screen's side it simply worked.
+
+    So the only honest thing is to say beforehand where the file went and
+    which button brings it back. Chrome puts a Keep beside the blocked
+    download, and pressing it saves the file - the block is a warning
+    with an override, not a refusal.
+
+    Shown only where it can happen. isSecureContext is false on
+    http://tvl-eas-0004:3000 and TRUE on http://localhost:3000, because
+    Chrome counts localhost as secure and does not block there - so this
+    is exactly the set of people who may see a download stopped, and
+    nobody working on the machine itself is told about a problem they
+    cannot have.
+
+    The real fix is https, which needs a certificate and a name from the
+    IT team. Until then this is a press of Keep, once per file, or
+    Allow under Insecure content in that browser's settings for this
+    site, once per PC. deploy-check says the same thing beside the
+    address people copy out of it.
+  */
+  function knBlockedHint() {
+    if (window.isSecureContext) return '';
+    return '<div class="kn-noshow-keep">' +
+      'If Chrome says <b>Insecure download blocked</b>, press ' +
+      '<b>Keep</b> in the download bubble - this system runs on http, ' +
+      'so Chrome asks before saving.' +
+    '</div>';
+  }
+
   function knCardFor(file) {
     const what = {
       slide: 'a presentation', sheet: 'a spreadsheet',
@@ -7162,6 +7210,7 @@
       '</div>' +
       '<button class="lrn-btn is-primary kn-noshow-get" type="button" ' +
         'data-kn-save="' + escapeHtml(file.id) + '">Download it</button>' +
+      knBlockedHint() +
     '</div>';
   }
 

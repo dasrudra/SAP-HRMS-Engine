@@ -562,11 +562,10 @@ function checkSecrets() {
          ['A browser blocks an HTTPS page from calling an HTTP API outright,',
           'so these cannot reach this machine whatever CORS says:'].concat(
             secure.map(function (s) { return '    ' + s; }),
-            ['Nothing to fix while people use the address this system prints',
-             'on startup - those pages are http calling http. It matters the',
-             'day the Blogger site is meant to read from here, and the only',
-             'fix then is a certificate, which is a job for the IT team and',
-             'a real domain name.']));
+            ['It matters the day the Blogger site is meant to read from',
+             'here, and the only fix then is a certificate, which is a job',
+             'for the IT team and a real domain name.',
+             'See THE DOWNLOADS entry below for what http costs TODAY.']));
   }
 }
 
@@ -711,6 +710,32 @@ async function checkReach() {
     */
 
   }
+
+  /*
+    AND WHAT PLAIN http COSTS EVERY DAY, WHICH IS DOWNLOADS.
+
+    Chrome treats a download as insecure when the PAGE THAT STARTS IT is
+    http - however the file itself is fetched. So every attachment saved
+    from this system is met with "Insecure download blocked", and the
+    page is told nothing: the click succeeds, no error is raised, and
+    from the screen's side it simply worked. That is why this came in as
+    "the content isn't showing" rather than as a download problem.
+
+    Said as a WARN and not a STOP: the file is not lost. Chrome puts a
+    Keep beside it and pressing that saves it. It is a warning with an
+    override, not a refusal.
+  */
+  warn('this server is plain http, so Chrome warns before saving any ' +
+       'attachment',
+       ['"Insecure download blocked", with a Keep beside it - pressing Keep',
+        'saves the file. Nothing is lost, and the page cannot tell that it',
+        'happened, so the screens say so themselves.',
+        'To stop the prompt on one PC, in that Chrome:',
+        '    Settings > Privacy and security > Site settings >',
+        '    Insecure content > Allow > add  http://' +
+          require('os').hostname() + ':' + PORT,
+        'To stop it everywhere, this server needs https - a certificate',
+        'and a real name, which is a job for the IT team.']);
 
   const busy = await portBusy(PORT);
   if (busy) {
