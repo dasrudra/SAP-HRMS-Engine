@@ -3341,7 +3341,9 @@ async function main() {
     return (await res.json()).share;
   })) || {};
 
-  const sendChunk = function (shareId, name) {
+  let knUpload = 0;
+  const sendChunk = function (shareId, name, mime) {
+    knUpload += 1;
     return p.evaluate(async function (args) {
       const bytes = new Uint8Array(3000);
       for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
@@ -3352,13 +3354,15 @@ async function main() {
         headers: { 'Content-Type': 'application/json',
                    Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
         body: JSON.stringify({
-          share_id: args.id, uploadId: 'Uprtuitest01', index: 0, total: 1,
-          size: bytes.length, name: args.name, mime: 'application/pdf',
+          share_id: args.id, uploadId: args.upload, index: 0, total: 1,
+          size: bytes.length, name: args.name,
+          mime: args.mime || 'application/pdf',
           data: btoa(raw)
         })
       });
       return { status: res.status, body: await res.json() };
-    }, { id: shareId, name: name });
+    }, { id: shareId, name: name, mime: mime,
+         upload: 'Uprtuitest' + String(knUpload + 10) });
   };
 
   const attached = await sendChunk(knShare.id, 'prt-probe.pdf');
@@ -3390,6 +3394,244 @@ async function main() {
         noStore.body.ok === false &&
         /26-knowledge-file\.sql/.test(noStore.body.message || ''),
         JSON.stringify(noStore).slice(0, 220));
+
+  /*
+    ================= WHAT A STORED FILE IS SHOWN WITH =================
+
+    TWO SYMPTOMS, ONE CAUSE: a blank preview pane and "Insecure download
+    blocked" twice over, on opening a share with a .pptx on it.
+
+    knFrameHtml put EVERY stored file into an iframe. Chrome cannot draw
+    a presentation, so the frame reached for a download instead - one
+    nobody asked for, named with the blob's GUID - and then refused it
+    because this server is plain http. Hence a pane with nothing in it
+    and two blocked downloads, from a single press.
+
+    So: a kind the browser draws goes in a frame, and a kind it does not
+    gets a card with a button that asks for the download out loud.
+
+    AND THE SAME FAILURE BY A SECOND DOOR. A blob: URL is drawn, or
+    downloaded, purely on the Blob's own type - which comes from the
+    mime recorded at upload. learnKind falls back to the extension when
+    a browser reports a useless mime, so the KIND can be right while the
+    TYPE against it is wrong: a PDF stored as application/octet-stream
+    is a kind Chrome draws, in a frame it will not draw. knShowType
+    re-types those bytes from the extension before the frame sees them.
+
+    Driven in the browser, because every part of this is the browser's
+    decision and none of it can be read off the source.
+  */
+  const knShown = async function (title, name, mime) {
+    const share = (await p.evaluate(async function (t) {
+      const res = await fetch('/api/knowledge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json',
+                   Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+        body: JSON.stringify({ title: t, body: 'how it is shown' })
+      });
+      return (await res.json()).share;
+    }, title)) || {};
+
+    const put = await sendChunk(share.id, name, mime);
+    if (!put.body || put.body.ok !== true) {
+      return { failedToAttach: JSON.stringify(put).slice(0, 180) };
+    }
+
+    const downloads = [];
+    const note = function (d) { downloads.push(d.suggestedFilename()); };
+    p.on('download', note);
+
+    await p.evaluate(function () { window.__portalScreen.showView('knowledge'); });
+    await p.waitForTimeout(700);
+    await p.evaluate(function (id) {
+      const row = document.querySelector('.kn-item[data-id="' + id + '"]');
+      if (row) row.click();
+    }, share.id);
+    await p.waitForTimeout(1500);
+
+    const seen = await p.evaluate(async function () {
+      const f = document.querySelector('iframe.kn-frame');
+      let frameType = '';
+      if (f && String(f.src).indexOf('blob:') === 0) {
+        frameType = (await (await fetch(f.src)).blob()).type;
+      }
+      return {
+        frame: !!f,
+        frameType: frameType,
+        card: !!document.querySelector('.kn-noshow'),
+        button: !!document.querySelector('[data-kn-save]')
+      };
+    });
+
+    /* The button must start a download, and with the real name on it. */
+    let saved = [];
+    if (seen.button) {
+      downloads.length = 0;
+      await p.evaluate(function () {
+        const b = document.querySelector('[data-kn-save]');
+        if (b) b.click();
+      });
+      await p.waitForTimeout(1500);
+      saved = downloads.slice();
+      downloads.length = 0;
+    }
+
+    p.off('download', note);
+    seen.onOpening = downloads.slice();
+    seen.onPressing = saved;
+    seen.share = share.id;
+    return seen;
+  };
+
+  const asPptx = await knShown('TEST-PRT shown pptx', 'deck.pptx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+
+  check('A KIND NO BROWSER DRAWS GETS A CARD, NOT A FRAME',
+        asPptx.card === true && asPptx.frame === false,
+        JSON.stringify(asPptx).slice(0, 220));
+  check('  and OPENING IT STARTS NO DOWNLOAD - the bug that was reported',
+        Array.isArray(asPptx.onOpening) && asPptx.onOpening.length === 0,
+        'downloads on open: ' + JSON.stringify(asPptx.onOpening));
+  check('  and the card offers a button that asks out loud',
+        asPptx.button === true,
+        JSON.stringify(asPptx).slice(0, 220));
+  check('  and pressing THAT saves it, under its own name',
+        asPptx.onPressing && asPptx.onPressing.length === 1 &&
+        asPptx.onPressing[0] === 'deck.pptx',
+        'downloads on press: ' + JSON.stringify(asPptx.onPressing));
+
+  const asPdf = await knShown('TEST-PRT shown pdf', 'report.pdf',
+                              'application/pdf');
+  check('A KIND THE BROWSER DRAWS GOES IN A FRAME, AND NOT ON A CARD',
+        asPdf.frame === true && asPdf.card === false,
+        JSON.stringify(asPdf).slice(0, 220));
+  check('  and the frame is given bytes a browser will draw',
+        asPdf.frameType === 'application/pdf',
+        'frame blob type: ' + JSON.stringify(asPdf.frameType));
+
+  /*
+    THE SECOND DOOR. Served as octet-stream on purpose: this is what a
+    browser that reported a useless mime at upload leaves behind, and
+    the frame must still be handed something it will draw.
+  */
+  const asBadMime = await knShown('TEST-PRT shown pdf bad mime', 'report.pdf',
+                                  'application/octet-stream');
+  check('A PDF STORED UNDER A USELESS MIME IS STILL SHOWN, NOT DOWNLOADED',
+        asBadMime.frame === true && asBadMime.frameType === 'application/pdf',
+        JSON.stringify(asBadMime).slice(0, 220));
+  check('  and the SERVER really did serve it as octet-stream',
+        (await p.evaluate(async function (id) {
+          const res = await fetch('/api/knowledge/file?id=' +
+            encodeURIComponent(id),
+            { headers: { Authorization: 'Bearer ' +
+                         sessionStorage.getItem('easToken') } });
+          return res.headers.get('content-type');
+        }, (await db.query(
+          'SELECT file_id FROM knowledge_file WHERE share_id = $1 LIMIT 1',
+          [asBadMime.share]))[0].file_id)) === 'application/octet-stream',
+        'so the re-typing, not the server, is what makes it drawable');
+
+  /*
+    AND OPENING THE SCREEN AGAIN MUST NOT DOUBLE THE LISTENERS.
+
+    showView calls wireKnowledge every time this screen is opened, and
+    the delegated listeners are on `document`, so they accumulated: two
+    visits, two listeners, and one press of Download it saved the file
+    TWICE. That is how this was found - the download count, not the
+    source, because every other control on the screen is idempotent and
+    hid its own duplicate perfectly.
+
+    Three visits here rather than two, so that an off-by-one guard - one
+    that stops the second binding and not the third - fails as well.
+  */
+  await p.evaluate(function () { window.__portalScreen.showView('learnings'); });
+  await p.waitForTimeout(350);
+  await p.evaluate(function () { window.__portalScreen.showView('knowledge'); });
+  await p.waitForTimeout(500);
+  await p.evaluate(function () { window.__portalScreen.showView('learnings'); });
+  await p.waitForTimeout(350);
+  await p.evaluate(function () { window.__portalScreen.showView('knowledge'); });
+  await p.waitForTimeout(700);
+
+  const afterRevisits = [];
+  const countThem = function (d) { afterRevisits.push(d.suggestedFilename()); };
+  p.on('download', countThem);
+  await p.evaluate(function (id) {
+    const row = document.querySelector('.kn-item[data-id="' + id + '"]');
+    if (row) row.click();
+  }, asPptx.share);
+  await p.waitForTimeout(1400);
+  await p.evaluate(function () {
+    const b = document.querySelector('[data-kn-save]');
+    if (b) b.click();
+  });
+  await p.waitForTimeout(1600);
+  p.off('download', countThem);
+
+  check('OPENING THIS SCREEN AGAIN DOES NOT BIND A SECOND LISTENER',
+        afterRevisits.length === 1 && afterRevisits[0] === 'deck.pptx',
+        'after three visits, one press saved: ' + JSON.stringify(afterRevisits));
+
+  /*
+    AND THE PATH HE ACTUALLY TOOK, WHICH IS POSTING ONE.
+
+    It was reported as happening "while uploading", and that wording was
+    exact. knPost, on success, does:
+
+        knSheet(false); KN.openId = share.id; loadKnowledge();
+
+    so the sheet closes and the new share arrives on screen ALREADY
+    OPEN, preview and all. Nobody opened anything - one press of Share
+    it drew the frame, Chrome could not draw a .pptx, it reached for a
+    download, and plain http refused it. Twice.
+
+    So this drives the compose sheet rather than clicking a row: a real
+    file into the real input, a real press of the real button. Clicking
+    a row afterwards exercises a different branch and would have left
+    the reported one untested.
+  */
+  await p.evaluate(function () { window.__portalScreen.showView('knowledge'); });
+  await p.waitForTimeout(600);
+
+  const onPosting = [];
+  const watchPost = function (d) { onPosting.push(d.suggestedFilename()); };
+  p.on('download', watchPost);
+
+  await p.evaluate(function () { document.getElementById('knNew').click(); });
+  await p.waitForTimeout(400);
+  await p.fill('#knFTitle', 'TEST-PRT posted pptx');
+  await p.fill('#knFBody', 'posted with a presentation on it');
+  await p.setInputFiles('#knFFiles', {
+    name: 'posted-deck.pptx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    buffer: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]),
+                           Buffer.alloc(2000, 9)])
+  });
+  await p.waitForTimeout(400);
+  await p.evaluate(function () { document.getElementById('knPost').click(); });
+  await p.waitForTimeout(3500);
+  p.off('download', watchPost);
+
+  const postedOpen = await p.evaluate(function () {
+    return {
+      sheetShut: !(document.getElementById('knSheet') || {}).classList ||
+                 !document.getElementById('knSheet').classList.contains('is-open'),
+      openTitle: (document.getElementById('knTitle') || {}).textContent || '',
+      frame: !!document.querySelector('iframe.kn-frame'),
+      card: !!document.querySelector('.kn-noshow')
+    };
+  });
+
+  check('POSTING A SHARE REALLY DOES OPEN IT, so this path is the one ' +
+        'that was reported',
+        /TEST-PRT posted pptx/.test(postedOpen.openTitle),
+        JSON.stringify(posted).slice(0, 200));
+  check('  and it opens onto a card, not a frame it cannot draw',
+        postedOpen.card === true && postedOpen.frame === false,
+        JSON.stringify(posted).slice(0, 200));
+  check('  AND PRESSING SHARE IT STARTS NO DOWNLOAD - the report, exactly',
+        onPosting.length === 0,
+        'downloads from one press of Share it: ' + JSON.stringify(onPosting));
 
   // ---- removing a share ----
   /*

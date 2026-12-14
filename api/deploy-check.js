@@ -103,6 +103,78 @@ function portBusy(port) {
 }
 
 
+/*
+  IS THIS ADDRESS FIXED, OR DOES THE ROUTER LEND IT?
+
+  THE ONE LINK FOR EVERYBODY depends entirely on the answer. The machine
+  name cannot be that link - NetBIOS does not cross between sites, which
+  is the whole of the Dhaka problem. So the shared link has to be either
+  a DNS name somebody at IT creates, or this machine's number.
+
+  A number is only a durable link if it stays this machine's number. On
+  DHCP it does not: the router lends it for a few days and is free to
+  lend a different one after a reboot, and every bookmark then points at
+  whatever machine was handed it next. That is worse than a dead link.
+
+  So this reads the Windows setting rather than guessing from the
+  address, because 10.x and 192.168.x are used for both and the range
+  says nothing about who assigned it.
+
+  Returns a map of card name -> true (DHCP, lent) / false (static, fixed),
+  and {} where it cannot be read - on which nothing is claimed either way.
+*/
+function dhcpByCard() {
+  if (!WINDOWS) return {};
+  const out = {};
+  const text = sh('netsh', ['interface', 'ip', 'show', 'config']);
+  if (!text) return {};
+
+  let card = '';
+  String(text).split(/\r?\n/).forEach(function (line) {
+    const named = /Configuration for interface "([^"]+)"/.exec(line);
+    if (named) { card = named[1]; return; }
+    if (!card) return;
+    const dhcp = /DHCP enabled:\s*(Yes|No)/i.exec(line);
+    if (dhcp) out[card] = /yes/i.test(dhcp[1]);
+  });
+  return out;
+}
+
+/*
+  IS THIS PC ON A WINDOWS DOMAIN, AND WHAT IS ITS FULL NAME?
+
+  Worth asking before anybody raises a ticket. The short name
+  TVL-EAS-0004 is resolved by NetBIOS, which is why it dies at the site
+  boundary. But a domain-joined PC also has a FULL name - 
+  tvl-eas-0004.<domain> - and that one is in the domain's DNS, which IS
+  site-wide. Where that holds, the other plant can use the full name
+  today, the link is the same string everywhere, and nothing has to be
+  set up by anybody.
+
+  Reported and not assumed: plenty of machines are in a WORKGROUP, and
+  on those this is simply not available. Returns '' when there is no
+  domain, when Windows will not say, or when this is not Windows.
+*/
+function domainSuffix() {
+  if (!WINDOWS) return '';
+
+  /*
+    Set by Windows at sign-in on a domain-joined machine. deploy-check
+    runs in the person's own Administrator window, so it is there to be
+    read; the server itself runs as SYSTEM, where it may not be, which
+    is why this is asked here and not at startup.
+  */
+  const fromEnv = String(process.env.USERDNSDOMAIN || '').trim();
+  if (fromEnv) return fromEnv.toLowerCase();
+
+  /* And a second way to ask, for the case where it is not set. */
+  const said = sh('powershell', ['-NoProfile', '-Command',
+    '(Get-CimInstance Win32_ComputerSystem).Domain']);
+  const domain = String(said || '').trim().toLowerCase();
+  if (!domain || domain === 'workgroup' || domain.indexOf('.') === -1) return '';
+  return domain;
+}
+
 function lanAddresses() {
   const cards = require('os').networkInterfaces();
   const out = [];
@@ -532,11 +604,98 @@ async function checkReach() {
       set up. So the name is the address to circulate and the number is
       the fallback for anything that cannot resolve it.
     */
-    ok('  share this        http://' + require('os').hostname() + ':' + PORT);
+    /*
+      ONE LINK FOR EVERY SITE, which is what was actually asked for:
+      Dhaka should not be given a different address from this plant.
+
+      The number is that link, because it is the only one of the two
+      that does not depend on being on this network to resolve. The
+      name is printed after it, for this building, and marked as such.
+    */
+    const dhcp = dhcpByCard();
     lan.forEach(function (n) {
-      ok('  or the number     http://' + n.address + ':' + PORT +
+      ok('  GIVE EVERYBODY      http://' + n.address + ':' + PORT +
          '   (' + n.card + ')');
     });
+    ok('  this plant only     http://' + require('os').hostname() + ':' + PORT);
+
+    /*
+      AND THE ONE THAT MIGHT MAKE ALL OF THIS UNNECESSARY.
+
+      Printed above the DHCP warning deliberately: where a domain name
+      exists it is the better link than the number, because the domain's
+      DNS follows the machine when its address changes, which is exactly
+      what the warning below is about.
+    */
+    const dom = domainSuffix();
+    if (dom) {
+      ok('  TRY THIS FIRST     http://' +
+         require('os').hostname().toLowerCase() + '.' + dom + ':' + PORT);
+      skip('that full name is in the domain\u2019s DNS, which unlike');
+      skip('NetBIOS does reach other sites - if it opens at the other');
+      skip('plant, that is the one link for everybody and nothing');
+      skip('needs setting up');
+    } else if (WINDOWS) {
+      skip('this PC is not on a Windows domain, so it has no full name');
+      skip('that other sites could resolve - hence the number above');
+    }
+
+    /*
+      AND WHETHER THAT LINK WILL STILL BE RIGHT NEXT WEEK.
+
+      Said as a STOP and not a note, because a lent address that
+      everybody has bookmarked is a failure that arrives later, without
+      a cause anybody can see, and lands as "the system is down".
+    */
+    const lent = lan.filter(function (n) { return dhcp[n.card] === true; });
+    const fixed = lan.filter(function (n) { return dhcp[n.card] === false; });
+
+    if (fixed.length) {
+      ok('  ' + fixed[0].address + ' is set on this machine, so it stays ' +
+         'this machine\u2019s');
+    }
+    if (lent.length) {
+      stop('THE ADDRESS ABOVE IS LENT BY THE ROUTER, so the link people ' +
+           'bookmark will break',
+           ['DHCP is on for ' + lent.map(function (n) { return n.card; })
+              .join(' and ') + '. The router may hand this PC a different',
+            'number after a reboot, and every bookmark then points at ' +
+              'another machine.',
+            'Ask IT for ONE of these, and nothing on this PC has to change:',
+            '    a DHCP reservation for ' + lent[0].address + ' on ' +
+              require('os').hostname(),
+            '    or a DNS name, e.g. tvl-eas, pointing at ' + lent[0].address]);
+    }
+    if (!lent.length && !fixed.length) {
+      skip('whether that address is fixed or lent: Windows did not say');
+    }
+
+    /*
+      WHY THE NAME IS NOT THE LINK TO CIRCULATE.
+
+      This came in as "a user from Dhaka cannot connect", and then as
+      "they should use the same link as ours". Both have the same cause
+      and the same answer, and it is said here because this is the list
+      people copy an address out of.
+    */
+    skip('the NAME is resolved by NetBIOS, which does not cross between');
+    skip('sites - at another plant it reads DNS_PROBE_FINISHED_NXDOMAIN,');
+    skip('which looks like this server is down while it is answering fine');
+    skip('the NUMBER is the same link everywhere, IF the two sites are');
+    skip('routed to each other. In PowerShell at the OTHER site:');
+    skip('    Test-NetConnection ' +
+         (lan[0] ? lan[0].address : 'this-machine') + ' -Port ' + PORT);
+    /*
+      AND NOT ping, WHICH ANSWERS A DIFFERENT QUESTION.
+
+      Plenty of company networks drop ICMP while routing TCP perfectly
+      well, so a ping that times out says nothing about whether this
+      server is reachable - and sends somebody off hunting a routing
+      fault that is not there. Test-NetConnection opens the actual port.
+    */
+    skip('TcpTestSucceeded False there is an IT routing job, not a');
+    skip('setting on this machine. ping is no use - it tests ICMP, which');
+    skip('many company networks drop while routing this port fine');
     /*
       AND WHERE EACH OF THEM STOPS WORKING.
 
@@ -550,10 +709,7 @@ async function checkReach() {
       answer is not a setting on this machine. It is said here because
       this is the list people copy the address out of.
     */
-    skip('the NAME resolves only on this plant\u2019s own network');
-    skip('somebody at another site needs the NUMBER, and the two sites must');
-    skip('be routed to each other - an IT question, not a setting here');
-    skip('a name that will not resolve reads as DNS_PROBE_FINISHED_NXDOMAIN');
+
   }
 
   const busy = await portBusy(PORT);

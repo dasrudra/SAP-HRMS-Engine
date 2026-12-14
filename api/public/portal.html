@@ -93,6 +93,29 @@
   .portal-tab.is-soon:hover { background: none; }
 
   /* The same treatment for anything else that is not here yet. */
+  /*
+    THE CARD FOR A FILE NO BROWSER DRAWS. It sits where the frame
+    would, the same size, so stepping between a PDF and a presentation
+    does not make the panel jump.
+  */
+  .kn-noshow {
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 10px; text-align: center;
+    min-height: 320px; padding: 28px 24px;
+    background: rgba(255, 255, 255, .04);
+    border-radius: 0 0 12px 12px;
+  }
+  .kn-noshow-mark { color: rgba(255, 255, 255, .45); }
+  .kn-noshow-name {
+    font-size: 14px; font-weight: 700; color: #eaf1fb;
+    word-break: break-word; max-width: 34ch;
+  }
+  .kn-noshow-why {
+    font-size: 12px; color: rgba(234, 241, 251, .62);
+    max-width: 40ch; line-height: 1.5;
+  }
+  .kn-noshow-get { margin-top: 4px; }
+
   .kn-portal.is-soon { opacity: .5; cursor: not-allowed; }
   .kn-portal.is-soon:hover { transform: none; box-shadow: none; }
 
@@ -6649,6 +6672,7 @@
   // never mistaken for an approved document.
 
   const KN = { data: null, openId: '', fileAt: 0, picked: [], busy: false,
+    wired: false,
     /*
       The share this dialog has ALREADY created, when a first attempt
       saved the words and then lost an attachment. A second press of the
@@ -6915,17 +6939,74 @@
   */
   const KN_BLOB = {};
 
-  async function knBlobFor(fileId) {
+  /*
+    WHAT TYPE THE BLOB MUST CARRY TO BE DISPLAYED.
+
+    A blob: URL in a frame is drawn, or downloaded, purely on the Blob's
+    own type - the Content-Type on the fetch that built it, which is the
+    mime stored at upload. So a PDF stored as application/octet-stream
+    goes into a frame that Chrome will not draw, and the frame reaches
+    for a download instead. Over http that download is then blocked, and
+    the pane is left blank. That is the same failure as the presentation,
+    arriving by a different door: there the kind was undrawable, here the
+    kind is fine and the type recorded against it is not.
+
+    learnKind already falls back to the extension when a browser reports
+    a useless mime, which is why the kind can be right while the type is
+    wrong. This closes the gap by the same route: trust a type that is
+    already displayable, and otherwise take one from the extension.
+
+    Returns '' when the stored type needs no help, so the normal case
+    costs nothing and the server stays the single source of truth.
+  */
+  const KN_SHOW_TYPE = {
+    pdf: 'application/pdf',
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+    gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
+    svg: 'image/svg+xml',
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+    m4v: 'video/mp4', ogv: 'video/ogg',
+    mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg',
+    txt: 'text/plain', csv: 'text/plain', log: 'text/plain'
+  };
+
+  function knShowType(file) {
+    const mime = String((file && file.mime) || '').toLowerCase().trim();
+    if (mime === 'application/pdf' ||
+        mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0 ||
+        mime.indexOf('audio/') === 0 || mime.indexOf('text/') === 0) return '';
+
+    const ext = (/\.([A-Za-z0-9]{1,5})$/.exec(String((file && file.name) || '')) ||
+                 ['', ''])[1].toLowerCase();
+    return KN_SHOW_TYPE[ext] || '';
+  }
+
+  /*
+    `showAs` re-types the bytes that came back. The cache is keyed on it
+    as well as the id, because the same file is fetched both to be shown
+    and to be saved, and the first of those to run would otherwise decide
+    the type for the other. A download is unharmed by either type - the
+    anchor carries the real filename - so the only thing this protects is
+    the frame, which is the only thing that cares.
+  */
+  async function knBlobFor(fileId, showAs) {
     const id = String(fileId || '');
     if (!id) return '';
-    if (KN_BLOB[id]) return KN_BLOB[id];
+    const as = String(showAs || '');
+    const key = id + '|' + as;
+    if (KN_BLOB[key]) return KN_BLOB[key];
 
     const res = await fetch('/api/knowledge/file?id=' + encodeURIComponent(id),
       { headers: { Authorization: 'Bearer ' + state.token } });
     if (!res.ok) throw new Error('that attachment could not be opened');
 
-    KN_BLOB[id] = URL.createObjectURL(await res.blob());
-    return KN_BLOB[id];
+    let blob = await res.blob();
+    if (as && String(blob.type || '').toLowerCase() !== as) {
+      blob = new Blob([await blob.arrayBuffer()], { type: as });
+    }
+
+    KN_BLOB[key] = URL.createObjectURL(blob);
+    return KN_BLOB[key];
   }
 
   /**
@@ -6940,8 +7021,10 @@
     const frames = (root || document).querySelectorAll('[data-kn-src]');
     frames.forEach(function (frame) {
       const id = frame.getAttribute('data-kn-src');
+      const as = frame.getAttribute('data-kn-as') || '';
       frame.removeAttribute('data-kn-src');
-      knBlobFor(id).then(function (url) {
+      frame.removeAttribute('data-kn-as');
+      knBlobFor(id, as).then(function (url) {
         frame.src = url;
       }).catch(function (err) {
         const bar = frame.parentNode &&
@@ -7004,13 +7087,81 @@
         work here - knFillFrames fetches the file and sets a blob: URL as
         soon as the markup is in the page. data-kn-src is how it finds it.
       */
-      (file.store === 'db'
-        ? '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
-          'data-kn-src="' + escapeHtml(file.id) + '" ' +
-          'referrerpolicy="no-referrer" allow="autoplay"></iframe>'
-        : '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
-          'src="' + escapeHtml(file.preview) + '" ' +
-          'referrerpolicy="no-referrer" allow="autoplay"></iframe>') +
+      /*
+        ONLY WHAT A BROWSER CAN ACTUALLY DRAW GOES IN A FRAME.
+
+        Every stored file went into an iframe, whatever it was. A
+        browser cannot render a .pptx - handed one, Chrome treats the
+        frame as a download instead, so opening a share silently
+        started downloading its attachment, and because this page is
+        http it then refused its own download: "Insecure download
+        blocked", twice, with GUIDs for names. Behind the dialog the
+        frame sat empty and white.
+
+        One cause, both symptoms. So the frame is for the kinds a
+        browser displays - PDF, images, video, audio, plain text - and
+        everything else gets a card saying what it is, with the button
+        that was always the right way to get it.
+
+        The kind comes from the server, which already works it out for
+        the Learnings library; guessing it again here would be two
+        answers to one question.
+      */
+      (knCanShow(file) ? knFrameFor(file) : knCardFor(file)) +
+    '</div>';
+  }
+
+  /*
+    PDF and images and media render in place. A presentation, a
+    spreadsheet, a document or anything unrecognised does not, and
+    pretending otherwise is what caused the download.
+  */
+  function knCanShow(file) {
+    const kind = String((file && file.kind) || 'file');
+    if (['pdf', 'image', 'video', 'audio'].indexOf(kind) !== -1) return true;
+    const mime = String((file && file.mime) || '').toLowerCase();
+    return mime.indexOf('text/') === 0;
+  }
+
+  function knFrameFor(file) {
+    return file.store === 'db'
+      ? '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
+        'data-kn-src="' + escapeHtml(file.id) + '" ' +
+        'data-kn-as="' + escapeHtml(knShowType(file)) + '" ' +
+        'referrerpolicy="no-referrer" allow="autoplay"></iframe>'
+      : '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
+        'src="' + escapeHtml(file.preview) + '" ' +
+        'referrerpolicy="no-referrer" allow="autoplay"></iframe>';
+  }
+
+  /*
+    WHAT IT IS AND HOW TO GET IT, for the kinds no browser shows. Named
+    plainly rather than apologetically: there is nothing wrong, a
+    presentation simply is not a thing a browser draws.
+  */
+  function knCardFor(file) {
+    const what = {
+      slide: 'a presentation', sheet: 'a spreadsheet',
+      doc: 'a document', file: 'this kind of file'
+    }[String(file.kind || 'file')] || 'this kind of file';
+
+    return '<div class="kn-noshow">' +
+      '<div class="kn-noshow-mark" aria-hidden="true">' +
+        '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" ' +
+          'stroke="currentColor" stroke-width="1.6" stroke-linecap="round" ' +
+          'stroke-linejoin="round">' +
+          '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/>' +
+          '<path d="M14 3v5h5"/></svg>' +
+      '</div>' +
+      '<div class="kn-noshow-name">' + escapeHtml(file.name) + '</div>' +
+      '<div class="kn-noshow-why">' +
+        escapeHtml(file.sizeText || '') +
+        (file.sizeText ? ' \u00b7 ' : '') +
+        'a browser cannot display ' + what + ', so there is nothing to ' +
+        'show here' +
+      '</div>' +
+      '<button class="lrn-btn is-primary kn-noshow-get" type="button" ' +
+        'data-kn-save="' + escapeHtml(file.id) + '">Download it</button>' +
     '</div>';
   }
 
@@ -7437,6 +7588,30 @@
 
 
   function wireKnowledge() {
+    /*
+      ONCE, NOT ONCE PER VISIT.
+
+      showView calls this every time the Knowledge screen is opened, and
+      every call was adding another copy of each listener. The delegated
+      ones are on `document`, so nothing is ever redrawn out from under
+      them and they simply accumulated: two visits meant two listeners,
+      and pressing Download it once saved the file twice.
+
+      Found by counting the downloads one press produced - two, named
+      identically - which is the only way this shows up at all. Every
+      other control here is idempotent, so the duplicate listeners did
+      their work twice and left no trace: knSheet(true) opens a sheet
+      that was already open, knStep moves the preview on and then on
+      again. The delete confirmation was asked twice over, and answering
+      it twice is indistinguishable from a slow double-press.
+
+      wireObjective already guards itself this way, on the list element.
+      This flag is on KN instead, because these listeners are on
+      document and would outlive any element the flag was pinned to.
+    */
+    if (KN.wired) return;
+    KN.wired = true;
+
     bind('knNew', 'click', function () { knSheet(true); });
     bind('knCancel', 'click', function () { knSheet(false); });
     bind('knCancel2', 'click', function () { knSheet(false); });
@@ -7557,6 +7732,38 @@
       e.preventDefault();
       knBlobFor(out.getAttribute('data-kn-out')).then(function (url) {
         window.open(url, '_blank', 'noopener');
+      }).catch(function (err) {
+        knNote(String(err && err.message || err), true);
+      });
+    });
+
+    /*
+      DOWNLOAD IT - the button on the card for a file no browser draws.
+
+      A real download, asked for by pressing a button that says so.
+      What was happening before was a download NOBODY asked for: the
+      file went into an iframe, Chrome could not render a presentation,
+      and it reached for the download it could not do over http.
+
+      `download` with the real name on it, so the file arrives called
+      what it is rather than as the GUID a blob is otherwise saved
+      under - which is what those two blocked downloads were named.
+    */
+    document.addEventListener('click', function (e) {
+      const save = e.target.closest && e.target.closest('[data-kn-save]');
+      if (!save) return;
+      e.preventDefault();
+      const id = save.getAttribute('data-kn-save');
+      const share = knShareById(KN.openId);
+      const file = ((share && share.files) || [])
+        .filter(function (f) { return String(f.id) === String(id); })[0];
+      knBlobFor(id).then(function (url) {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = (file && file.name) || 'attachment';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
       }).catch(function (err) {
         knNote(String(err && err.message || err), true);
       });

@@ -869,6 +869,42 @@ async function main() {
             '`neededColumns` there'
           : migrations.length + ' migration(s) from 21 on, all named');
 
+  /*
+    THE ADDRESS PEOPLE ARE TOLD TO SHARE IS THE NUMBER, NOT THE NAME.
+
+    This started as "a user from Dhaka cannot connect" and then "they
+    should use the same link as ours". Both have one cause: the Windows
+    machine name is resolved by NetBIOS, which does not cross between
+    sites. At another plant it reads DNS_PROBE_FINISHED_NXDOMAIN, which
+    looks for all the world like the server being down.
+
+    deploy-check is the list people copy an address out of, so the one
+    marked to hand out has to be the number - the only one of the two
+    that does not need this network to resolve. The name is still
+    printed, for this building, and labelled as such.
+
+    Checked on the source and not by running it, because running it
+    needs the database up and this file deliberately holds no handle.
+    Comments are stripped first: the prose above explains exactly this,
+    and a check its own explanation can satisfy is a check about
+    spelling - which is how the migration list above passed while
+    being wrong.
+  */
+  const giveOut = checkSrc.split('\n')
+    .filter(function (l) { return /GIVE EVERYBODY/.test(l); });
+  check('THE ADDRESS deploy-check SAYS TO HAND OUT IS THE NUMBER',
+        giveOut.length === 1 && /n\.address/.test(giveOut[0]) &&
+        !/hostname\(\)/.test(giveOut[0]),
+        giveOut.length ? giveOut[0].trim().slice(0, 120)
+                       : 'no line marked GIVE EVERYBODY');
+
+  const nameLine = checkSrc.split('\n')
+    .filter(function (l) { return /hostname\(\)/.test(l) && /ok\(/.test(l); });
+  check('  and the machine name is marked as this plant only',
+        nameLine.length === 1 && /this plant only/.test(nameLine[0]),
+        nameLine.length ? nameLine[0].trim().slice(0, 120)
+                        : 'the hostname is not printed at all');
+
 
   // =======================================================================
   console.log('');
