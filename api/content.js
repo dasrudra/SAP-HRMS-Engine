@@ -32,6 +32,7 @@
 
 const crypto = require('crypto');
 const db = require('./db');
+const preview = require('./preview');
 
 const TZ = 'Asia/Dhaka';                      // appsscript.json
 
@@ -860,6 +861,114 @@ async function knowledgeFileBytes(fileId) {
 
 
 /**
+ * A PDF of an attachment, so the portal can frame a .pptx.
+ *
+ * WHAT THIS REPLACES.
+ *
+ * The Apps Script version framed drive.google.com/file/d/<id>/preview,
+ * and Drive rendered the presentation on its own servers. The bytes live
+ * here now, which is the point of the migration, but no browser draws a
+ * presentation and there is nothing here to point a frame at. So it is
+ * converted once, to PDF, and Chrome's own PDF viewer gives back the
+ * pages, the page number and the zoom that Drive used to.
+ *
+ * ON THE FIRST LOOK, NOT AT UPLOAD.
+ *
+ * Most shares are never opened by most people, and converting at upload
+ * would make every upload wait on a thing most of them do not need. It
+ * also means the attachments already stored get previews with no
+ * backfill: whoever opens one first pays the half-second, and nobody
+ * after that does.
+ *
+ * AND THE ANSWER IS REMEMBERED EITHER WAY. A file that cannot be
+ * converted is marked, so the next viewer is not made to wait for the
+ * same failure - the difference between "not tried" and "tried, and it
+ * cannot be done" is the whole reason there is a state column.
+ *
+ * 'off' is the exception, and is deliberately not final: it means there
+ * was no converter on the machine at the time, which stops being true
+ * the moment LibreOffice is installed. Remembering it as a verdict on
+ * the FILE would leave every existing attachment permanently unviewable
+ * after the one thing that fixes them.
+ */
+async function knowledgePreview(fileId) {
+  const id = String(fileId || '');
+  const rows = await db.query(
+    /*
+      kind is NOT a column - it is learnKind(mime, name), worked out in
+      here. Selecting it was a straight mistake and the route answered
+      500 for every attachment until the log named the column.
+    */
+    `SELECT name, mime, preview_state, preview_note,
+            preview_bytes, octet_length(preview_bytes) AS psize
+       FROM knowledge_file
+      WHERE file_id = $1 AND complete`,
+    [id]);
+
+  if (!rows.length) return { ok: false, message: 'That attachment is not here.' };
+  const row = rows[0];
+
+  if (row.preview_state === 'ready' && Number(row.psize) > 0) {
+    return { ok: true, made: false, name: row.name,
+             size: Number(row.psize), bytes: row.preview_bytes };
+  }
+
+  /*
+    'cannot' is final and is answered from the row. 'off' is not: it is
+    retried, because the thing that caused it is installed on the
+    server, not wrong with the file.
+  */
+  if (row.preview_state === 'cannot') {
+    return { ok: false, cannot: true,
+             message: row.preview_note || 'That file cannot be shown here.' };
+  }
+
+  const kind = learnKind(row.mime, row.name);
+  if (!preview.convertible(kind)) {
+    await mark(id, 'cannot', 'there is nothing to convert for this kind of file');
+    return { ok: false, cannot: true,
+             message: 'there is nothing to convert for this kind of file' };
+  }
+
+  const got = await db.query(
+    'SELECT bytes FROM knowledge_file WHERE file_id = $1', [id]);
+  if (!got.length) return { ok: false, message: 'That attachment is not here.' };
+
+  const out = await preview.toPdf(got[0].bytes, row.name);
+
+  if (!out.ok) {
+    /*
+      'off' is recorded so deploy-check can say how many are waiting on
+      an install, but it is not treated as an answer about the file: the
+      read above only short-circuits on 'cannot'.
+    */
+    await mark(id, out.off ? 'off' : 'cannot', out.why);
+    return { ok: false, cannot: !out.off, off: !!out.off, message: out.why };
+  }
+
+  await db.query(
+    `UPDATE knowledge_file
+        SET preview_bytes = $2, preview_state = 'ready',
+            preview_at = now(), preview_note = NULL
+      WHERE file_id = $1`,
+    [id, out.pdf]);
+
+  return { ok: true, made: true, name: row.name,
+           size: out.pdf.length, bytes: out.pdf };
+}
+
+/** Records why a preview could not be made, without the bytes. */
+async function mark(fileId, state, note) {
+  await db.query(
+    `UPDATE knowledge_file
+        SET preview_state = $2, preview_at = now(),
+            preview_note = $3, preview_bytes = NULL
+      WHERE file_id = $1`,
+    [fileId, state, String(note || '').slice(0, 300)]);
+}
+
+
+/**
  * Removes a share.   [Knowledge.gs:491]
  *
  * THE AUTHOR'S AND NOBODY ELSE'S, not even a master's. Knowledge.gs
@@ -1042,7 +1151,7 @@ async function readLearn(options) {
 module.exports = {
   BY_WEEKLY_SECTIONS, FAQ_SEED, PORTAL_LINKS, SAP_APP_URL, portalLinks,
   KNOWLEDGE_CHUNK, KNOWLEDGE_MAX_FILE, KNOWLEDGE_MAX_FILES,
-  addKnowledgeChunk, knowledgeFileBytes,
+  addKnowledgeChunk, knowledgeFileBytes, knowledgePreview,
   KNOWLEDGE_TITLE_MAX, KNOWLEDGE_BODY_MAX, KNOWLEDGE_TAGS_MAX,
   /*
     The three classification lists. LEARN_TYPES and LEARN_MODULES were not

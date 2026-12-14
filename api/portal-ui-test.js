@@ -3483,22 +3483,40 @@ async function main() {
     return seen;
   };
 
-  const asPptx = await knShown('TEST-PRT shown pptx', 'deck.pptx',
-    'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  /*
+    A .zip, AND NO LONGER A .pptx.
+
+    It was a presentation while a presentation was something no browser
+    could show. It is not any more: the server converts one to PDF and
+    the portal frames it, which is the whole of the preview work - so
+    asking here for a .pptx to produce a CARD would now be asserting the
+    opposite of what the system is for.
+
+    A .zip is kind 'file', which is neither drawn by a browser nor
+    convertible by LibreOffice, so it reaches the card by the only route
+    left and reaches it every time. The .pptx carrying this before was
+    also slower and less certain: it got here by having its conversion
+    FAIL, so these checks quietly depended on LibreOffice refusing a
+    deliberately broken file within the time they waited. One of them
+    duly came apart in the mutation sweep, for timing rather than for
+    anything either check was about.
+  */
+  const asNoShow = await knShown('TEST-PRT shown zip', 'archive.zip',
+                                 'application/zip');
 
   check('A KIND NO BROWSER DRAWS GETS A CARD, NOT A FRAME',
-        asPptx.card === true && asPptx.frame === false,
-        JSON.stringify(asPptx).slice(0, 220));
+        asNoShow.card === true && asNoShow.frame === false,
+        JSON.stringify(asNoShow).slice(0, 220));
   check('  and OPENING IT STARTS NO DOWNLOAD - the bug that was reported',
-        Array.isArray(asPptx.onOpening) && asPptx.onOpening.length === 0,
-        'downloads on open: ' + JSON.stringify(asPptx.onOpening));
+        Array.isArray(asNoShow.onOpening) && asNoShow.onOpening.length === 0,
+        'downloads on open: ' + JSON.stringify(asNoShow.onOpening));
   check('  and the card offers a button that asks out loud',
-        asPptx.button === true,
-        JSON.stringify(asPptx).slice(0, 220));
+        asNoShow.button === true,
+        JSON.stringify(asNoShow).slice(0, 220));
   check('  and pressing THAT saves it, under its own name',
-        asPptx.onPressing && asPptx.onPressing.length === 1 &&
-        asPptx.onPressing[0] === 'deck.pptx',
-        'downloads on press: ' + JSON.stringify(asPptx.onPressing));
+        asNoShow.onPressing && asNoShow.onPressing.length === 1 &&
+        asNoShow.onPressing[0] === 'archive.zip',
+        'downloads on press: ' + JSON.stringify(asNoShow.onPressing));
 
   const asPdf = await knShown('TEST-PRT shown pdf', 'report.pdf',
                               'application/pdf');
@@ -3559,7 +3577,7 @@ async function main() {
   await p.evaluate(function (id) {
     const row = document.querySelector('.kn-item[data-id="' + id + '"]');
     if (row) row.click();
-  }, asPptx.share);
+  }, asNoShow.share);
   await p.waitForTimeout(1400);
   await p.evaluate(function () {
     const b = document.querySelector('[data-kn-save]');
@@ -3569,7 +3587,7 @@ async function main() {
   p.off('download', countThem);
 
   check('OPENING THIS SCREEN AGAIN DOES NOT BIND A SECOND LISTENER',
-        afterRevisits.length === 1 && afterRevisits[0] === 'deck.pptx',
+        afterRevisits.length === 1 && afterRevisits[0] === 'archive.zip',
         'after three visits, one press saved: ' + JSON.stringify(afterRevisits));
 
   /*
@@ -3599,11 +3617,11 @@ async function main() {
 
   await p.evaluate(function () { document.getElementById('knNew').click(); });
   await p.waitForTimeout(400);
-  await p.fill('#knFTitle', 'TEST-PRT posted pptx');
-  await p.fill('#knFBody', 'posted with a presentation on it');
+  await p.fill('#knFTitle', 'TEST-PRT posted zip');
+  await p.fill('#knFBody', 'posted with something nothing can draw on it');
   await p.setInputFiles('#knFFiles', {
-    name: 'posted-deck.pptx',
-    mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    name: 'posted-archive.zip',
+    mimeType: 'application/zip',
     buffer: Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]),
                            Buffer.alloc(2000, 9)])
   });
@@ -3624,7 +3642,7 @@ async function main() {
 
   check('POSTING A SHARE REALLY DOES OPEN IT, so this path is the one ' +
         'that was reported',
-        /TEST-PRT posted pptx/.test(postedOpen.openTitle),
+        /TEST-PRT posted zip/.test(postedOpen.openTitle),
         JSON.stringify(posted).slice(0, 200));
   check('  and it opens onto a card, not a frame it cannot draw',
         postedOpen.card === true && postedOpen.frame === false,
@@ -3669,7 +3687,7 @@ async function main() {
   await insecurePage.evaluate(function (id) {
     const row = document.querySelector('.kn-item[data-id="' + id + '"]');
     if (row) row.click();
-  }, asPptx.share);
+  }, asNoShow.share);
   await insecurePage.waitForTimeout(1300);
 
   const overHttp = await insecurePage.evaluate(function () {
@@ -3696,6 +3714,311 @@ async function main() {
   check('  and NOT on localhost, where Chrome does not block',
         onLocalhost.secure === true && onLocalhost.hint === false,
         JSON.stringify(onLocalhost));
+
+  /*
+    ================= SHOWING A PRESENTATION =========================
+
+    WHAT WAS LOST IN THE MOVE OFF DRIVE, AND HOW IT COMES BACK.
+
+    The Apps Script version framed drive.google.com/file/d/<id>/preview
+    and Drive rendered the .pptx on its own servers, so a presentation
+    opened in the portal and you read it there, page by page. Keeping the
+    bytes here was the point of the migration - no internet, no Google
+    account - but it took the renderer with it, and no browser draws a
+    presentation.
+
+    So the server converts it once to PDF with LibreOffice, and Chrome's
+    own PDF viewer gives back the pages, the page number and the zoom.
+
+    THE FIXTURE IS A REAL PRESENTATION, BUILT HERE.
+
+    A flat ODF presentation is plain XML, and LibreOffice turns it into a
+    genuine .pptx - so these run against a real OOXML file with real
+    slides in it, with no binary literal in this repository and nothing
+    to install. A hand-made zip would prove only that the plumbing moves
+    bytes; it would not prove anything renders.
+
+    SKIPPED, NOT FAILED, WITH NO CONVERTER. Without LibreOffice the
+    portal still works and still hands the file over - it shows the card
+    and the Download it button, which is tested above either way. Failing
+    here would make a machine that is behaving correctly look broken.
+  */
+  const preview = require('./preview');
+  const contentModule = require('./content');
+  const FODP =
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<office:document ' +
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
+      'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" ' +
+      'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" ' +
+      'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" ' +
+      'office:version="1.2" ' +
+      'office:mimetype="application/vnd.oasis.opendocument.presentation">' +
+    '<office:body><office:presentation>' +
+    ['One', 'Two', 'Three'].map(function (n) {
+      return '<draw:page draw:name="' + n + '"><draw:frame ' +
+        'svg:width="20cm" svg:height="3cm" svg:x="2cm" svg:y="2cm">' +
+        '<draw:text-box><text:p>Slide ' + n + '</text:p></draw:text-box>' +
+        '</draw:frame></draw:page>';
+    }).join('') +
+    '</office:presentation></office:body></office:document>';
+
+  if (!preview.converterInstalled()) {
+    console.log('  ..   LibreOffice is not on this machine, so the ' +
+                'preview checks are skipped');
+  } else {
+    const os = require('os');
+    const fsx = require('fs');
+    const pathx = require('path');
+    const tmp = fsx.mkdtempSync(pathx.join(os.tmpdir(), 'prt-fodp-'));
+    fsx.writeFileSync(pathx.join(tmp, 'deck.fodp'), FODP);
+    require('child_process').execFileSync(preview.sofficePath(),
+      ['--headless', '--norestore', '--convert-to', 'pptx', '--outdir', tmp,
+       pathx.join(tmp, 'deck.fodp')],
+      { timeout: 60000, stdio: 'ignore' });
+    const deckBytes = fsx.readFileSync(pathx.join(tmp, 'deck.pptx'));
+    fsx.rmSync(tmp, { recursive: true, force: true });
+
+    check('THE TEST FIXTURE IS A REAL .pptx, not a zip pretending to be one',
+          deckBytes.length > 4000 &&
+          deckBytes.slice(0, 4).equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])),
+          deckBytes.length + ' bytes, starting ' +
+            JSON.stringify(String(deckBytes.slice(0, 4))));
+
+    const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.' +
+                      'presentationml.presentation';
+
+    const makeShare = async function (title, name, mime, bytes) {
+      const share = (await p.evaluate(async function (t) {
+        const res = await fetch('/api/knowledge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json',
+                     Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+          body: JSON.stringify({ title: t, body: 'preview' })
+        });
+        return (await res.json()).share;
+      }, title)) || {};
+      const put = await p.evaluate(async function (a) {
+        const res = await fetch('/api/knowledge/chunk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json',
+                     Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+          body: JSON.stringify({ share_id: a.id, uploadId: a.up, index: 0,
+                                 total: 1, size: a.size, name: a.name,
+                                 mime: a.mime, data: a.data })
+        });
+        return { status: res.status, body: await res.json() };
+      }, { id: share.id, up: 'Uprev' + Math.random().toString(36).slice(2, 8),
+           size: bytes.length, name: name, mime: mime,
+           data: bytes.toString('base64') });
+      const row = await db.query(
+        'SELECT file_id FROM knowledge_file WHERE share_id = $1', [share.id]);
+      return { share: share.id, file: row.length ? row[0].file_id : '',
+               put: put };
+    };
+
+    const openAndRead = async function (shareId) {
+      await p.evaluate(function () {
+        window.__portalScreen.showView('knowledge');
+      });
+      await p.waitForTimeout(600);
+      await p.evaluate(function (id) {
+        const row = document.querySelector('.kn-item[data-id="' + id + '"]');
+        if (row) row.click();
+      }, shareId);
+      await p.waitForTimeout(4000);
+      return p.evaluate(async function () {
+        const f = document.querySelector('iframe.kn-frame');
+        let t = '';
+        if (f && String(f.src).indexOf('blob:') === 0) {
+          t = (await (await fetch(f.src)).blob()).type;
+        }
+        return { frame: !!f, frameType: t,
+                 card: !!document.querySelector('.kn-noshow'),
+                 waiting: !!document.querySelector('.kn-frame-wait'),
+                 why: (document.querySelector('.kn-noshow-why') || {}).textContent || '' };
+      });
+    };
+
+    const deck = await makeShare('TEST-PRT preview deck',
+                                 'Happiness_and_Four_Agreements.pptx',
+                                 PPTX_MIME, deckBytes);
+    const shown = await openAndRead(deck.share);
+
+    check('A PRESENTATION IS FRAMED, NOT CARDED - what Drive used to do',
+          shown.frame === true && shown.card === false &&
+          shown.waiting === false,
+          JSON.stringify(shown).slice(0, 200));
+    check('  and the frame is given a PDF, which Chrome draws as pages',
+          shown.frameType === 'application/pdf',
+          'frame blob type: ' + JSON.stringify(shown.frameType));
+
+    /*
+      AND IT IS REALLY THAT DECK, not an empty PDF that happens to be a
+      PDF. Three slides in, three pages out - the one assertion here
+      that a conversion producing a blank file could not satisfy.
+    */
+    const made = await db.query(
+      `SELECT preview_state, preview_at, preview_bytes,
+              octet_length(preview_bytes) AS n
+         FROM knowledge_file WHERE file_id = $1`, [deck.file]);
+    const pdf = made.length ? made[0].preview_bytes : Buffer.alloc(0);
+    const pages = String(pdf).split('/Type /Page').length - 1 +
+                  (String(pdf).split('/Type/Page').length - 1) -
+                  (String(pdf).split('/Type /Pages').length - 1) -
+                  (String(pdf).split('/Type/Pages').length - 1);
+    check('  and the PDF has a page for each slide, so it really rendered',
+          made.length === 1 && made[0].preview_state === 'ready' &&
+          Number(made[0].n) > 1000 && pages === 3,
+          'state ' + (made[0] || {}).preview_state + ', ' +
+          ((made[0] || {}).n || 0) + ' bytes, ' + pages + ' page(s)');
+
+    /*
+      CONVERTED ONCE. The second viewer must be served the stored PDF,
+      not made to wait for LibreOffice again - which is the whole reason
+      the bytes are kept rather than rendered per request.
+    */
+    const firstAt = made[0].preview_at;
+    await p.evaluate(function () {
+      window.__portalScreen.showView('learnings');
+    });
+    await p.waitForTimeout(300);
+    await openAndRead(deck.share);
+    const second = await db.query(
+      'SELECT preview_at FROM knowledge_file WHERE file_id = $1', [deck.file]);
+    check('  and opening it again does NOT convert it a second time',
+          second.length === 1 &&
+          new Date(second[0].preview_at).getTime() ===
+            new Date(firstAt).getTime(),
+          'converted at ' + firstAt + ', then ' + (second[0] || {}).preview_at);
+
+    /*
+      A FILE THAT CANNOT BE RENDERED FALLS BACK TO THE CARD, and is
+      marked so the next viewer is not made to wait for the same
+      failure.
+    */
+    const broken = await makeShare('TEST-PRT preview broken', 'broken.pptx',
+      PPTX_MIME,
+      Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(2000, 3)]));
+    const brokenSeen = await openAndRead(broken.share);
+    check('A FILE THAT WILL NOT RENDER FALLS BACK TO THE CARD',
+          brokenSeen.card === true && brokenSeen.frame === false,
+          JSON.stringify(brokenSeen).slice(0, 200));
+      const brokenRow = (await db.query(
+      'SELECT preview_state, preview_at FROM knowledge_file WHERE file_id = $1',
+      [broken.file]))[0];
+    check('  and is marked cannot',
+          brokenRow.preview_state === 'cannot',
+          JSON.stringify(brokenRow).slice(0, 180));
+
+    /*
+      AND THE MARK IS HONOURED, WHICH IS A DIFFERENT CLAIM.
+
+      The check above only says the row was written. Removing the
+      short-circuit that READS it - so every viewer reconverts a file
+      already known to be hopeless - left that check passing, because
+      the mark is still written each time round. It was the mutation
+      sweep that said so, not reading it back.
+
+      preview_at is the evidence: untouched means the second request was
+      answered from the row and LibreOffice was never started.
+    */
+    await openAndRead(broken.share);
+    const brokenAgain = (await db.query(
+      'SELECT preview_at FROM knowledge_file WHERE file_id = $1',
+      [broken.file]))[0];
+    check('  and nobody is made to wait for that same failure twice',
+          new Date(brokenAgain.preview_at).getTime() ===
+            new Date(brokenRow.preview_at).getTime(),
+          'marked at ' + brokenRow.preview_at + ', then ' +
+            brokenAgain.preview_at);
+
+    /*
+      BYTES THAT ARE NOT A DOCUMENT NEVER REACH THE CONVERTER.
+
+      LibreOffice has a last-resort filter that reads ANYTHING as plain
+      text and does not say it used it. Four kilobytes of random bytes
+      named .pptx came back as a 516 KB PDF of pages of mojibake, and an
+      empty file came back as a blank page - both reported as successful
+      conversions, and both would then have been stored and framed as
+      though they were the document.
+
+      Nothing in this file exercised that guard: every other fixture
+      here either IS a document or is a zip LibreOffice refuses on its
+      own, so removing the check broke nothing and the mutation sweep
+      said so. This is the case that needs it, and it is also the one
+      that keeps a parser written in C++ away from arbitrary uploaded
+      bytes, which is worth a check of its own whatever the output.
+    */
+    const junk = await makeShare('TEST-PRT preview junk', 'random.pptx',
+      PPTX_MIME, require('crypto').randomBytes(4096));
+    const junkAnswer = await contentModule.knowledgePreview(junk.file);
+    const junkRow = (await db.query(
+      `SELECT preview_state, octet_length(preview_bytes) AS n
+         FROM knowledge_file WHERE file_id = $1`, [junk.file]))[0];
+
+    check('BYTES THAT ARE NOT A DOCUMENT ARE REFUSED, NOT RENDERED AS TEXT',
+          junkAnswer.ok === false && junkAnswer.cannot === true &&
+          junkRow.preview_state === 'cannot' && !Number(junkRow.n),
+          'answer ' + JSON.stringify(junkAnswer).slice(0, 110) +
+          ', row ' + junkRow.preview_state + ' ' + (junkRow.n || 0) + ' bytes');
+
+    /*
+      =============== THE ONE THAT MATTERS MOST ====================
+
+      WITH NO CONVERTER, A FILE IS MARKED 'off' AND NOT 'cannot'.
+
+      'cannot' is final and is answered straight from the row, so if a
+      missing LibreOffice were recorded as 'cannot', every attachment
+      anybody opened beforehand would be permanently unviewable - and
+      permanently unviewable by the one action that fixes them.
+      Installing the converter would appear to do nothing, which is the
+      kind of fault nobody ever finds.
+
+      Driven through the store rather than the route, because the
+      server's own environment cannot be changed from here - and this is
+      about what gets WRITTEN, which is the store's decision.
+    */
+    const orphan = await makeShare('TEST-PRT preview no converter',
+                                   'offline.pptx', PPTX_MIME, deckBytes);
+    const was = process.env.SOFFICE_PATH;
+    process.env.SOFFICE_PATH = pathx.join(os.tmpdir(), 'no-such-soffice');
+    let offAnswer;
+    try {
+      offAnswer = await contentModule.knowledgePreview(orphan.file);
+    } finally {
+      if (was === undefined) delete process.env.SOFFICE_PATH;
+      else process.env.SOFFICE_PATH = was;
+    }
+    const offRow = (await db.query(
+      'SELECT preview_state FROM knowledge_file WHERE file_id = $1',
+      [orphan.file]))[0];
+
+    check('WITH NO CONVERTER IT IS MARKED off, NEVER cannot',
+          offRow.preview_state === 'off' && offAnswer.ok === false &&
+          offAnswer.off === true && offAnswer.cannot !== true,
+          'row says ' + offRow.preview_state + ', answer ' +
+            JSON.stringify(offAnswer).slice(0, 120));
+
+    /* And that mark must not stop it rendering once one is there. */
+    const after = await contentModule.knowledgePreview(orphan.file);
+    check('  and installing one makes that same file render after all',
+          after.ok === true && after.made === true &&
+          String(after.bytes.slice(0, 5)) === '%PDF-',
+          after.ok ? (after.size + ' bytes, made=' + after.made)
+                   : ('still refused: ' + after.message));
+
+    for (const r of [deck, broken, orphan, junk]) {
+      await p.evaluate(async function (id) {
+        await fetch('/api/knowledge/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json',
+                     Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+          body: JSON.stringify({ share_id: id })
+        });
+      }, r.share);
+    }
+  }
 
   // ---- removing a share ----
   /*

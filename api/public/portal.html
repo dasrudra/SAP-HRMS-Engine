@@ -115,6 +115,15 @@
     max-width: 40ch; line-height: 1.5;
   }
   .kn-noshow-get { margin-top: 4px; }
+
+  /* The frame and the line that stands in for it while it is made. */
+  .kn-frame-hold { position: relative; display: block; }
+  .kn-frame-wait {
+    position: absolute; inset: 0; display: flex;
+    align-items: center; justify-content: center; text-align: center;
+    padding: 0 24px; font-size: 12px; line-height: 1.6;
+    color: rgba(234, 241, 251, .58); pointer-events: none;
+  }
   /*
     Quieter than the reason above it and narrower than the name: this is
     a footnote about the browser, not about the file, and it must not
@@ -7028,7 +7037,67 @@
    * frame whose file will not load is left empty with the reason beside
    * it, rather than showing a broken plugin icon.
    */
+  /*
+    THE FRAMES WAITING ON A CONVERSION.
+
+    Separate from the blob fillers below because the answer can be "there
+    is no preview, and that is not an error": the route replies 204 for a
+    file that cannot be rendered, and the frame is then replaced in place
+    by the card with the name and the Download it button. A 404 would
+    have made a perfectly ordinary .zip look like a broken link.
+  */
+  function knFillPreviews(root) {
+    const frames = (root || document).querySelectorAll('[data-kn-preview]');
+    frames.forEach(function (frame) {
+      const id = frame.getAttribute('data-kn-preview');
+      frame.removeAttribute('data-kn-preview');
+
+      const hold = frame.closest ? frame.closest('.kn-frame-hold') : null;
+      const wait = hold ? hold.querySelector('.kn-frame-wait') : null;
+
+      const fileOf = function () {
+        const share = knShareById(KN.openId);
+        return ((share && share.files) || []).filter(function (f) {
+          return String(f.id) === String(id);
+        })[0] || { id: id, name: 'that attachment', kind: 'file' };
+      };
+
+      fetch('/api/knowledge/preview?id=' + encodeURIComponent(id),
+            { headers: { Authorization: 'Bearer ' + state.token } })
+        .then(function (res) {
+          if (res.status === 204) {
+            const why = res.headers.get('X-Preview-Why') || '';
+            const off = res.headers.get('X-Preview') === 'off';
+            if (hold) hold.outerHTML = knCardFor(fileOf(), off ? why : '');
+            return null;
+          }
+          if (!res.ok) throw new Error('that preview could not be made');
+          return res.blob();
+        })
+        .then(function (blob) {
+          if (!blob) return;
+          /*
+            Typed application/pdf whatever came back, for the same
+            reason knBlobFor re-types: a frame draws or downloads on
+            the Blob's type alone, and this one is always a PDF.
+          */
+          return blob.arrayBuffer().then(function (buf) {
+            if (wait) wait.remove();
+            frame.src = URL.createObjectURL(
+              new Blob([buf], { type: 'application/pdf' }));
+          });
+        })
+        .catch(function (err) {
+          if (wait) {
+            wait.textContent = 'Could not prepare a preview: ' +
+                               String(err && err.message || err);
+          }
+        });
+    });
+  }
+
   function knFillFrames(root) {
+    knFillPreviews(root);
     const frames = (root || document).querySelectorAll('[data-kn-src]');
     frames.forEach(function (frame) {
       const id = frame.getAttribute('data-kn-src');
@@ -7127,14 +7196,51 @@
     spreadsheet, a document or anything unrecognised does not, and
     pretending otherwise is what caused the download.
   */
+  /*
+    THE KINDS THE SERVER CAN TURN INTO A PDF FOR US.
+
+    learnKind's words for the three Office families. They are shown by
+    converting rather than directly: see knFrameFor.
+  */
+  const KN_CONVERTS = ['slide', 'doc', 'sheet'];
+
+  function knNeedsConverting(file) {
+    return KN_CONVERTS.indexOf(String((file && file.kind) || '')) !== -1 &&
+           file && file.store === 'db';
+  }
+
   function knCanShow(file) {
     const kind = String((file && file.kind) || 'file');
     if (['pdf', 'image', 'video', 'audio'].indexOf(kind) !== -1) return true;
+    if (knNeedsConverting(file)) return true;
     const mime = String((file && file.mime) || '').toLowerCase();
     return mime.indexOf('text/') === 0;
   }
 
   function knFrameFor(file) {
+    /*
+      A PRESENTATION, DOCUMENT OR SPREADSHEET IS FRAMED THROUGH ITS PDF.
+
+      This is what Drive used to do for us - render it somewhere and hand
+      back something a browser draws. The server does the rendering now,
+      once per file, and the frame gets the PDF; Chrome's own PDF viewer
+      supplies the pages, the page number and the zoom.
+
+      The note beside it is not decoration. The first person to open a
+      share waits about half a second for the conversion, and a frame
+      that is blank for half a second with nothing said reads exactly
+      like the blank pane this replaced.
+    */
+    if (knNeedsConverting(file)) {
+      return '<div class="kn-frame-hold">' +
+        '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
+          'data-kn-preview="' + escapeHtml(file.id) + '" ' +
+          'referrerpolicy="no-referrer"></iframe>' +
+        '<div class="kn-frame-wait">Preparing a preview of ' +
+          escapeHtml(file.name) + '...</div>' +
+      '</div>';
+    }
+
     return file.store === 'db'
       ? '<iframe class="kn-frame" title="' + escapeHtml(file.name) + '" ' +
         'data-kn-src="' + escapeHtml(file.id) + '" ' +
@@ -7187,7 +7293,7 @@
     '</div>';
   }
 
-  function knCardFor(file) {
+  function knCardFor(file, note) {
     const what = {
       slide: 'a presentation', sheet: 'a spreadsheet',
       doc: 'a document', file: 'this kind of file'
@@ -7205,8 +7311,10 @@
       '<div class="kn-noshow-why">' +
         escapeHtml(file.sizeText || '') +
         (file.sizeText ? ' \u00b7 ' : '') +
-        'a browser cannot display ' + what + ', so there is nothing to ' +
-        'show here' +
+        (note
+          ? escapeHtml(String(note))
+          : 'a browser cannot display ' + what + ', so there is nothing to ' +
+            'show here') +
       '</div>' +
       '<button class="lrn-btn is-primary kn-noshow-get" type="button" ' +
         'data-kn-save="' + escapeHtml(file.id) + '">Download it</button>' +

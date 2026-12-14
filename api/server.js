@@ -2600,6 +2600,60 @@ app.get('/api/knowledge/file', requireAuth, async function (req, res) {
 });
 
 
+// ---------------------------------------------------------------------------
+// GET /api/knowledge/preview - a PDF of an attachment. SIGNED IN.
+// ---------------------------------------------------------------------------
+/*
+  WHAT THE OLD VERSION GOT FROM DRIVE.
+
+  Apps Script framed drive.google.com/file/d/<id>/preview and Drive drew
+  the .pptx on its own servers, which is why a presentation opened in the
+  portal and you read it there. The bytes are here now - the whole point
+  of the move - and nothing here or in any browser draws a presentation.
+
+  So it is converted once to PDF and framed, and Chrome's own PDF viewer
+  gives back the pages, the page number and the zoom.
+
+  204 AND NOT 404 WHEN THERE IS NO PREVIEW. A missing attachment and an
+  attachment that cannot be drawn are different things, and the page does
+  different things about them: one is an error, the other is the card
+  with the name and the button on it. A 404 for both would have the page
+  report a perfectly good .zip as a broken link.
+*/
+app.get('/api/knowledge/preview', requireAuth, async function (req, res) {
+  try {
+    const got = await content.knowledgePreview(req.query.id);
+
+    if (!got.ok) {
+      if (got.cannot || got.off) {
+        return res.status(204)
+          .set('X-Preview', got.off ? 'off' : 'cannot')
+          .set('X-Preview-Why',
+               String(got.message || '').replace(/[^\x20-\x7E]/g, ' ').slice(0, 200))
+          .end();
+      }
+      return res.status(404).json(got);
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Length', String(got.size));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    /*
+      inline, because this one really is meant to be drawn rather than
+      saved - and under a .pdf name, so somebody who does save it out of
+      the viewer gets a sensible file rather than "preview".
+    */
+    res.setHeader('Content-Disposition',
+      'inline; filename="' +
+      String(got.name).replace(/\.[A-Za-z0-9]{1,8}$/, '')
+        .replace(/["\\\r\n]/g, '_') + '.pdf"');
+    res.send(Buffer.from(got.bytes));
+  } catch (err) {
+    fail(res, err, 'could not open that preview');
+  }
+});
+
+
 app.post('/api/knowledge', requireAuth, async function (req, res) {
   try {
     const out = await content.createKnowledge(req.user.employeeId, req.body);

@@ -43,6 +43,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
+const preview = require('./preview');
 const { execFileSync } = require('child_process');
 
 const db = require('./db');
@@ -335,7 +336,8 @@ async function checkDatabase() {
     'account.leave_access': 'db\\25-leave.sql',
     'leave_tx.file_id': 'db\\27-leave-file.sql',
     'leave_tx.undone_at': 'db\\28-leave-undo.sql',
-    'account.leave_manage': 'db\\29-leave-manage.sql'
+    'account.leave_manage': 'db\\29-leave-manage.sql',
+    'knowledge_file.preview_bytes': 'db\\30-knowledge-preview.sql'
   };
   const have = (await db.query(
     `SELECT table_name FROM information_schema.tables
@@ -772,7 +774,70 @@ async function checkReach() {
 // ===========================================================================
 // The two browser libraries
 // ===========================================================================
-function checkVendor() {
+async function checkVendor() {
+  /*
+    CAN THIS MACHINE DRAW A PRESENTATION?
+
+    The Apps Script version framed drive.google.com/file/d/<id>/preview
+    and Drive rendered the .pptx on its own servers. The bytes are here
+    now, which is the point of the migration - but nothing here or in any
+    browser draws a presentation, a document or a spreadsheet.
+
+    LibreOffice converts all three to PDF, once per file, and Chrome's
+    own PDF viewer then gives back the pages, the page number and the
+    zoom. Without it the portal still works and still hands the file
+    over: it shows the card with the name and a Download it button, which
+    is what it did before any of this. So this is a WARN, not a STOP -
+    nothing is broken without it, one thing is missing.
+  */
+  head('SHOWING A PRESENTATION OR A DOCUMENT');
+
+  const soffice = preview.sofficePath();
+  if (soffice) {
+    ok('LibreOffice is here, so .pptx, .docx and .xlsx are shown as pages');
+    skip('  ' + soffice);
+  } else {
+    warn('LibreOffice is NOT installed, so Office files show as a card ' +
+         'with a Download button',
+         ['Attachments still work and still download. What is missing is',
+          'the page-by-page preview the Drive version used to give.',
+          'To turn it on, on THIS machine only:',
+          '    1. libreoffice.org/download - the Windows 64-bit installer',
+          '    2. install it with the defaults',
+          '    3. .\\restart-eas.cmd',
+          'Nothing else changes, and nobody else has to install anything.',
+          'Files already marked unviewable are retried once it is there.']);
+  }
+
+  /*
+    AND HOW MANY ARE WAITING ON IT. 'off' means a preview was asked for
+    while there was no converter - about the machine, not the file - so
+    these all come good the moment LibreOffice is installed. Worth
+    counting, because it is the difference between "a thing to set up
+    one day" and "six people have already hit this".
+  */
+  try {
+    const waiting = await db.query(
+      "SELECT count(*)::int AS n FROM knowledge_file WHERE preview_state = 'off'");
+    const stuck = await db.query(
+      "SELECT count(*)::int AS n FROM knowledge_file WHERE preview_state = 'cannot'");
+    if (Number(waiting[0].n) > 0) {
+      warn(waiting[0].n + ' attachment(s) were opened while there was no ' +
+           'converter and are waiting for one',
+           ['They are not broken. Installing LibreOffice and restarting',
+            'makes each of them render the next time somebody opens it.']);
+    } else if (soffice) {
+      ok('no attachment is waiting on a converter');
+    }
+    if (Number(stuck[0].n) > 0) {
+      skip(stuck[0].n + ' attachment(s) genuinely cannot be rendered ' +
+           '(corrupt, or not a document)');
+    }
+  } catch (e) {
+    skip('how many attachments are waiting on a converter: ' +
+         'db/30-knowledge-preview.sql has not been run');
+  }
+
   head('THE BROWSER LIBRARIES');
 
   const missing = [];
@@ -1013,7 +1078,7 @@ async function main() {
   const up = await checkDatabase();
   checkSecrets();
   await checkReach();
-  checkVendor();
+  await checkVendor();
   checkStaysUp();
   if (up) await checkBackups();
 
