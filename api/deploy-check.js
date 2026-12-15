@@ -321,7 +321,9 @@ async function checkDatabase() {
     'team_photo': 'db\\23-team-photo.sql',
     'leave_tx': 'db\\25-leave.sql',
     'knowledge_file': 'db\\26-knowledge-file.sql',
-    'leave_file': 'db\\27-leave-file.sql'
+    'leave_file': 'db\\27-leave-file.sql',
+    'obj_person': 'db\\31-objective-roles.sql',
+    'obj_task_owner': 'db\\31-objective-roles.sql'
   };
 
   /*
@@ -337,7 +339,9 @@ async function checkDatabase() {
     'leave_tx.file_id': 'db\\27-leave-file.sql',
     'leave_tx.undone_at': 'db\\28-leave-undo.sql',
     'account.leave_manage': 'db\\29-leave-manage.sql',
-    'knowledge_file.preview_bytes': 'db\\30-knowledge-preview.sql'
+    'knowledge_file.preview_bytes': 'db\\30-knowledge-preview.sql',
+    'obj_task.owner_mg': 'db\\31-objective-roles.sql',
+    'obj_log.owner_id': 'db\\31-objective-roles.sql'
   };
   const have = (await db.query(
     `SELECT table_name FROM information_schema.tables

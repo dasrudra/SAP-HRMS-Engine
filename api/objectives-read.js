@@ -139,7 +139,7 @@ async function readObjLog() {
   const { objLogKey } = require('./objectives');
 
   const rows = await db.query(`
-    SELECT period, kind, ref_id, marks, value, status, note,
+    SELECT period, kind, ref_id, owner_id, marks, value, status, note,
            by_name, by_id, at, history, marked_at, notes
       FROM obj_log`);
 
@@ -151,7 +151,7 @@ async function readObjLog() {
       if (n > 0) markedAt[String(Number(k))] = n;
     });
 
-    byKey[objLogKey(r.period, r.kind, r.ref_id)] = {
+    byKey[objLogKey(r.period, r.kind, r.ref_id, r.owner_id)] = {
       period: r.period,
       kind: r.kind,
       ref: r.ref_id,

@@ -121,19 +121,28 @@ function objMayTick(me, task) {
  * A lock around only the write is not a lock. The read has to be inside
  * it, which means the caller's arithmetic has to be inside it too.
  */
-async function writeObjLog(period, kind, ref, compute, who) {
+async function writeObjLog(period, kind, ref, compute, who, ownerId) {
+  /*
+    WHOSE SQUARE. '' means shared, which is what a SMART milestone is and
+    what every row written before 31-objective-roles.sql holds. A caller
+    that passes nothing gets the shared row, so this parameter changed no
+    behaviour on the day it arrived.
+  */
+  const owner = String(ownerId === null || ownerId === undefined ? '' : ownerId).trim();
+
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
 
-    const key = obj.objLogKey(period, kind, ref);
+    const key = obj.objLogKey(period, kind, ref, owner);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key]);
 
     const had = (await client.query(
       `SELECT marks, value, status, note, by_name, by_id, at, history,
               marked_at, notes
-         FROM obj_log WHERE period = $1 AND kind = $2 AND ref_id = $3`,
-      [period, kind, ref])).rows[0] || null;
+         FROM obj_log
+        WHERE period = $1 AND kind = $2 AND ref_id = $3 AND owner_id = $4`,
+      [period, kind, ref, owner])).rows[0] || null;
 
     /*
       The caller's arithmetic runs HERE, on the row as it is under the
@@ -198,16 +207,16 @@ async function writeObjLog(period, kind, ref, compute, who) {
       which the row exists but is half-written.
     */
     await client.query(
-      `INSERT INTO obj_log (period, kind, ref_id, marks, value, status, note,
-         by_name, by_id, at, history, marked_at, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, now(), $10, $11, $12)
-       ON CONFLICT (period, kind, ref_id) DO UPDATE
+      `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, value,
+         status, note, by_name, by_id, at, history, marked_at, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now(), $11, $12, $13)
+       ON CONFLICT (period, kind, ref_id, owner_id) DO UPDATE
          SET marks = EXCLUDED.marks, value = EXCLUDED.value,
              status = EXCLUDED.status, note = EXCLUDED.note,
              by_name = EXCLUDED.by_name, by_id = EXCLUDED.by_id,
              at = EXCLUDED.at, history = EXCLUDED.history,
              marked_at = EXCLUDED.marked_at, notes = EXCLUDED.notes`,
-      [period, kind, ref, next.marks, next.value, next.status, next.note,
+      [period, kind, ref, owner, next.marks, next.value, next.status, next.note,
        who.name, who.id,
        JSON.stringify(history), JSON.stringify(next.markedAt),
        JSON.stringify(next.notes)]);

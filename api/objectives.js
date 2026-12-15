@@ -490,12 +490,35 @@ function objPeriodIndex(period) {
 }
 
 
-/** One log row's key.   [Objective.gs:866] */
-function objLogKey(period, kind, ref) {
+/**
+ * One log row's key.   [Objective.gs:866]
+ *
+ * A FOURTH SEGMENT IS ADDED ONLY WHEN THERE IS AN OWNER, so that a
+ * shared row's key is CHARACTER FOR CHARACTER what Objective.gs built.
+ *
+ * A SMART milestone is shared by everybody: it is one square, and its key
+ * has three segments as it always has. A unique role is one square per
+ * person, so it carries their employee id as a fourth.
+ *
+ * Appending an empty fourth segment unconditionally would have been
+ * tidier to read and would have changed every shared key in the system
+ * from 'a|b|c' to 'a|b|c|'. Nothing stored depends on this string - the
+ * database key is four real columns, and this is the lookup key and the
+ * advisory lock's text - but equivalence-test compares this function
+ * against Objective.gs directly and builds its whole log fixture with
+ * it, and 693 comparisons went red when I tried it. The suite was right:
+ * the shared case is not supposed to have changed, so it does not.
+ *
+ * An employee id is never blank, so a person's key can never collide
+ * with the shared one.
+ */
+function objLogKey(period, kind, ref, ownerId) {
+  const owner = String(ownerId === null || ownerId === undefined ? '' : ownerId).trim();
   return objPeriodCell(period) + '|' +
          String(kind === null || kind === undefined ? '' : kind)
            .trim().toUpperCase() + '|' +
-         String(ref === null || ref === undefined ? '' : ref).trim();
+         String(ref === null || ref === undefined ? '' : ref).trim() +
+         (owner ? '|' + owner : '');
 }
 
 
