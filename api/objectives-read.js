@@ -214,97 +214,135 @@ async function readObjLog(ownerId) {
 
   /*
     -----------------------------------------------------------------
-    AND A SECOND VIEW OF THE SAME ROWS, FOR THE DEPARTMENT.
+    AND A SECOND KEYING OF THE SAME ROWS: ONE PER PERSON PER OBJECTIVE.
     -----------------------------------------------------------------
 
-    objAutoAll works out UNIQUE_ROLES, which scores a SMART milestone -
-    and a SMART milestone is one shared square that everybody sees, so
-    its figure has to be the department's and not whoever happens to be
-    looking. Reading it off `byKey` would give every person a different
-    value for one shared number.
+    A unique role is individual. Six people named on one monthly check
+    are six pieces of work, and the department has done five of them when
+    five of them have ticked - not none, and not all.
 
-    Reading it off the SHARED rows alone would be worse: it would be
-    right today and then slowly freeze, because every tick made from
-    here on goes to somebody's own square and the shared row stops
-    moving. The milestone would sit at whatever it reached on the day
-    this shipped, and nothing on screen would say why.
+    So there is no single verdict on an objective to aggregate towards.
+    The department's figure counts PAIRS: every person on every objective
+    they are named on, each scored on its own. 96 objectives and 453
+    names between them is 453 things to count, which is what the sheet
+    actually describes.
 
-    So an objective's department figure is the AGGREGATE over the people
-    named on it: a slot counts as done when EVERY one of them has marked
-    it, because the objective is not done while one person's part is
-    not. The time is the LAST of theirs, for the same reason.
+    An earlier version of this combined the six into one square that was
+    done only when all six were. It read as strict and it threw away the
+    individuality that is the whole point of the sheet: five people
+    finishing and one not scored exactly the same as nobody starting.
 
-    An objective nobody is named on keeps its shared row exactly as it
-    is, which is what it does today.
+    objUniqueRolesScore and objProgressAll both walk a list of tasks and
+    read one log row for each, and both were proved line for line against
+    src/Objective.gs. Neither needs to learn what an owner is: they are
+    handed the expanded list and a log keyed to match, and they count
+    pairs without knowing it. expandByOwner below builds that list.
+
+    An objective nobody is named on stays as one entry on its shared row,
+    which is what it is today.
   */
-  const deptByKey = {};
-  Object.keys(byKey).forEach(function (k) { deptByKey[k] = byKey[k]; });
+  const owners = {};
+  (await db.query(
+    `SELECT o.objective_id, o.employee_id
+       FROM obj_task_owner o ORDER BY o.objective_id, o.employee_id`))
+    .forEach(function (o) {
+      if (!owners[o.objective_id]) owners[o.objective_id] = [];
+      owners[o.objective_id].push(o.employee_id);
+    });
 
-  const owners = await db.query('SELECT objective_id, employee_id FROM obj_task_owner');
-  const ownerCount = {};
-  owners.forEach(function (o) {
-    ownerCount[o.objective_id] = (ownerCount[o.objective_id] || 0) + 1;
-  });
-
-  /* every owned TASK row, gathered by objective and month */
-  const gathered = {};
+  const pairByKey = {};
   rows.forEach(function (r) {
     const owner = String(r.owner_id || '');
-    if (!owner) return;
-    if (String(r.kind || '').toUpperCase() !== 'TASK') return;
-    if (!ownerCount[r.ref_id]) return;      /* not named on it any more */
-    const k = objLogKey(r.period, r.kind, r.ref_id);
-    if (!gathered[k]) gathered[k] = [];
-    gathered[k].push(byKey[objLogKey(r.period, r.kind, r.ref_id, owner)]);
-  });
+    const isTask = String(r.kind || '').toUpperCase() === 'TASK';
 
-  Object.keys(gathered).forEach(function (k) {
-    const mates = gathered[k];
-    const ref = String(k.split('|')[2] || '');
     /*
-      EVERYONE, NOT EVERYONE WHO HAS A ROW. A person who has never
-      ticked has no row at all, and counting only the rows that exist
-      would call an objective done because the one person who bothered
-      finished it. So a short list is simply not complete.
+      A MILESTONE IS SHARED, so it keeps the key it has: expandByOwner
+      does not touch the plan, and objPlanSquares still looks its rows up
+      by the three segment key.
     */
-    if (mates.length < ownerCount[ref]) return deptMiss(k, mates, ownerCount[ref]);
-    deptByKey[k] = combine(mates);
-  });
-
-  function deptMiss(k, mates, need) {
-    /* some of them have never recorded anything: combine what there is
-       against the full count, so the missing people read as not done. */
-    deptByKey[k] = combine(mates, need);
-  }
-
-  function combine(mates, need) {
-    const want = need === undefined ? mates.length : need;
-    let marks = '';
-    const markedAt = {};
-    let longest = 0;
-    mates.forEach(function (m) { longest = Math.max(longest, (m.marks || '').length); });
-
-    for (let i = 0; i < longest; i++) {
-      let all = mates.length >= want;
-      let last = 0;
-      mates.forEach(function (m) {
-        if ((m.marks || '').charAt(i) !== DONE) all = false;
-        const t = (m.markedAt || {})[String(i)];
-        if (t > last) last = t;
-      });
-      marks += all ? DONE : PENDING;
-      if (all && last) markedAt[String(i)] = last;
+    if (!isTask) {
+      pairByKey[objLogKey(r.period, r.kind, r.ref_id)] =
+        byKey[objLogKey(r.period, r.kind, r.ref_id)];
+      return;
     }
 
-    const first = mates[0] || {};
-    return { period: first.period, kind: first.kind, ref: first.ref,
-             marks: marks, value: null, status: '', note: '',
-             by: '', byId: '', at: 0, history: [],
-             markedAt: markedAt, notes: {} };
-  }
+    if (!owner) {
+      /*
+        A SHARED TASK ROW. It is the only row an objective nobody is
+        named on will ever have, and expandByOwner leaves such an
+        objective under its own id - so this is the row it reads.
 
-  return { byKey: byKey, deptByKey: deptByKey, count: rows.length, owner: mine };
+        On an objective that DOES have owners it is the history from
+        before owner_id existed, and the expanded list has no entry
+        under the plain id for it to be read from. Carried anyway: it
+        costs one key, and dropping rows on the way through a reader is
+        how a figure goes quietly wrong.
+      */
+      pairByKey[objLogKey(r.period, r.kind, r.ref_id)] =
+        byKey[objLogKey(r.period, r.kind, r.ref_id)];
+      return;
+    }
+
+    if (!owners[r.ref_id]) return;            /* not named on it any more */
+    pairByKey[objLogKey(r.period, r.kind, pairId(r.ref_id, owner))] =
+      byKey[objLogKey(r.period, r.kind, r.ref_id, owner)];
+  });
+
+  return { byKey: byKey, pairByKey: pairByKey, owners: owners,
+           count: rows.length, owner: mine };
 }
 
 
-module.exports = { readObjPlan, readObjTasks, readObjLog };
+/*
+  ONE OBJECTIVE AND ONE PERSON, AS A SINGLE ID.
+
+  objLogKey takes a ref and nothing else, so a pair has to arrive as one
+  string. '#' because an objective id is letters, digits and hyphens -
+  OJT-005 - and a '#' in one would be a different kind of problem.
+*/
+const PAIR = '#';
+
+function pairId(objectiveId, employeeId) {
+  return String(objectiveId) + PAIR + String(employeeId);
+}
+
+function splitPairId(id) {
+  const at = String(id).indexOf(PAIR);
+  return at === -1
+    ? { objectiveId: String(id), employeeId: '' }
+    : { objectiveId: String(id).slice(0, at),
+        employeeId: String(id).slice(at + 1) };
+}
+
+
+/**
+ * The department's task list: one entry per person per objective.
+ *
+ * Handed to objUniqueRolesScore and objProgressAll in place of the
+ * ninety, so that each one counts 453 pieces of work rather than 96 -
+ * without either of them being changed, and so still equivalent.
+ *
+ * An objective nobody is named on comes through once, under its own id,
+ * exactly as it does today. A KPI is nobody's and comes through once too,
+ * which matters because objUniqueRolesScore counts the KPIs separately.
+ */
+function expandByOwner(tasks, owners) {
+  const out = [];
+  (tasks || []).forEach(function (t) {
+    const named = (owners || {})[t.id];
+    if (!named || !named.length) { out.push(t); return; }
+    named.forEach(function (who) {
+      const copy = {};
+      Object.keys(t).forEach(function (k) { copy[k] = t[k]; });
+      copy.id = pairId(t.id, who);
+      copy.ownerId = who;
+      copy.objectiveId = t.id;
+      out.push(copy);
+    });
+  });
+  return out;
+}
+
+
+module.exports = { readObjPlan, readObjTasks, readObjLog,
+                   expandByOwner, pairId, splitPairId, PAIR };

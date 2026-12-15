@@ -1047,13 +1047,18 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       THE DEPARTMENT'S VIEW, NOT THIS PERSON'S.
 
       objAutoAll works out UNIQUE_ROLES, and that scores a SMART
-      milestone - one shared square everybody sees. It has to be the same
-      number whoever is looking, so it reads the aggregate over everybody
-      named on each objective rather than the squares of whoever asked.
-      readObjLog's header says how that is built and why.
+      milestone - one shared square everybody sees - so it has to read
+      the same whoever is looking.
+
+      A UNIQUE ROLE IS INDIVIDUAL, so the department's figure counts
+      PAIRS: every person on every objective they are named on, each
+      scored on its own. Six people on one monthly check are six pieces
+      of work, and five of them having ticked is five done, not none.
+      readObjLog's header says how the list is built.
     */
-    const deptLog = { byKey: log.deptByKey, count: log.count };
-    const autoAll = obj.objAutoAll(tasks.tasks, deptLog, periods, now);
+    const deptTasks = objRead.expandByOwner(tasks.tasks, log.owners);
+    const deptLog = { byKey: log.pairByKey, count: log.count };
+    const autoAll = obj.objAutoAll(deptTasks, deptLog, periods, now);
 
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
 
@@ -1062,8 +1067,14 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
 
       An ordinary account is shown its own unique roles, so a card
       counting all ninety - most of them somebody else's - would be a
-      percentage of work they cannot see and are not measured on. An
-      admin sees everything, so for them it is everything.
+      percentage of work they cannot see and are not measured on. Theirs
+      are counted once each, against their own squares.
+
+      AN ADMIN IS SHOWN EVERYBODY'S, SO THEIRS COUNTS PAIRS. Counting 96
+      objectives once each would score most of them off a row the admin
+      does not own and nobody writes to any more. The department's
+      position is 453 pieces of work, and that is the figure an admin is
+      there to track.
 
       The SMART card is unaffected either way: those milestones are
       shared and `plan` is the same list for everybody.
@@ -1076,8 +1087,9 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       return !(me.assigned && me.assigned[t.id]);
     });
 
-    const progress = obj.objProgressAll(plan, visible, log, periods,
-                                        want, now, autoAll);
+    const progress = canSeeAll
+      ? obj.objProgressAll(plan, deptTasks, deptLog, periods, want, now, autoAll)
+      : obj.objProgressAll(plan, visible, log, periods, want, now, autoAll);
 
     /*
       THREE FIGURES THE READER DOES NOT RETURN, worked out here.
@@ -1255,12 +1267,14 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       unique: (autoAll[want] || {}).UNIQUE_ROLES || null,
       counts: {
         milestones: progress.plan.base,
-        /* the same list the cards and the grid describe, not all ninety */
+        /* the same list the grid draws, not all ninety */
         objectives: visible.length,
         eas: progress.tasks.base,
-        kpis: visible.length - progress.tasks.base,
+        kpis: visible.filter(function (t) { return t.kpi; }).length,
         /* and what is being left out, so the screen can say so */
         hidden: tasks.count - visible.length,
+        /* what the department's own figure is counted over */
+        pairs: deptTasks.length,
         logRows: log.count
       },
 

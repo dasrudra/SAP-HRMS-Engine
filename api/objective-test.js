@@ -857,6 +857,56 @@ chk('  a changed row is not also counted as unchanged',
       three.counts.hidden > one.counts.hidden,
       JSON.stringify({ owner: one.counts.hidden, stranger: three.counts.hidden }));
 
+  /*
+    AND THE ADMIN'S SUMMARY CARD COUNTS PAIRS, NOT OBJECTIVES.
+
+    An admin is shown everybody's roles, so a card counting 96
+    objectives once each would score most of them off a row the admin
+    does not own and nobody writes to any more. The department's
+    position is one piece of work per person per objective, and that is
+    what an admin is there to track.
+
+    A person's own card is the opposite: their objectives, counted once
+    each, against their own squares.
+  */
+  /*
+    AGAINST THE ADMIN'S OWN OBJECTIVE COUNT, NOT AGAINST THE PERSON'S.
+
+    The first version of this compared the admin's card to an ordinary
+    person's and asked only that it was bigger - which it is either way,
+    because the admin sees ninety-odd objectives and the person sees
+    three. Pointing the card back at the unexpanded list left it passing.
+  */
+  chk('AN ADMIN IS COUNTED OVER PAIRS, A PERSON OVER THEIR OWN ROLES',
+      boss.counts.pairs > boss.counts.objectives &&
+      boss.progress.tasks.base > boss.counts.objectives,
+      JSON.stringify({ pairs: boss.counts.pairs,
+                       objectives: boss.counts.objectives,
+                       adminCard: boss.progress.tasks.base,
+                       personCard: one.progress.tasks.base }));
+
+  /*
+    AND THE MILESTONE IS SCORED OVER PAIRS TOO. UNIQUE_ROLES feeds a
+    SMART milestone, and a SMART objective is common - one square
+    everybody sees - so it must read the same whoever asked AND it must
+    be counted over the individual roles, which is what it is about.
+  */
+  chk('THE SHARED MILESTONE IS SCORED OVER THE INDIVIDUAL ROLES',
+      boss.unique.total > boss.counts.objectives,
+      JSON.stringify({ milestoneCountedOver: boss.unique.total,
+                       objectives: boss.counts.objectives }));
+
+  chk('  AND READS THE SAME FOR EVERYBODY, BECAUSE IT IS ONE SHARED SQUARE',
+      one.unique.total === boss.unique.total &&
+      one.unique.due === boss.unique.due &&
+      one.unique.on === boss.unique.on,
+      JSON.stringify({ person: one.unique.total, admin: boss.unique.total }));
+
+  chk('  and a person\'s card is the roles they can see, not the whole sheet',
+      one.progress.tasks.base <= one.counts.objectives,
+      JSON.stringify({ card: one.progress.tasks.base,
+                       shown: one.counts.objectives }));
+
   chk('THE TICK BUTTON IS OFFERED ONLY WHERE IT WILL WORK',
       row(one, 'ZZV-001').mine === true &&
       row(three, 'ZZV-002').mine === true &&
@@ -905,25 +955,68 @@ chk('  a changed row is not also counted as unchanged',
     UNIQUE_ROLES SCORES A SMART MILESTONE, which is one shared square
     everybody sees, so it must read the same whoever is looking - and it
     must not freeze as people move to their own squares.
-  */
-  const deptKey = obj.objLogKey(PERIOD, 'TASK', 'ZZV-001');
-  let read = await objRead.readObjLog(VIS[0]);
 
-  chk('WITH EVERYBODY DONE, THE DEPARTMENT FIGURE IS DONE',
-      (read.deptByKey[deptKey] || {}).marks.charAt(0) === 'Y',
-      JSON.stringify((read.deptByKey[deptKey] || {}).marks));
+    A UNIQUE ROLE IS INDIVIDUAL, so there is no one verdict on an
+    objective to arrive at. The department counts PAIRS: two people on
+    ZZV-001 are two pieces of work, and when one of them has ticked the
+    department has done one of two - not none, and not both.
+  */
+  let read = await objRead.readObjLog(VIS[0]);
+  const pairKey = function (who) {
+    return obj.objLogKey(PERIOD, 'TASK', objRead.pairId('ZZV-001', who));
+  };
+  const markOf = function (k) { return String((read.pairByKey[k] || {}).marks || ''); };
+
+  chk('THE DEPARTMENT COUNTS ONE SQUARE PER PERSON PER OBJECTIVE',
+      markOf(pairKey(VIS[0])).charAt(0) === 'Y' &&
+      markOf(pairKey(VIS[1])).charAt(0) === 'Y',
+      JSON.stringify([markOf(pairKey(VIS[0])), markOf(pairKey(VIS[1]))]));
 
   await db.query(
     "DELETE FROM obj_log WHERE ref_id = 'ZZV-001' AND owner_id = $1", [VIS[1]]);
   read = await objRead.readObjLog(VIS[0]);
 
-  chk('  AND WITH ONE PERSON STILL TO DO IT, IT IS NOT',
-      (read.deptByKey[deptKey] || {}).marks.charAt(0) !== 'Y',
-      JSON.stringify((read.deptByKey[deptKey] || {}).marks));
+  /*
+    THE CHECK THAT SAYS WHY THE OLD AGGREGATE WAS WRONG. It combined the
+    two into one square that was done only when BOTH were, so one person
+    finishing and one not scored exactly the same as nobody starting -
+    which throws away the individuality that is the point of the sheet.
+  */
+  chk('  ONE PERSON FINISHING IS ONE DONE, NOT NONE AND NOT BOTH',
+      markOf(pairKey(VIS[0])).charAt(0) === 'Y' &&
+      markOf(pairKey(VIS[1])).charAt(0) !== 'Y',
+      JSON.stringify([markOf(pairKey(VIS[0])), markOf(pairKey(VIS[1]))]));
 
-  chk('  while the person who DID do it still sees their own square ticked',
+  chk('  and the person who did it still sees their own square ticked',
       (read.byKey[obj.objLogKey(PERIOD, 'TASK', 'ZZV-001', VIS[0])] || {})
         .marks.charAt(0) === 'Y');
+
+  /*
+    AND THE EXPANDED LIST IS WHAT MAKES THAT COUNTABLE. One entry per
+    pair, with an objective nobody is named on coming through once under
+    its own id - so the ported arithmetic counts 453 pieces of work
+    without being told what an owner is.
+  */
+  const allTasks = await objRead.readObjTasks();
+  const expanded = objRead.expandByOwner(
+    allTasks.tasks.filter(function (t) { return t.id.indexOf('ZZV-') === 0; }),
+    read.owners);
+
+  chk('AN OBJECTIVE WITH TWO PEOPLE ON IT BECOMES TWO ENTRIES',
+      expanded.filter(function (t) {
+        return objRead.splitPairId(t.id).objectiveId === 'ZZV-001';
+      }).length === 2,
+      JSON.stringify(expanded.map(function (t) { return t.id; })));
+
+  chk('  AND ONE NOBODY IS NAMED ON STAYS A SINGLE ENTRY, UNDER ITS OWN ID',
+      expanded.filter(function (t) { return t.id === 'ZZV-002'; }).length === 1,
+      JSON.stringify(expanded.map(function (t) { return t.id; })));
+
+  chk('  each expanded entry keeps the objective it came from',
+      expanded.every(function (t) {
+        return objRead.splitPairId(t.id).objectiveId.indexOf('ZZV-') === 0;
+      }) &&
+      expanded.every(function (t) { return t.frequency === 'Monthly'; }));
 
   /*
     A NOTE GOES ON THE SAME SQUARE AS THE TICK. On the shared row it
