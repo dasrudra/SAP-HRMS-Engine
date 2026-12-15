@@ -45,7 +45,8 @@ const path = require('path');
   the slowest honest file - it is the point past which something has gone
   wrong and the request should say so rather than hold a browser open.
 */
-const TIMEOUT_MS = 60 * 1000;
+const TIMEOUT_MS = Math.max(
+  1000, Number(process.env.PREVIEW_TIMEOUT_MS) || 60 * 1000);
 
 /* The kinds there is any point converting. learnKind's vocabulary. */
 const CONVERTS = ['slide', 'doc', 'sheet'];
@@ -75,18 +76,21 @@ const CONVERTS = ['slide', 'doc', 'sheet'];
   the moment somebody installs LibreOffice, and a server that has to be
   restarted to notice is a server that gets reported as broken.
 */
-function sofficePath() {
-  const told = String(process.env.SOFFICE_PATH || '').trim();
-  if (told) return fs.existsSync(told) ? preferConsole(told) : '';
-
-  const tries = process.platform === 'win32'
+function candidates(platform) {
+  return platform === 'win32'
     ? ['C:\\Program Files\\LibreOffice\\program\\soffice.com',
        'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
        'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.com',
        'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe']
     : ['/usr/bin/soffice', '/usr/lib/libreoffice/program/soffice',
        '/opt/libreoffice/program/soffice'];
+}
 
+function sofficePath() {
+  const told = String(process.env.SOFFICE_PATH || '').trim();
+  if (told) return fs.existsSync(told) ? preferConsole(told) : '';
+
+  const tries = candidates(process.platform);
   for (let i = 0; i < tries.length; i++) {
     if (fs.existsSync(tries[i])) return tries[i];
   }
@@ -280,9 +284,16 @@ function toPdf(bytes, filename) {
       '--convert-to', 'pdf', '--outdir', dir, inFile
     ];
 
+    /*
+      Read here and not at require(), so a test can shorten it and so a
+      slow machine can be given longer in api\.env without a code change.
+    */
+    const limit = Math.max(1000, Number(process.env.PREVIEW_TIMEOUT_MS) ||
+                                 60 * 1000);
+
     const began = Date.now();
     const child = execFile(soffice, args,
-      { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+      { timeout: limit, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
     function (err, stdout, stderr) {
       /*
         THE EXIT CODE IS NOT THE ANSWER. soffice reports success in
@@ -307,41 +318,57 @@ function toPdf(bytes, filename) {
       }
       if (pdf && pdf.length > 0) { resolve({ ok: true, pdf: pdf, ms: took }); return; }
 
-      if (err && (err.killed || err.signal)) {
-        killTree(child);
-        resolve({ ok: false, off: true, ms: took,
-                  why: 'LibreOffice did not finish within ' +
-                       Math.round(TIMEOUT_MS / 1000) + ' seconds and was stopped' });
-        return;
-      }
+      if (err && (err.killed || err.signal)) killTree(child);
 
-      /*
-        NOTHING CAME OUT, AND IT IS WORTH SAYING WHICH KIND OF NOTHING.
-
-        A run that ends in well under a second having written no file is
-        the signature of the windowed launcher passing the job to a
-        LibreOffice that is already running - not of a file it could not
-        read. Naming it costs one line and saves the afternoon that
-        "LibreOffice produced nothing from it" otherwise costs.
-      */
       const said = String(stderr || stdout || '').split('\n')
         .map(function (l) { return l.trim(); })
         .filter(Boolean)[0] || '';
 
-      resolve({
-        ok: false, off: true, ms: took,
-        why: 'LibreOffice produced nothing from it' +
-             (took < 1500
-               ? ' - it exited after ' + took + 'ms, which usually means ' +
-                 'another LibreOffice is already running and this one ' +
-                 'handed the job to it'
-               : '') +
-             (said ? ' (' + said + ')'
-                   : (err && err.message
-                       ? ' (' + String(err.message).split('\n')[0] + ')' : ''))
-      });
+      const v = verdict(err, said, took, limit);
+      resolve({ ok: false, off: v.off, why: v.why, ms: took });
     });
   });
+}
+
+
+/*
+  NOTHING CAME OUT - WHICH KIND OF NOTHING, AND WHOSE FAULT.
+
+  Pulled out of the callback so it can be asked directly. It was inside
+  it, and the mutation sweep showed that nothing checked the timeout
+  branch at all: an attempt to force one by pointing the converter at a
+  program that exits immediately lands HERE instead, in the
+  produced-nothing branch, and since both answer "the machine" the
+  check passed without once reaching the line it was written for.
+
+  Every answer is off: true. None of these is evidence about the file -
+  see toPdf's note on which way round to be wrong - and the sentence is
+  the only thing that differs.
+
+  A run that ends in well under a second having written no file is the
+  signature of the windowed launcher handing the job to a LibreOffice
+  that is already running. Saying so costs one line and saves the
+  afternoon that "LibreOffice produced nothing from it" otherwise costs.
+*/
+function verdict(err, said, took, limit) {
+  if (err && (err.killed || err.signal)) {
+    const secs = Math.max(1, Math.round(limit / 1000));
+    return { off: true,
+             why: 'LibreOffice did not finish within ' + secs +
+                  (secs === 1 ? ' second' : ' seconds') + ' and was stopped' };
+  }
+  return {
+    off: true,
+    why: 'LibreOffice produced nothing from it' +
+         (took < 1500 && !said
+           ? ' - it exited after ' + took + 'ms, which usually means ' +
+             'another LibreOffice is already running and this one handed ' +
+             'the job to it'
+           : '') +
+         (said ? ' (' + said + ')'
+               : (err && err.message
+                   ? ' (' + String(err.message).split('\n')[0] + ')' : ''))
+  };
 }
 
 
@@ -369,6 +396,8 @@ function killTree(child) {
 module.exports = {
   CONVERTS: CONVERTS,
   TIMEOUT_MS: TIMEOUT_MS,
+  candidates: candidates,
+  verdict: verdict,
   fileUrl: fileUrl,
   sofficePath: sofficePath,
   converterInstalled: converterInstalled,

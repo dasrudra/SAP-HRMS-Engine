@@ -4080,6 +4080,63 @@ async function main() {
           (await contentModule.knowledgePreview(quiet.file)).ok === true);
 
     /*
+      AND A CONVERTER THAT NEVER COMES BACK IS ALSO THE MACHINE.
+
+      A deck that takes longer than the limit says nothing about the
+      deck: the machine was busy, the file is large, or LibreOffice
+      wedged. Writing that off as final would be the same permanent
+      mistake as the empty output folder above - and the mutation sweep
+      found this one unguarded, which is how it got written.
+
+      Asked of the decision itself rather than by making something
+      hang. The first attempt at this pointed the converter at a
+      program that exits immediately, which lands in the
+      produced-nothing branch, NOT the timeout one - and since both
+      answer "the machine", the check passed without ever reaching the
+      line it was written for. A test that cannot fail is worse than no
+      test, so the three endings are now put to the function that
+      decides them, with the sentence each must carry.
+    */
+    const timedOut = preview.verdict({ killed: true }, '', 1200, 1200);
+    check('A CONVERTER THAT NEVER COMES BACK IS THE MACHINE TOO',
+          timedOut.off === true && /did not finish within 1 second/
+            .test(timedOut.why),
+          JSON.stringify(timedOut));
+
+    const vanished = preview.verdict(null, '', 300, 60000);
+    check('  and one that exits at once having written nothing names the ' +
+          'launcher, which is what that means on Windows',
+          vanished.off === true && /produced nothing/.test(vanished.why) &&
+          /already running/.test(vanished.why),
+          JSON.stringify(vanished));
+
+    const refused = preview.verdict(
+      null, 'Error: source file could not be loaded', 4200, 60000);
+    check('  and one that worked at it and refused passes on what it said',
+          refused.off === true &&
+          /source file could not be loaded/.test(refused.why) &&
+          !/already running/.test(refused.why),
+          JSON.stringify(refused));
+
+    /*
+      THE WINDOWS BINARY, PICKED IN THE RIGHT ORDER.
+
+      soffice.exe is the windowed launcher: handed a conversion it can
+      pass the job to a LibreOffice that is already running and exit at
+      once having written nothing. soffice.com beside it is the console
+      build and waits. Asked of the list rather than of this machine,
+      because the list is the decision and this machine is Linux.
+    */
+    const winTries = preview.candidates('win32');
+    check('ON WINDOWS THE CONSOLE BUILD IS TRIED BEFORE THE LAUNCHER',
+          winTries.length >= 2 &&
+          winTries.filter(function (t) { return /soffice\.com$/i.test(t); })
+            .length === 2 &&
+          winTries.indexOf('C:\\Program Files\\LibreOffice\\program\\soffice.com') <
+          winTries.indexOf('C:\\Program Files\\LibreOffice\\program\\soffice.exe'),
+          winTries.join(' | '));
+
+    /*
       AND THE PROFILE URL, which is what made that happen on Windows and
       not here. LibreOffice takes -env:UserInstallation as a URL, and a
       local path written as one needs THREE slashes: file:///C:/Temp/x.
