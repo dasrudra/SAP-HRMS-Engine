@@ -1031,16 +1031,53 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         : periods[periods.length - 1];   // past the end: show the last month
     }
 
+    /*
+      THE LOG IS READ AS THE PERSON LOOKING AT IT.
+
+      readObjLog lays their own TASK squares over the shared keys, so
+      every ported function below computes THEIR progress without any of
+      them having to learn what an owner is. See its own header.
+    */
     const [plan, tasks, log] = await Promise.all([
-      objRead.readObjPlan(), objRead.readObjTasks(), objRead.readObjLog()
+      objRead.readObjPlan(), objRead.readObjTasks(),
+      objRead.readObjLog(req.user.employeeId)
     ]);
 
-    const autoAll = obj.objAutoAll(tasks.tasks, log, periods, now);
+    /*
+      THE DEPARTMENT'S VIEW, NOT THIS PERSON'S.
 
-    const progress = obj.objProgressAll(plan, tasks.tasks, log, periods,
-                                        want, now, autoAll);
+      objAutoAll works out UNIQUE_ROLES, and that scores a SMART
+      milestone - one shared square everybody sees. It has to be the same
+      number whoever is looking, so it reads the aggregate over everybody
+      named on each objective rather than the squares of whoever asked.
+      readObjLog's header says how that is built and why.
+    */
+    const deptLog = { byKey: log.deptByKey, count: log.count };
+    const autoAll = obj.objAutoAll(tasks.tasks, deptLog, periods, now);
 
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
+
+    /*
+      THE TWO SUMMARY CARDS DESCRIBE WHAT THE READER CAN SEE.
+
+      An ordinary account is shown its own unique roles, so a card
+      counting all ninety - most of them somebody else's - would be a
+      percentage of work they cannot see and are not measured on. An
+      admin sees everything, so for them it is everything.
+
+      The SMART card is unaffected either way: those milestones are
+      shared and `plan` is the same list for everybody.
+    */
+    const canSeeAll = me.admin;
+    const visible = tasks.tasks.filter(function (t) {
+      if (canSeeAll) return true;
+      if (t.kpi) return true;
+      if (me.owns && me.owns[t.id]) return true;
+      return !(me.assigned && me.assigned[t.id]);
+    });
+
+    const progress = obj.objProgressAll(plan, visible, log, periods,
+                                        want, now, autoAll);
 
     /*
       THREE FIGURES THE READER DOES NOT RETURN, worked out here.
@@ -1143,8 +1180,27 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       };
     });
 
-    /* ---- the ninety, with this month's marks on each ---- */
-    const taskList = tasks.tasks.map(function (t) {
+    /*
+      ---- the ninety, with this month's marks on each ----
+
+      `visible` is worked out above, where the progress cards need it
+      too. A unique role is what ONE person is measured on and nobody
+      sees anybody else's, so an ordinary account gets:
+
+        - the objectives they are named on
+        - the KPIs, which are the engine's and nobody's to tick
+        - objectives NOBODY is named on yet
+
+      The last is the transition the module fallback in objMayTick
+      describes: until the workbook's names are matched to accounts no
+      objective has an owner, and hiding all of them would empty the
+      screen rather than protect anything. It shrinks to nothing as the
+      names are confirmed.
+
+      An admin and the master see all of them, which is what they were
+      asked to be able to do.
+    */
+    const taskList = visible.map(function (t) {
       const entry = log.byKey[obj.objLogKey(want, obj.OBJ_KIND_TASK, t.id)];
       const state = obj.objTaskState(t, entry ? entry.marks : '', want, now,
                                      entry ? entry.markedAt : null);
@@ -1199,9 +1255,12 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       unique: (autoAll[want] || {}).UNIQUE_ROLES || null,
       counts: {
         milestones: progress.plan.base,
-        objectives: tasks.count,
+        /* the same list the cards and the grid describe, not all ninety */
+        objectives: visible.length,
         eas: progress.tasks.base,
-        kpis: tasks.count - progress.tasks.base,
+        kpis: visible.length - progress.tasks.base,
+        /* and what is being left out, so the screen can say so */
+        hidden: tasks.count - visible.length,
         logRows: log.count
       },
 
@@ -1462,10 +1521,19 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
 
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
     if (!objWrite.objMayTick(me, task)) {
+      /*
+        SAY WHICH OF THE TWO REASONS IT IS. "it is not your module" on an
+        objective that has an owner sends somebody to ask about their
+        Module cell, which is not the problem and cannot fix it.
+      */
+      const theirs = me.assigned && me.assigned[task.id];
       return res.status(403).json({ ok: false,
-        error: me.reason ||
-          ('That objective belongs to the ' + task.group + ' module. You ' +
-           'can tick the ones for your own module.') });
+        error: theirs
+          ? ('That objective is assigned to somebody else. Each person ' +
+             'ticks their own, so only the people named on it can mark it.')
+          : (me.reason ||
+             ('That objective belongs to the ' + task.group + ' module. You ' +
+              'can tick the ones for your own module.')) });
     }
 
     const slots = obj.objSlotCount(period, task.frequency);
@@ -1515,7 +1583,18 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
 
         return { marks: marks, markedAt: markedAt };
       },
-      { name: me.name, id: me.id });
+      { name: me.name, id: me.id },
+      /*
+        WHOSE SQUARE. objTickOwner is the mirror of objMayTick, which
+        decided a moment ago that this press was allowed: an objective
+        they are named on goes to their own square, one nobody is named
+        on goes to the shared row, which is where it goes today.
+
+        One function for both so the screen and the write cannot
+        disagree - a mark on a row the page never reads back from looks
+        exactly like a press that did nothing.
+      */
+      objWrite.objTickOwner(me, task));
 
     const state = obj.objTaskState(task, marks, period, new Date(), markedAt);
     res.json({
@@ -1746,6 +1825,17 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
     let slots;
 
+    /*
+      A NOTE GOES ON THE SAME SQUARE AS THE TICK IT EXPLAINS.
+
+      A milestone is shared, so its note is shared - '' - as it always
+      was. A unique role is one square per person, and writing the note
+      on the shared row while the tick went to their own would put the
+      two in different places: the note would be saved, and the grid
+      that wrote it would never show it again.
+    */
+    let noteOwner = '';
+
     if (kind === obj.OBJ_KIND_PLAN) {
       if (!me.planner) {
         return res.status(403).json({ ok: false,
@@ -1770,11 +1860,16 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
           error: 'There is no objective with that id.' });
       }
       if (!objWrite.objMayTick(me, task)) {
+        const theirs = me.assigned && me.assigned[task.id];
         return res.status(403).json({ ok: false,
-          error: me.reason ||
-            ('That objective belongs to the ' + task.group + ' module. You ' +
-             'can write notes on the ones for your own module.') });
+          error: theirs
+            ? ('That objective is assigned to somebody else. Each person ' +
+               'keeps their own notes on it.')
+            : (me.reason ||
+               ('That objective belongs to the ' + task.group + ' module. ' +
+                'You can write notes on the ones for your own module.')) });
       }
+      noteOwner = objWrite.objTickOwner(me, task);
       slots = obj.objSlotCount(period, task.frequency);
 
     } else {
@@ -1821,7 +1916,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       }
       saved = notes[key] || null;
       return { notes: notes, noteSlot: slot };
-    }, { name: me.name, id: me.id });
+    }, { name: me.name, id: me.id }, noteOwner);
 
     res.json({ ok: true, kind: kind, id: ref, period: period, slot: slot,
                note: saved });

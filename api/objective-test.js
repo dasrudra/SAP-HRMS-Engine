@@ -42,6 +42,7 @@ require('dotenv').config();
 const roles = require('./objective-roles');
 const book = require('./objective-book');
 const obj = require('./objectives');
+const objRead = require('./objectives-read');
 const db = require('./db');
 
 let bad = 0, total = 0;
@@ -738,6 +739,213 @@ chk('  a changed row is not also counted as unchanged',
 
   await db.query(
     "DELETE FROM obj_log WHERE kind = 'TASK' AND ref_id LIKE $1", [OID + '%']);
+
+  // =======================================================================
+  console.log('');
+  console.log('  Whose roles a person is shown, and whose they may tick');
+  // =======================================================================
+
+  /*
+    OVER HTTP, AGAINST THE REAL ROUTES. The rule being checked - nobody
+    sees anybody else's unique roles - is enforced by the server and not
+    by the page, so it has to be asked of the server. A screen that
+    merely does not draw a row is one devtools tab away from handing it
+    over.
+
+    THREE PEOPLE AND TWO OBJECTIVES:
+      ZZV-001  named to VIS ONE and VIS TWO
+      ZZV-002  named to nobody the directory knows
+    VIS THREE is in the same module as both and is named on neither.
+  */
+  const VIS = ['20995101', '20995102', '20995103'];
+  const B = 'http://127.0.0.1:3000';
+
+  const wipeVis = async function () {
+    await db.query("DELETE FROM obj_log        WHERE ref_id       LIKE 'ZZV-%'");
+    await db.query("DELETE FROM obj_task_owner WHERE objective_id LIKE 'ZZV-%'");
+    await db.query("DELETE FROM obj_task       WHERE objective_id LIKE 'ZZV-%'");
+    await db.query('DELETE FROM obj_person     WHERE employee_id  = ANY($1)', [VIS]);
+    await db.query('DELETE FROM team           WHERE employee_id  = ANY($1)', [VIS]);
+  };
+  await wipeVis();
+
+  for (let i = 0; i < VIS.length; i++) {
+    await db.query(
+      `INSERT INTO team (employee_id, full_name, module, is_active)
+       VALUES ($1, $2, 'FI', true)`, [VIS[i], 'Vis Person ' + (i + 1)]);
+    await db.query(
+      `INSERT INTO account (employee_id, password_hash, role, full_name, must_change)
+       VALUES ($1, 'no-password-in-a-test', 'USER', $2, false)
+       ON CONFLICT (employee_id) DO UPDATE SET role = 'USER', must_change = false`,
+      [VIS[i], 'Vis Person ' + (i + 1)]);
+  }
+
+  await db.query(
+    `INSERT INTO obj_task
+       (objective_id, objective_name, grp, area, kpi, frequency, owner, owner_mg)
+     VALUES ('ZZV-001', 'Named to two people', 'FI', 'RMG', false, 'Monthly',
+             'VisOne / VisTwo', ''),
+            ('ZZV-002', 'Named to nobody',     'FI', 'RMG', false, 'Monthly',
+             'Harrow', '')`);
+  await db.query(
+    `INSERT INTO obj_person (short_name, employee_id, confirmed_by, confirmed_at)
+     VALUES ('VisOne', $1, 'objective-test', now()),
+            ('VisTwo', $2, 'objective-test', now())`, [VIS[0], VIS[1]]);
+  await roles.rebuildOwners();
+
+  const auth = require('./auth');
+  const asMe = function (id, role) {
+    return { Authorization: 'Bearer ' + auth.signToken(id, role || 'USER') };
+  };
+  const screen = async function (id, role) {
+    const r = await fetch(B + '/api/objectives?period=' + PERIOD,
+                          { headers: asMe(id, role) });
+    return r.json();
+  };
+  const tick = async function (id, objective, slot, role) {
+    const r = await fetch(B + '/api/objectives/tick-task', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, asMe(id, role)),
+      body: JSON.stringify({ task_id: objective, period: PERIOD,
+                             slot: slot, mark: 'Y' })
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const shown = function (page) {
+    return (page.tasks.list || []).map(function (t) { return t.id; })
+      .filter(function (x) { return x.indexOf('ZZV-') === 0; }).sort();
+  };
+  const row = function (page, id) {
+    return (page.tasks.list || []).filter(function (t) { return t.id === id; })[0];
+  };
+
+  const one = await screen(VIS[0]);
+  const two = await screen(VIS[1]);
+  const three = await screen(VIS[2]);
+  /*
+    THE SAME PERSON AS VIS THREE, SIGNED AS THE MASTER. Role is then the
+    only difference between `three` and `boss` - same account, same
+    module, same objectives - so what changes can only be the role. A
+    separate admin account would have left a second explanation open.
+  */
+  const boss = await screen(VIS[2], 'MASTER');
+
+  chk('A PERSON IS SHOWN THE ROLES THEY ARE NAMED ON',
+      shown(one).join(',') === 'ZZV-001,ZZV-002', JSON.stringify(shown(one)));
+
+  /*
+    THE RULE THE WHOLE FEATURE EXISTS FOR. VIS THREE is in the same
+    module as ZZV-001 and would have seen it under the old rule.
+  */
+  chk('  AND IS NOT SHOWN SOMEBODY ELSE\'S, EVEN IN THEIR OWN MODULE',
+      shown(three).join(',') === 'ZZV-002', JSON.stringify(shown(three)));
+
+  /*
+    AN OBJECTIVE NOBODY IS NAMED ON STAYS VISIBLE. Until the workbook's
+    names are matched to accounts nothing has an owner, and hiding all of
+    it would empty the screen rather than protect anything.
+  */
+  chk('  an objective nobody is named on is still shown to everybody',
+      shown(three).indexOf('ZZV-002') !== -1 &&
+      shown(one).indexOf('ZZV-002') !== -1);
+
+  chk('THE MASTER SEES EVERY ONE OF THEM',
+      shown(boss).join(',') === 'ZZV-001,ZZV-002' && boss.counts.hidden === 0,
+      JSON.stringify({ shown: shown(boss), hidden: boss.counts.hidden }));
+
+  chk('  and an ordinary account is told how many it is not being shown',
+      three.counts.hidden > one.counts.hidden,
+      JSON.stringify({ owner: one.counts.hidden, stranger: three.counts.hidden }));
+
+  chk('THE TICK BUTTON IS OFFERED ONLY WHERE IT WILL WORK',
+      row(one, 'ZZV-001').mine === true &&
+      row(three, 'ZZV-002').mine === true &&
+      !row(three, 'ZZV-001'),
+      JSON.stringify({ ownerOnOwn: row(one, 'ZZV-001').mine,
+                       strangerOnUnowned: row(three, 'ZZV-002').mine }));
+
+  // ---- and now the ticking itself -------------------------------------
+  const t1 = await tick(VIS[0], 'ZZV-001', 0);
+  chk('AN OWNER MAY TICK THEIR OWN', t1.status === 200,
+      t1.status + ' ' + (t1.body.error || ''));
+
+  const after1 = await screen(VIS[0]);
+  const other1 = await screen(VIS[1]);
+
+  chk('  AND IT DOES NOT TICK IT FOR THE OTHER PERSON NAMED ON IT',
+      row(after1, 'ZZV-001').marks.charAt(0) === 'Y' &&
+      row(other1, 'ZZV-001').marks.charAt(0) !== 'Y',
+      JSON.stringify({ who_ticked: row(after1, 'ZZV-001').marks,
+                       the_other: row(other1, 'ZZV-001').marks }));
+
+  await tick(VIS[1], 'ZZV-001', 0);
+  const twoRows = await db.query(
+    "SELECT owner_id, marks FROM obj_log WHERE ref_id = 'ZZV-001' ORDER BY owner_id");
+
+  chk('  and when both have ticked there are two rows, one each',
+      twoRows.length === 2 && twoRows[0].owner_id === VIS[0] &&
+      twoRows[1].owner_id === VIS[1], JSON.stringify(twoRows));
+
+  const refused = await tick(VIS[2], 'ZZV-001', 0);
+  chk('A STRANGER IS REFUSED BY THE SERVER, NOT ONLY BY THE SCREEN',
+      refused.status === 403, String(refused.status));
+
+  /*
+    AND TOLD THE RIGHT REASON. "it is not your module" on an objective
+    that has an owner sends somebody to ask for their Module cell to be
+    filled in, which is not the problem and cannot fix it.
+  */
+  chk('  and told it is assigned to somebody, not that it is the wrong module',
+      /assigned to somebody else/i.test(String(refused.body.error)) &&
+      !/module/i.test(String(refused.body.error)),
+      String(refused.body.error).slice(0, 80));
+
+  // ---- the department figure ------------------------------------------
+  /*
+    UNIQUE_ROLES SCORES A SMART MILESTONE, which is one shared square
+    everybody sees, so it must read the same whoever is looking - and it
+    must not freeze as people move to their own squares.
+  */
+  const deptKey = obj.objLogKey(PERIOD, 'TASK', 'ZZV-001');
+  let read = await objRead.readObjLog(VIS[0]);
+
+  chk('WITH EVERYBODY DONE, THE DEPARTMENT FIGURE IS DONE',
+      (read.deptByKey[deptKey] || {}).marks.charAt(0) === 'Y',
+      JSON.stringify((read.deptByKey[deptKey] || {}).marks));
+
+  await db.query(
+    "DELETE FROM obj_log WHERE ref_id = 'ZZV-001' AND owner_id = $1", [VIS[1]]);
+  read = await objRead.readObjLog(VIS[0]);
+
+  chk('  AND WITH ONE PERSON STILL TO DO IT, IT IS NOT',
+      (read.deptByKey[deptKey] || {}).marks.charAt(0) !== 'Y',
+      JSON.stringify((read.deptByKey[deptKey] || {}).marks));
+
+  chk('  while the person who DID do it still sees their own square ticked',
+      (read.byKey[obj.objLogKey(PERIOD, 'TASK', 'ZZV-001', VIS[0])] || {})
+        .marks.charAt(0) === 'Y');
+
+  /*
+    A NOTE GOES ON THE SAME SQUARE AS THE TICK. On the shared row it
+    would be saved and then never shown again by the grid that wrote it.
+  */
+  const noted = await fetch(B + '/api/objectives/note', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, asMe(VIS[0])),
+    body: JSON.stringify({ kind: 'TASK', ref_id: 'ZZV-001', period: PERIOD,
+                           slot: 0, note: 'mine alone' })
+  });
+  const noteRows = await db.query(
+    `SELECT owner_id, notes FROM obj_log
+      WHERE ref_id = 'ZZV-001' AND notes::text LIKE '%mine alone%'`);
+
+  chk('A NOTE IS WRITTEN ON THE SAME SQUARE AS THE TICK IT EXPLAINS',
+      noted.status === 200 && noteRows.length === 1 &&
+      noteRows[0].owner_id === VIS[0],
+      noted.status + ' ' + JSON.stringify(noteRows.map(function (r) {
+        return r.owner_id; })));
+
+  await wipeVis();
 
   /* clean up, taking only this suite's own marks */
   await db.query('DELETE FROM obj_task_owner WHERE objective_id LIKE $1', [OID + '%']);

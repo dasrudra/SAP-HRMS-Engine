@@ -308,7 +308,45 @@ async function ownedBy(employeeId) {
 }
 
 
+/**
+ * Every objective that ANYBODY is named on, as a set.
+ *
+ * This is what lets the module fallback in objMayTick shrink rather than
+ * linger: the moment one person is matched to an objective, it stops
+ * being nobody's, and the people whose module merely happens to match
+ * stop being offered it.
+ */
+async function assignedObjectives() {
+  const rows = await db.query(
+    'SELECT DISTINCT objective_id FROM obj_task_owner');
+  const out = {};
+  rows.forEach(function (r) { out[r.objective_id] = true; });
+  return out;
+}
+
+
+/**
+ * Who is named on each objective, for the screen that shows everybody.
+ *
+ *   { objective_id: [ { employeeId, fullName, in_rmg, in_mg } ] }
+ */
+async function ownersOf() {
+  const rows = await db.query(
+    `SELECT o.objective_id, o.employee_id, o.in_rmg, o.in_mg, t.full_name
+       FROM obj_task_owner o
+       JOIN team t ON t.employee_id = o.employee_id
+      ORDER BY o.objective_id, t.full_name`);
+  const out = {};
+  rows.forEach(function (r) {
+    if (!out[r.objective_id]) out[r.objective_id] = [];
+    out[r.objective_id].push({ employeeId: r.employee_id,
+      fullName: r.full_name, in_rmg: r.in_rmg, in_mg: r.in_mg });
+  });
+  return out;
+}
+
+
 module.exports = {
   splitNames, words, candidatesFor, propose, namesInTasks,
-  rebuildOwners, ownedBy
+  rebuildOwners, ownedBy, assignedObjectives, ownersOf
 };

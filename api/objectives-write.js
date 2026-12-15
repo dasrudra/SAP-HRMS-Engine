@@ -34,8 +34,17 @@ async function objWhoAmI(employeeId, role) {
   const admin = ROLE_RANK[String(role || '').toUpperCase()] >= ROLE_RANK.ADMIN;
 
   const me = { id: id, name: id, admin: admin,
-               groups: [], all: admin, planner: admin, reason: '' };
+               groups: [], all: admin, planner: admin, reason: '',
+               /*
+                 owns     - the objectives this person is named on
+                 assigned - the objectives ANYBODY is named on
+               */
+               owns: {}, assigned: {} };
   if (!id) return me;
+
+  const roles = require('./objective-roles');
+  me.owns = await roles.ownedBy(id);
+  me.assigned = await roles.assignedObjectives();
 
   const rows = await db.query(
     'SELECT full_name, module, is_head FROM team WHERE employee_id = $1', [id]);
@@ -68,22 +77,62 @@ async function objWhoAmI(employeeId, role) {
 /**
  * Whether this person may tick this objective.   [Objective.gs:1685]
  *
- * TAKES THE OBJECTIVE, NOT ITS GROUP NAME, so that the two rules that
- * decide this - it is a KPI, and it is not your module - live together.
- * The first version took the group, which meant an admin got true for the
- * four KPIs: the page drew a tick button and the endpoint then refused the
- * press. A button that does nothing is worse than no button.
+ * TAKES THE OBJECTIVE, NOT ITS GROUP NAME, so that the rules that decide
+ * this live together. The first version took the group, which meant an
+ * admin got true for the four KPIs: the page drew a tick button and the
+ * endpoint then refused the press. A button that does nothing is worse
+ * than no button.
  *
  * A KPI IS NOBODY'S TO TICK, an admin included. Its figure comes from the
  * engine, and a hand-set tick beside a measured percentage is a second,
  * quieter answer to a question that already has one.
+ *
+ * ---------------------------------------------------------------------
+ * A UNIQUE ROLE IS NOW TICKED BY THE PERSON IT IS ASSIGNED TO.
+ * ---------------------------------------------------------------------
+ *
+ * It used to be ticked by anybody whose module matched its Group, which
+ * was right while the sheet was a departmental checklist and is wrong
+ * now that it is what each person is measured on.
+ *
+ * THE MODULE RULE STAYS FOR AN OBJECTIVE NOBODY IS NAMED ON. Not as a
+ * loophole - as the only answer that does not break the screen on the
+ * day this ships. The workbook's names have to be matched to accounts
+ * before anybody owns anything, and until a name is confirmed its
+ * objectives belong to no one. Refusing those outright would empty most
+ * of the department's screens until all of the matching was done; the
+ * module rule is what they do today, so that is what they keep doing.
+ *
+ * It shrinks to nothing as names are confirmed, and `assigned` is what
+ * makes that true: the moment ONE person is named on an objective, the
+ * module rule stops applying to it for everybody else.
  */
 function objMayTick(me, task) {
   if (!me || !me.id || !task) return false;
   if (task.kpi) return false;
+  if (me.owns && me.owns[task.id]) return true;        /* it is theirs */
+  if (me.assigned && me.assigned[task.id]) return false; /* somebody else's */
   if (me.all) return true;
   const g = String(task.group || '').trim().toUpperCase();
   return me.groups.indexOf(g) !== -1;
+}
+
+
+/**
+ * Whose square a tick by this person goes to. '' is the shared row.
+ *
+ * ONE FUNCTION, BECAUSE THE SCREEN AND THE WRITE MUST NOT DISAGREE. If
+ * the page decides a square is yours and the write puts the mark on the
+ * shared row, the tick lands somewhere the page will never read it back
+ * from, and it looks like the press did nothing.
+ *
+ * It is the mirror of objMayTick: owned -> your square; nobody's ->
+ * the shared row, which is where it goes today and where the ticks made
+ * before any of this was built already are.
+ */
+function objTickOwner(me, task) {
+  if (!me || !task) return '';
+  return (me.owns && me.owns[task.id]) ? String(me.id || '') : '';
 }
 
 
@@ -233,4 +282,4 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId) {
 }
 
 
-module.exports = { objWhoAmI, objMayTick, writeObjLog, ROLE_RANK };
+module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog, ROLE_RANK };
