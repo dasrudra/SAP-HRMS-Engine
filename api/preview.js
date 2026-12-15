@@ -45,8 +45,7 @@ const path = require('path');
   the slowest honest file - it is the point past which something has gone
   wrong and the request should say so rather than hold a browser open.
 */
-const TIMEOUT_MS = Math.max(
-  1000, Number(process.env.PREVIEW_TIMEOUT_MS) || 60 * 1000);
+const TIMEOUT_MS = 60 * 1000;
 
 /* The kinds there is any point converting. learnKind's vocabulary. */
 const CONVERTS = ['slide', 'doc', 'sheet'];
@@ -284,16 +283,9 @@ function toPdf(bytes, filename) {
       '--convert-to', 'pdf', '--outdir', dir, inFile
     ];
 
-    /*
-      Read here and not at require(), so a test can shorten it and so a
-      slow machine can be given longer in api\.env without a code change.
-    */
-    const limit = Math.max(1000, Number(process.env.PREVIEW_TIMEOUT_MS) ||
-                                 60 * 1000);
-
     const began = Date.now();
     const child = execFile(soffice, args,
-      { timeout: limit, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+      { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
     function (err, stdout, stderr) {
       /*
         THE EXIT CODE IS NOT THE ANSWER. soffice reports success in
@@ -324,7 +316,7 @@ function toPdf(bytes, filename) {
         .map(function (l) { return l.trim(); })
         .filter(Boolean)[0] || '';
 
-      const v = verdict(err, said, took, limit);
+      const v = verdict(err, said, took, TIMEOUT_MS);
       resolve({ ok: false, off: v.off, why: v.why, ms: took });
     });
   });

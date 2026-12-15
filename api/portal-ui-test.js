@@ -4110,13 +4110,37 @@ async function main() {
           /already running/.test(vanished.why),
           JSON.stringify(vanished));
 
-    const refused = preview.verdict(
+    /*
+      AND A FAST FAILURE THAT CAME WITH A REASON IS NOT THE LAUNCHER.
+
+      The launcher guess is made on the strength of a run ending in
+      under a second and a half with nothing written. That is only a
+      guess, and it is only worth making when there is nothing better:
+      LibreOffice rejects a corrupt file in a few hundred milliseconds
+      and SAYS so, and pinning "another LibreOffice is already running"
+      onto that sentence contradicts it.
+
+      Timed at 400ms deliberately. The first version of this check used
+      4200, where the under-a-second-and-a-half test is false either
+      way - so removing the guard changed nothing it looked at and the
+      sweep walked straight past it. Two conditions need a case where
+      both are true.
+    */
+    const refusedFast = preview.verdict(
+      null, 'Error: source file could not be loaded', 400, 60000);
+    check('  and a FAST failure that came with a reason is not the launcher',
+          refusedFast.off === true &&
+          /source file could not be loaded/.test(refusedFast.why) &&
+          !/already running/.test(refusedFast.why),
+          JSON.stringify(refusedFast));
+
+    const refusedSlow = preview.verdict(
       null, 'Error: source file could not be loaded', 4200, 60000);
-    check('  and one that worked at it and refused passes on what it said',
-          refused.off === true &&
-          /source file could not be loaded/.test(refused.why) &&
-          !/already running/.test(refused.why),
-          JSON.stringify(refused));
+    check('  and a slow one carries the same sentence and no guess',
+          refusedSlow.off === true &&
+          /source file could not be loaded/.test(refusedSlow.why) &&
+          !/already running/.test(refusedSlow.why),
+          JSON.stringify(refusedSlow));
 
     /*
       THE WINDOWS BINARY, PICKED IN THE RIGHT ORDER.
