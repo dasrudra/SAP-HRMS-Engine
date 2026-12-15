@@ -125,6 +125,20 @@
     color: rgba(234, 241, 251, .58); pointer-events: none;
   }
   /*
+    A full-width band under the frame, not a footnote inside it: this one
+    explains a blank rectangle, so it has to be visible when there is
+    nothing above it to draw the eye.
+  */
+  .kn-drive-note {
+    margin-top: 10px; padding: 10px 12px; border-radius: 8px;
+    font-size: 11.5px; line-height: 1.6;
+    color: rgba(234, 241, 251, .66);
+    background: rgba(255, 255, 255, .035);
+    border: 1px solid rgba(255, 255, 255, .09);
+  }
+  .kn-drive-note b { color: rgba(234, 241, 251, .86); font-weight: 600; }
+
+  /*
     Quieter than the reason above it and narrower than the name: this is
     a footnote about the browser, not about the file, and it must not
     read as the card's message.
@@ -7062,13 +7076,46 @@
         })[0] || { id: id, name: 'that attachment', kind: 'file' };
       };
 
+      /*
+        SAYING SO WHEN IT IS TAKING A WHILE.
+
+        A cached preview comes back in a few milliseconds and a warm
+        conversion in well under a second, so the note below is normally
+        gone before it is read. The first conversion after the server
+        restarts is the exception: LibreOffice has a profile to build and
+        can take the better part of a minute over it.
+
+        Without this the screen says "preparing a preview" in exactly the
+        same words at four seconds and at forty, which is indistinguishable
+        from being stuck - and being stuck is what it gets reported as.
+      */
+      const slow = wait && setTimeout(function () {
+        wait.textContent = 'Still preparing a preview of ' +
+          (fileOf().name || 'it') + ' - the first one after a restart ' +
+          'can take up to a minute.';
+      }, 6000);
+      const done = function () { if (slow) clearTimeout(slow); };
+
       fetch('/api/knowledge/preview?id=' + encodeURIComponent(id),
             { headers: { Authorization: 'Bearer ' + state.token } })
         .then(function (res) {
+          done();
           if (res.status === 204) {
+            /*
+              THE SERVER'S OWN SENTENCE, WHICHEVER KIND OF NO IT IS.
+
+              The card's standing line - a browser cannot display a
+              presentation - is true of every .pptx and therefore says
+              nothing about this one. When the file is corrupt, or
+              renders to something too big to serve, or the converter is
+              not installed, that is the sentence worth reading, and it
+              arrives in the header already written. Dropping it for the
+              generic line told somebody with a damaged deck that
+              browsers do not show presentations, which is both true and
+              useless.
+            */
             const why = res.headers.get('X-Preview-Why') || '';
-            const off = res.headers.get('X-Preview') === 'off';
-            if (hold) hold.outerHTML = knCardFor(fileOf(), off ? why : '');
+            if (hold) hold.outerHTML = knCardFor(fileOf(), why);
             return null;
           }
           if (!res.ok) throw new Error('that preview could not be made');
@@ -7088,7 +7135,11 @@
           });
         })
         .catch(function (err) {
-          if (wait) {
+          done();
+          if (hold) {
+            hold.outerHTML = knCardFor(fileOf(),
+              'could not be prepared: ' + String(err && err.message || err));
+          } else if (wait) {
             wait.textContent = 'Could not prepare a preview: ' +
                                String(err && err.message || err);
           }
@@ -7188,6 +7239,36 @@
         answers to one question.
       */
       (knCanShow(file) ? knFrameFor(file) : knCardFor(file)) +
+      knDriveNote(file) +
+    '</div>';
+  }
+
+  /*
+    THE FIVE SHARES THAT CAME ACROSS FROM THE OLD SYSTEM.
+
+    Their attachments were never moved: they are still in the Drive
+    folder Apps Script put them in, and the page frames
+    drive.google.com/file/d/<id>/preview for them exactly as the old
+    system did. That frame draws for somebody signed in to the Google
+    account that holds the folder, and for everybody else it is a white
+    rectangle with nothing in it and no error - which is indistinguishable
+    from this system being broken, and was reported as exactly that.
+
+    Nothing here can fix it. The frame belongs to Google, this server has
+    no copy of those bytes, and no conversion is possible on a file we
+    cannot read. What CAN be fixed is the silence, and the fact that
+    nobody was told the one action that ends it: attach the file here
+    again, once, and it joins everything else - stored on this machine,
+    shown as pages, with no Google account in the way.
+  */
+  function knDriveNote(file) {
+    if (!file || file.store === 'db') return '';
+    return '<div class="kn-drive-note">' +
+      'This attachment is still on <b>Google Drive</b> from the old ' +
+      'system - it is not stored here. It shows above only for somebody ' +
+      'signed in to the Google account that holds it, and is blank for ' +
+      'everybody else. Attaching it to a new share here will store it on ' +
+      'this server and show it as pages like the rest.' +
     '</div>';
   }
 

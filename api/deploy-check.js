@@ -796,6 +796,21 @@ async function checkVendor() {
   if (soffice) {
     ok('LibreOffice is here, so .pptx, .docx and .xlsx are shown as pages');
     skip('  ' + soffice);
+    /*
+      WHICH OF THE TWO WINDOWS BINARIES, because they do not behave the
+      same. soffice.exe is the windowed launcher: handed a conversion it
+      can pass the job to a LibreOffice that is already running and exit
+      at once having written nothing, reporting success. soffice.com is
+      the console build of the same program and waits. preview.js picks
+      the .com where there is one, so this only has something to say
+      when SOFFICE_PATH was set by hand.
+    */
+    if (process.platform === 'win32' && !/soffice\.com$/i.test(soffice)) {
+      warn('that is the windowed launcher, not soffice.com',
+           ['It can hand a conversion to a LibreOffice that is already',
+            'running and exit having converted nothing. If soffice.com is',
+            'in the same folder, point SOFFICE_PATH at it in api\\.env.']);
+    }
   } else {
     warn('LibreOffice is NOT installed, so Office files show as a card ' +
          'with a Download button',
@@ -830,8 +845,11 @@ async function checkVendor() {
       ok('no attachment is waiting on a converter');
     }
     if (Number(stuck[0].n) > 0) {
-      skip(stuck[0].n + ' attachment(s) genuinely cannot be rendered ' +
-           '(corrupt, or not a document)');
+      skip(stuck[0].n + ' attachment(s) are marked as impossible to render');
+      skip('  To see what each one actually says, and to clear any that');
+      skip('  were written off by a converter that was misconfigured:');
+      skip('      node check-preview.js');
+      skip('      node check-preview.js --retry');
     }
   } catch (e) {
     skip('how many attachments are waiting on a converter: ' +

@@ -54,9 +54,22 @@ const CONVERTS = ['slide', 'doc', 'sheet'];
   WHERE soffice LIVES.
 
   On the server it is a Windows install and is NOT on PATH - LibreOffice
-  does not put it there. These are the two places its own installer uses,
-  64-bit first. SOFFICE_PATH in api\.env overrides both, for an install
+  does not put it there. These are the places its own installer uses,
+  64-bit first. SOFFICE_PATH in api\.env overrides them, for an install
   somewhere else.
+
+  ON WINDOWS THERE ARE TWO OF IT, AND THE OBVIOUS ONE IS THE WRONG ONE.
+
+  soffice.exe is the windowed launcher. Started with --convert-to it may
+  hand the job to a LibreOffice that is already running and exit at once,
+  reporting success having written nothing; and whatever it prints goes
+  nowhere a parent process can read, so there is no reason to show for
+  the empty folder it leaves behind.
+
+  soffice.com, in the same directory, is the console build of the same
+  program: it stays until the conversion is finished and its output
+  comes back down the pipe. It is the one to run from a server, and it
+  is tried first.
 
   Looked up every time rather than cached at require(): the answer changes
   the moment somebody installs LibreOffice, and a server that has to be
@@ -64,10 +77,12 @@ const CONVERTS = ['slide', 'doc', 'sheet'];
 */
 function sofficePath() {
   const told = String(process.env.SOFFICE_PATH || '').trim();
-  if (told) return fs.existsSync(told) ? told : '';
+  if (told) return fs.existsSync(told) ? preferConsole(told) : '';
 
   const tries = process.platform === 'win32'
-    ? ['C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+    ? ['C:\\Program Files\\LibreOffice\\program\\soffice.com',
+       'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+       'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.com',
        'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe']
     : ['/usr/bin/soffice', '/usr/lib/libreoffice/program/soffice',
        '/opt/libreoffice/program/soffice'];
@@ -76,6 +91,42 @@ function sofficePath() {
     if (fs.existsSync(tries[i])) return tries[i];
   }
   return '';
+}
+
+/*
+  Somebody who sets SOFFICE_PATH will set it to the .exe, because that is
+  the one with the icon. If the console build is sitting beside it, that
+  is what was meant.
+*/
+function preferConsole(p) {
+  if (process.platform !== 'win32') return p;
+  if (!/soffice\.exe$/i.test(p)) return p;
+  const com = p.replace(/soffice\.exe$/i, 'soffice.com');
+  return fs.existsSync(com) ? com : p;
+}
+
+
+/*
+  A PATH IS NOT A URL, AND ON WINDOWS THE DIFFERENCE IS THREE SLASHES.
+
+  LibreOffice takes -env:UserInstallation as a URL. A local path written
+  as a URL needs file:// and then an absolute path that itself starts
+  with a slash - so file:///tmp/x on Linux, and file:///C:/Temp/x on
+  Windows, with three.
+
+  Gluing 'file://' onto a Windows path gives file://C:/Temp/x, which is
+  a URL for the path /Temp/x on a HOST CALLED "C:". LibreOffice cannot
+  make a profile there, so the throwaway profile quietly does not
+  happen and the run falls back to the shared one - which is the lock
+  the throwaway profile existed to avoid.
+
+  On Linux the path already begins with a slash, so the same glue came
+  out right by luck. That is exactly why this worked on the machine it
+  was written on and not on the machine it runs on.
+*/
+function fileUrl(p) {
+  const slashed = String(p).split(path.sep).join('/');
+  return 'file://' + (slashed.charAt(0) === '/' ? '' : '/') + slashed;
 }
 
 /** Whether this machine can convert anything at all. */
@@ -143,8 +194,24 @@ const MAX_PDF = 25 * 1024 * 1024;
  * same failure.
  *
  *   { ok: true,  pdf: <Buffer> }
- *   { ok: false, off: true,  why: '...' }   no converter on this machine
- *   { ok: false, off: false, why: '...' }   this file will not convert
+ *   { ok: false, off: true,  why: '...' }   something about THIS MACHINE
+ *   { ok: false, off: false, why: '...' }   something about THIS FILE
+ *
+ * WHICH OF THE TWO IS A DECISION, NOT A DESCRIPTION.
+ *
+ * off is written down and tried again later. A file-shaped failure is
+ * written down as final and never tried again. So the line between them
+ * is not "what went wrong" but "could installing something, or fixing
+ * something, or simply running it again, change the answer".
+ *
+ * Getting that backwards in the cautious direction costs one retry.
+ * Getting it backwards the other way is permanent: a file marked final
+ * by a converter that was misconfigured at the time stays unviewable
+ * for ever, including after the configuration is fixed, and nothing on
+ * the screen suggests why. So only three things are final - it is not a
+ * document inside, it renders to something too big to serve, or its
+ * kind was never convertible. Everything else, timeouts included, is
+ * about the machine.
  */
 function toPdf(bytes, filename) {
   return new Promise(function (resolve) {
@@ -175,7 +242,7 @@ function toPdf(bytes, filename) {
     try {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eas-preview-'));
     } catch (e) {
-      resolve({ ok: false, off: false,
+      resolve({ ok: false, off: true,
                 why: 'could not make a working folder: ' + e.message });
       return;
     }
@@ -202,24 +269,28 @@ function toPdf(bytes, filename) {
       fs.writeFileSync(inFile, bytes);
     } catch (e) {
       tidy();
-      resolve({ ok: false, off: false,
+      resolve({ ok: false, off: true,
                 why: 'could not write it out to convert: ' + e.message });
       return;
     }
 
-    execFile(soffice, [
+    const args = [
       '--headless', '--norestore', '--invisible', '--nolockcheck',
-      '-env:UserInstallation=file://' + path.join(dir, 'profile')
-        .split(path.sep).join('/'),
+      '-env:UserInstallation=' + fileUrl(path.join(dir, 'profile')),
       '--convert-to', 'pdf', '--outdir', dir, inFile
-    ], { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
-    function (err) {
+    ];
+
+    const began = Date.now();
+    const child = execFile(soffice, args,
+      { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+    function (err, stdout, stderr) {
       /*
         THE EXIT CODE IS NOT THE ANSWER. soffice reports success in
         cases where it wrote nothing at all, so what is checked is
         whether the PDF is there and has something in it. err is still
         worth reading, but only for what it can say about WHY.
       */
+      const took = Date.now() - began;
       let pdf = null;
       try {
         if (fs.existsSync(outFile)) pdf = fs.readFileSync(outFile);
@@ -234,24 +305,71 @@ function toPdf(bytes, filename) {
                        Math.round(MAX_PDF / (1024 * 1024)) + ' MB a preview may be' });
         return;
       }
-      if (pdf && pdf.length > 0) { resolve({ ok: true, pdf: pdf }); return; }
+      if (pdf && pdf.length > 0) { resolve({ ok: true, pdf: pdf, ms: took }); return; }
 
-      const killed = err && (err.killed || err.signal);
+      if (err && (err.killed || err.signal)) {
+        killTree(child);
+        resolve({ ok: false, off: true, ms: took,
+                  why: 'LibreOffice did not finish within ' +
+                       Math.round(TIMEOUT_MS / 1000) + ' seconds and was stopped' });
+        return;
+      }
+
+      /*
+        NOTHING CAME OUT, AND IT IS WORTH SAYING WHICH KIND OF NOTHING.
+
+        A run that ends in well under a second having written no file is
+        the signature of the windowed launcher passing the job to a
+        LibreOffice that is already running - not of a file it could not
+        read. Naming it costs one line and saves the afternoon that
+        "LibreOffice produced nothing from it" otherwise costs.
+      */
+      const said = String(stderr || stdout || '').split('\n')
+        .map(function (l) { return l.trim(); })
+        .filter(Boolean)[0] || '';
+
       resolve({
-        ok: false, off: false,
-        why: killed
-          ? 'it took longer than ' + Math.round(TIMEOUT_MS / 1000) +
-            ' seconds to convert and was stopped'
-          : 'LibreOffice produced nothing from it' +
-            (err && err.message ? ' (' + String(err.message).split('\n')[0] + ')' : '')
+        ok: false, off: true, ms: took,
+        why: 'LibreOffice produced nothing from it' +
+             (took < 1500
+               ? ' - it exited after ' + took + 'ms, which usually means ' +
+                 'another LibreOffice is already running and this one ' +
+                 'handed the job to it'
+               : '') +
+             (said ? ' (' + said + ')'
+                   : (err && err.message
+                       ? ' (' + String(err.message).split('\n')[0] + ')' : ''))
       });
     });
   });
 }
 
+
+/*
+  AND WHEN IT IS STOPPED, STOP ALL OF IT.
+
+  soffice is a launcher with a soffice.bin behind it. Node's timeout
+  ends the one it started and leaves the other running - and a
+  leftover soffice.bin is itself the thing that makes the NEXT
+  conversion exit immediately having done nothing. One stuck file
+  would quietly take every file after it.
+*/
+function killTree(child) {
+  if (!child || !child.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'],
+               { windowsHide: true }, function () { /* best effort */ });
+    } else {
+      process.kill(child.pid, 'SIGKILL');
+    }
+  } catch (e) { /* best effort - it may already be gone */ }
+}
+
 module.exports = {
   CONVERTS: CONVERTS,
   TIMEOUT_MS: TIMEOUT_MS,
+  fileUrl: fileUrl,
   sofficePath: sofficePath,
   converterInstalled: converterInstalled,
   convertible: convertible,

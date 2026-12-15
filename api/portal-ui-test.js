@@ -3907,31 +3907,45 @@ async function main() {
       const brokenRow = (await db.query(
       'SELECT preview_state, preview_at FROM knowledge_file WHERE file_id = $1',
       [broken.file]))[0];
-    check('  and is marked cannot',
-          brokenRow.preview_state === 'cannot',
+    /*
+      AND IT IS MARKED off, NOT cannot - WHICH IS DELIBERATE AND COSTS
+      SOMETHING.
+
+      These bytes begin PK and then stop, so they will never convert,
+      and the tidy answer is to write them off once and be done. The
+      trouble is that "LibreOffice produced nothing" is ALSO what a
+      misconfigured converter looks like, and the two are
+      indistinguishable from here. One of those mistakes costs a
+      retry; the other makes a perfectly good deck permanently
+      unviewable, by the one action that would have fixed it, with
+      nothing on screen to say why.
+
+      So nothing is written off on the strength of an empty output
+      folder. Only three things are final: it is not a document inside
+      (decided before the converter is started), it renders to
+      something too large to serve, or its kind was never convertible.
+      This file is retried, and fails again in a fraction of a second,
+      for ever. That is the price, and it is the right way round.
+    */
+    check('  and is marked off, because an empty output folder is not ' +
+          'proof about the file',
+          brokenRow.preview_state === 'off',
           JSON.stringify(brokenRow).slice(0, 180));
 
     /*
-      AND THE MARK IS HONOURED, WHICH IS A DIFFERENT CLAIM.
+      AND THE FINAL MARK IS HONOURED, WHICH IS A DIFFERENT CLAIM.
 
-      The check above only says the row was written. Removing the
+      The check above only says a row was written. Removing the
       short-circuit that READS it - so every viewer reconverts a file
       already known to be hopeless - left that check passing, because
       the mark is still written each time round. It was the mutation
       sweep that said so, not reading it back.
 
-      preview_at is the evidence: untouched means the second request was
-      answered from the row and LibreOffice was never started.
+      Asked of the junk file below rather than this one, because this
+      one is deliberately retried. preview_at is the evidence:
+      untouched means the second request was answered from the row and
+      LibreOffice was never started.
     */
-    await openAndRead(broken.share);
-    const brokenAgain = (await db.query(
-      'SELECT preview_at FROM knowledge_file WHERE file_id = $1',
-      [broken.file]))[0];
-    check('  and nobody is made to wait for that same failure twice',
-          new Date(brokenAgain.preview_at).getTime() ===
-            new Date(brokenRow.preview_at).getTime(),
-          'marked at ' + brokenRow.preview_at + ', then ' +
-            brokenAgain.preview_at);
 
     /*
       BYTES THAT ARE NOT A DOCUMENT NEVER REACH THE CONVERTER.
@@ -3962,6 +3976,20 @@ async function main() {
           junkRow.preview_state === 'cannot' && !Number(junkRow.n),
           'answer ' + JSON.stringify(junkAnswer).slice(0, 110) +
           ', row ' + junkRow.preview_state + ' ' + (junkRow.n || 0) + ' bytes');
+
+    /* And THAT mark, being final, is read rather than rewritten. */
+    const junkFirst = (await db.query(
+      'SELECT preview_at FROM knowledge_file WHERE file_id = $1',
+      [junk.file]))[0];
+    await contentModule.knowledgePreview(junk.file);
+    const junkAgain = (await db.query(
+      'SELECT preview_at FROM knowledge_file WHERE file_id = $1',
+      [junk.file]))[0];
+    check('  and nobody is made to wait for that same failure twice',
+          new Date(junkAgain.preview_at).getTime() ===
+            new Date(junkFirst.preview_at).getTime(),
+          'marked at ' + junkFirst.preview_at + ', then ' +
+            junkAgain.preview_at);
 
     /*
       =============== THE ONE THAT MATTERS MOST ====================
@@ -4008,7 +4036,257 @@ async function main() {
           after.ok ? (after.size + ' bytes, made=' + after.made)
                    : ('still refused: ' + after.message));
 
-    for (const r of [deck, broken, orphan, junk]) {
+    /*
+      =================================================================
+      A CONVERTER THAT RUNS, SUCCEEDS AND WRITES NOTHING.
+
+      This is the Windows case, and it is not hypothetical: soffice.exe
+      is the windowed launcher, and handed a conversion it can pass the
+      job to a LibreOffice that is already running and exit straight
+      away having written no file at all. Nothing is wrong with the
+      deck - but the old code read "no file came out" as an answer about
+      the deck and marked it final, so one unlucky moment made that
+      attachment permanently unviewable, including after the cause was
+      fixed. That is exactly the fault the test above exists to prevent,
+      and it was only prevented for ONE of the two ways it happens.
+
+      Forced with a program that is certainly not LibreOffice and
+      certainly writes no PDF. node itself is used rather than a shell
+      builtin because this suite also runs on the Windows server, where
+      /bin/true does not exist.
+    */
+    const quiet = await makeShare('TEST-PRT preview silent converter',
+                                  'silent.pptx', PPTX_MIME, deckBytes);
+    const wasQ = process.env.SOFFICE_PATH;
+    process.env.SOFFICE_PATH = process.execPath;
+    let quietAnswer;
+    try {
+      quietAnswer = await contentModule.knowledgePreview(quiet.file);
+    } finally {
+      if (wasQ === undefined) delete process.env.SOFFICE_PATH;
+      else process.env.SOFFICE_PATH = wasQ;
+    }
+    const quietRow = (await db.query(
+      'SELECT preview_state, preview_note FROM knowledge_file WHERE file_id = $1',
+      [quiet.file]))[0];
+
+    check('A CONVERTER THAT WRITES NOTHING IS THE MACHINE, NEVER THE FILE',
+          quietRow.preview_state === 'off' && quietAnswer.off === true &&
+          quietAnswer.cannot !== true,
+          'row says ' + quietRow.preview_state + ' - ' +
+            String(quietRow.preview_note).slice(0, 80));
+
+    check('  so the same deck renders once a real converter answers',
+          (await contentModule.knowledgePreview(quiet.file)).ok === true);
+
+    /*
+      AND THE PROFILE URL, which is what made that happen on Windows and
+      not here. LibreOffice takes -env:UserInstallation as a URL, and a
+      local path written as one needs THREE slashes: file:///C:/Temp/x.
+      Gluing file:// onto a Windows path gives file://C:/Temp/x, whose
+      host is "C:" - so the throwaway profile is never made, and the run
+      collides with any LibreOffice already going. On Linux the path
+      already starts with a slash, so the same glue came out right by
+      luck, which is why it worked everywhere it was tested and nowhere
+      it was used.
+    */
+    check('A LOCAL PATH IS WRITTEN AS A URL WITH THREE SLASHES, both shapes',
+          preview.fileUrl('/tmp/eas-preview-ab/profile') ===
+            'file:///tmp/eas-preview-ab/profile' &&
+          preview.fileUrl('C:/Windows/TEMP/eas-preview-ab/profile') ===
+            'file:///C:/Windows/TEMP/eas-preview-ab/profile',
+          preview.fileUrl('C:/Windows/TEMP/eas-preview-ab/profile'));
+
+    /*
+      =================================================================
+      AND WHAT ANY OF THAT LOOKS LIKE ON THE SCREEN.
+
+      Everything above is about what gets written down. These are about
+      the pane somebody is actually looking at, which was reported as
+      "the content isn't showing" - a frame that says "preparing a
+      preview" and then says it for ever. There are only three honest
+      endings: the document, a card with a reason, or a card saying it
+      could not be prepared. None of them is the opening line, left up.
+    */
+    const openShare = async function (id) {
+      await p.evaluate(function (x) {
+        const row = document.querySelector('.kn-item[data-id="' + x + '"]');
+        if (row) row.click();
+      }, id);
+      await p.waitForTimeout(2500);
+    };
+
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(1200);
+    await openShare(junk.share);
+    const junkCard = await p.evaluate(function () {
+      const c = document.querySelector('.kn-noshow');
+      return { card: !!c, hold: !!document.querySelector('.kn-frame-hold'),
+               why: c ? c.querySelector('.kn-noshow-why').textContent : '' };
+    });
+
+    check('A FILE THAT WILL NOT CONVERT SAYS WHY ON THE CARD, in the ' +
+          'server\'s own words',
+          junkCard.card && !junkCard.hold &&
+          /not a document inside/.test(junkCard.why),
+          JSON.stringify(junkCard).slice(0, 140));
+
+    /*
+      The standing line - a browser cannot display a presentation - is
+      true of every .pptx ever made and therefore says nothing about
+      this one. Somebody holding a damaged deck was told a fact about
+      browsers and sent away.
+    */
+    check('  and NOT the standing line that is true of every presentation',
+          !/browser cannot display/.test(junkCard.why), junkCard.why);
+
+    /*
+      A PREVIEW REQUEST THAT FAILS OUTRIGHT STILL ENDS SOMEWHERE.
+
+      A 500 is not one of the two answers the pane knows about, and the
+      catch used to only rewrite the waiting line - leaving a frame that
+      said "preparing a preview" with nothing coming. Driven by failing
+      the request in the browser, because no server state produces a 500
+      on demand.
+    */
+    const pf = await p.context().newPage();
+    await pf.addInitScript(function (t) {
+      sessionStorage.setItem('easToken', t);
+    }, await p.evaluate(function () {
+      return sessionStorage.getItem('easToken');
+    }));
+    await pf.route('**/api/knowledge/preview**', function (route) {
+      route.fulfill({ status: 500, body: 'no' });
+    });
+    await pf.goto(BASE + '/portal.html?view=knowledge',
+                  { waitUntil: 'domcontentloaded' });
+    await pf.waitForTimeout(1500);
+    await pf.evaluate(function (x) {
+      const row = document.querySelector('.kn-item[data-id="' + x + '"]');
+      if (row) row.click();
+    }, deck.share);
+    await pf.waitForTimeout(2500);
+    const failed = await pf.evaluate(function () {
+      const c = document.querySelector('.kn-noshow');
+      return { card: !!c, hold: !!document.querySelector('.kn-frame-hold'),
+               why: c ? c.querySelector('.kn-noshow-why').textContent : '' };
+    });
+    check('A PREVIEW THAT FAILS OUTRIGHT LANDS ON A CARD, not a frame that ' +
+          'waits for ever',
+          failed.card && !failed.hold && /could not be prepared/.test(failed.why),
+          JSON.stringify(failed).slice(0, 140));
+    await pf.close();
+
+    /*
+      AND WHILE IT IS GENUINELY STILL WORKING, IT SAYS SO.
+
+      The first conversion after a restart builds a LibreOffice profile
+      and can take the better part of a minute. Four seconds and forty
+      read identically without this, and forty was reported as stuck.
+      The request is held open here rather than waited out, because a
+      warm conversion is finished in under a second.
+    */
+    const ps = await p.context().newPage();
+    await ps.addInitScript(function (t) {
+      sessionStorage.setItem('easToken', t);
+    }, await p.evaluate(function () {
+      return sessionStorage.getItem('easToken');
+    }));
+    await ps.route('**/api/knowledge/preview**', async function (route) {
+      await new Promise(function (r) { setTimeout(r, 11000); });
+      await route.continue();
+    });
+    await ps.goto(BASE + '/portal.html?view=knowledge',
+                  { waitUntil: 'domcontentloaded' });
+    await ps.waitForTimeout(1500);
+    await ps.evaluate(function (x) {
+      const row = document.querySelector('.kn-item[data-id="' + x + '"]');
+      if (row) row.click();
+    }, deck.share);
+    const waitLine = function () {
+      return ps.evaluate(function () {
+        const w = document.querySelector('.kn-frame-wait');
+        return w ? w.textContent.trim() : '(gone)';
+      });
+    };
+    await ps.waitForTimeout(1200);
+    const earlyLine = await waitLine();
+    await ps.waitForTimeout(6500);
+    const lateLine = await waitLine();
+
+    check('A CONVERSION THAT IS TAKING A WHILE SAYS SO, rather than ' +
+          'repeating its opening line',
+          /^Preparing a preview/.test(earlyLine) &&
+          /^Still preparing/.test(lateLine) &&
+          /up to a minute/.test(lateLine),
+          'at 1s "' + earlyLine.slice(0, 40) + '", at 8s "' +
+            lateLine.slice(0, 60) + '"');
+
+    await ps.waitForTimeout(5000);
+    check('  and it still ends on the document when the answer arrives',
+          (await ps.evaluate(function () {
+            const f = document.querySelector('iframe.kn-frame');
+            return f ? String(f.src).slice(0, 5) : '';
+          })) === 'blob:');
+    await ps.close();
+
+    /*
+      =================================================================
+      THE FIVE SHARES THAT CAME ACROSS FROM THE OLD SYSTEM.
+
+      Their attachments were never moved - they are still in the Drive
+      folder Apps Script put them in, and the page frames
+      drive.google.com for them. That frame draws for somebody signed in
+      to the Google account that holds it and is a WHITE RECTANGLE for
+      everybody else, with no error of any kind. Reported, reasonably,
+      as this system being broken.
+
+      Nothing here can render them: this server has no copy of those
+      bytes. What it can do is stop the silence, and say the one thing
+      that ends it.
+    */
+    /*
+      Planted rather than looked for: whether this database happens to
+      hold one of the five imported shares is not something a check may
+      depend on, and a check that quietly skips itself on the machine
+      it matters on is no check at all. The id is not a real Drive file
+      - it does not need to be. What is on trial is the sentence
+      underneath, which is drawn from the store and never from the
+      frame.
+    */
+    const onDrive = await makeShare('TEST-PRT preview on drive',
+                                    'placeholder.txt', 'text/plain',
+                                    Buffer.from('x'));
+    await db.query('DELETE FROM knowledge_file WHERE share_id = $1',
+                   [onDrive.share]);
+    await db.query('UPDATE knowledge SET files = $2 WHERE share_id = $1',
+      [onDrive.share, JSON.stringify([{
+        id: 'TEST-PRT-drive-id', name: 'Old_Deck.pptx',
+        mime: PPTX_MIME, size: 41700
+      }])]);
+
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(1200);
+    await openShare(onDrive.share);
+    const drive = await p.evaluate(function () {
+      const n = document.querySelector('.kn-drive-note');
+      return n ? n.textContent : '';
+    });
+    check('AN ATTACHMENT STILL ON DRIVE SAYS SO, instead of a blank ' +
+          'rectangle with no explanation',
+          /Google Drive/.test(drive) && /not stored here/.test(drive) &&
+          /Attaching it to a new share/.test(drive),
+          drive.slice(0, 110) || '(no note at all)');
+
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(1200);
+    await openShare(deck.share);
+    check('AND A FILE STORED HERE CARRIES NO SUCH NOTE',
+          (await p.evaluate(function () {
+            return !document.querySelector('.kn-drive-note');
+          })) === true);
+
+    for (const r of [deck, broken, orphan, junk, quiet, onDrive]) {
       await p.evaluate(async function (id) {
         await fetch('/api/knowledge/delete', {
           method: 'POST',
