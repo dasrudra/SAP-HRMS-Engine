@@ -486,10 +486,21 @@ chk('  a changed row is not also counted as unchanged',
   console.log('');
   console.log('  Whose objective is whose');
 
+  /*
+    BY SHORT NAME AS WELL AS BY EMPLOYEE, because those are two different
+    rows. Adopting a workbook puts every name it carries into obj_person
+    with NO employee against it - that is the to-do list - and a cleanup
+    that deletes only by employee_id leaves those behind. A later run
+    then collides on the primary key and the suite dies before it starts,
+    naming a constraint rather than a cause. Which is what happened once.
+  */
+  const SHORT = ['Fenwick', 'Marsh', 'Marshal', 'Harrow', 'Quill', 'Ovid'];
+
   /* a clean start, taking only this suite's own marks */
   await db.query('DELETE FROM obj_task_owner WHERE objective_id LIKE $1', [OID + '%']);
   await db.query('DELETE FROM obj_task      WHERE objective_id LIKE $1', [OID + '%']);
   await db.query('DELETE FROM obj_person    WHERE employee_id  = ANY($1)', [IDS]);
+  await db.query('DELETE FROM obj_person    WHERE short_name   = ANY($1)', [SHORT]);
   await db.query('DELETE FROM team          WHERE employee_id  = ANY($1)', [IDS]);
 
   for (const p of ROSTER) {
@@ -877,13 +888,50 @@ chk('  a changed row is not also counted as unchanged',
     because the admin sees ninety-odd objectives and the person sees
     three. Pointing the card back at the unexpanded list left it passing.
   */
-  chk('AN ADMIN IS COUNTED OVER PAIRS, A PERSON OVER THEIR OWN ROLES',
-      boss.counts.pairs > boss.counts.objectives &&
-      boss.progress.tasks.base > boss.counts.objectives,
-      JSON.stringify({ pairs: boss.counts.pairs,
-                       objectives: boss.counts.objectives,
-                       adminCard: boss.progress.tasks.base,
-                       personCard: one.progress.tasks.base }));
+  /*
+    ----------------------------------------------------------------
+    IS THE ADMIN'S CARD COUNTED OVER PAIRS? MEASURED AS A DIFFERENCE.
+    ----------------------------------------------------------------
+    The first two versions of this compared the card to a number -
+    first to an ordinary person's card, then to the objective count -
+    and both were wrong, because both depend on how many owners the
+    database happens to hold. On a machine where the workbook has not
+    been adopted yet obj_task_owner is empty, every objective is one
+    entry, and the card is NECESSARILY no bigger than the sheet. The
+    assertion failed on a system behaving perfectly.
+
+    So name one more person on an objective and look at what moves.
+    One more person on one objective is one more piece of work: the
+    card must rise by exactly one. Counted over objectives it does not
+    move at all. That holds whether the owner table has 0 rows in it
+    or 438, which is the whole point.
+  */
+  const EXTRA = '20995104';
+  await db.query('DELETE FROM team WHERE employee_id = $1', [EXTRA]);
+  await db.query(
+    `INSERT INTO team (employee_id, full_name, module, is_active)
+     VALUES ($1, 'Vis Person 4', 'FI', true)`, [EXTRA]);
+  await db.query(
+    `INSERT INTO obj_task_owner (objective_id, employee_id, in_rmg, in_mg)
+     VALUES ('ZZV-001', $1, true, false)`, [EXTRA]);
+
+  const bossPlus = await screen(VIS[2], 'MASTER');
+
+  await db.query('DELETE FROM obj_task_owner WHERE employee_id = $1', [EXTRA]);
+  await db.query('DELETE FROM team           WHERE employee_id = $1', [EXTRA]);
+
+  chk('ONE MORE PERSON ON AN OBJECTIVE IS ONE MORE PIECE OF WORK',
+      bossPlus.counts.pairs === boss.counts.pairs + 1 &&
+      bossPlus.counts.objectives === boss.counts.objectives,
+      JSON.stringify({ pairsBefore: boss.counts.pairs,
+                       pairsAfter: bossPlus.counts.pairs,
+                       objectivesUnchanged:
+                         bossPlus.counts.objectives === boss.counts.objectives }));
+
+  chk('  AND THE ADMIN CARD MOVES WITH IT, SO IT IS COUNTED OVER PAIRS',
+      bossPlus.progress.tasks.base === boss.progress.tasks.base + 1,
+      JSON.stringify({ before: boss.progress.tasks.base,
+                       after: bossPlus.progress.tasks.base }));
 
   /*
     AND THE MILESTONE IS SCORED OVER PAIRS TOO. UNIQUE_ROLES feeds a
@@ -891,10 +939,10 @@ chk('  a changed row is not also counted as unchanged',
     everybody sees - so it must read the same whoever asked AND it must
     be counted over the individual roles, which is what it is about.
   */
-  chk('THE SHARED MILESTONE IS SCORED OVER THE INDIVIDUAL ROLES',
-      boss.unique.total > boss.counts.objectives,
-      JSON.stringify({ milestoneCountedOver: boss.unique.total,
-                       objectives: boss.counts.objectives }));
+  chk('  AND SO IS THE SHARED MILESTONE',
+      bossPlus.unique.total === boss.unique.total + 1,
+      JSON.stringify({ before: boss.unique.total,
+                       after: bossPlus.unique.total }));
 
   chk('  AND READS THE SAME FOR EVERYBODY, BECAUSE IT IS ONE SHARED SQUARE',
       one.unique.total === boss.unique.total &&
@@ -1040,10 +1088,431 @@ chk('  a changed row is not also counted as unchanged',
 
   await wipeVis();
 
+
+  // =========================================================================
+  console.log('');
+  console.log('  Taking a workbook as the record');
+  // =========================================================================
+  const adopt = require('./objective-adopt');
+  const BK = ['20995201', '20995202'];
+  const BID = 'ZZB-';
+
+  const wipeBook = async function () {
+    await db.query("DELETE FROM obj_log        WHERE ref_id       LIKE 'ZZB-%'");
+    await db.query("DELETE FROM obj_task_owner WHERE objective_id LIKE 'ZZB-%'");
+    await db.query("DELETE FROM obj_task       WHERE objective_id LIKE 'ZZB-%'");
+    await db.query("DELETE FROM obj_person     WHERE short_name   LIKE 'Zeb%'");
+    await db.query('DELETE FROM obj_person     WHERE employee_id  = ANY($1)', [BK]);
+    await db.query('DELETE FROM team           WHERE employee_id  = ANY($1)', [BK]);
+  };
+  await wipeBook();
+
+  await db.query(
+    `INSERT INTO team (employee_id, full_name, module, is_active)
+     VALUES ($1, 'Zebadiah Marlow', 'FI', true),
+            ($2, 'Zenobia Marlow',  'FI', true)`, BK);
+
+  /*
+    THE SHEET, AS TAB SEPARATED TEXT. Written out rather than built from
+    a loop so that what the parser is handed is readable here: a heading
+    row and three objectives, one of them named to two people.
+  */
+  const HEAD = ['Objective ID', 'Closing Objectives', 'Category',
+                'Objective name', 'Group', 'Area', 'KPI',
+                'Objective / Description', 'Target', 'Measurement Method',
+                'Frequency', 'Responsible Person', 'Responsible Person [MG]',
+                'Related T-codes [RMG]', 'Related T-codes [MG]',
+                'Remarks / Outcome'].join('\t');
+
+  const brow = function (id, name, owner, ownerMg, freq) {
+    return [id, '', 'Operations', name, 'FI', 'RMG', 'No', 'does a thing',
+            '100%', 'counted', freq || 'Monthly', owner, ownerMg || '',
+            '', '', ''].join('\t');
+  };
+
+  /*
+    ---------------------------------------------------------------------
+     THE SHEET CARRIES WHAT IS ALREADY ON RECORD, AND THEN THE TEST ROWS.
+    ---------------------------------------------------------------------
+    NOT THREE ROWS ON THEIR OWN. The Unique Roles sheet IS obj_task, so a
+    workbook holding only the test's rows says every other objective has
+    been retired - and adopting it would delete all of them. On this
+    sandbox that is 96 rows; on the machine that keeps the record it is
+    the real sheet, and `node objective-test.js` would quietly destroy a
+    year of it.
+
+    attendance-test had exactly this bug - a cleanup that swept every row
+    whose remarks began "Attendance file" - and it was caught by planting
+    real data and running the suite over it rather than by reading it. So
+    this builds the file the way a real one is built: everything that is
+    there, plus what is being tested.
+  */
+  const already = await db.query(
+    'SELECT ' + adopt.COLUMNS + " FROM obj_task WHERE objective_id NOT LIKE 'ZZB-%'" +
+    ' ORDER BY objective_id');
+  const tsv = function (v) {
+    return String(v === null || v === undefined ? '' : v)
+      .replace(/[\t\r\n]+/g, ' ');
+  };
+  const asRow = function (r) {
+    return [r.objective_id, r.closing_objective, r.category, r.objective_name,
+            r.grp, r.area, r.kpi ? 'Yes' : 'No', r.description, r.target,
+            r.method, r.frequency, r.owner, r.owner_mg, r.tcodes_rmg,
+            r.tcodes_mg, r.remarks].map(tsv).join('\t');
+  };
+  const KEEP = already.map(asRow);
+
+  /*
+    AND THE FIRST THING ASKED OF IT IS THAT IT CHANGES NOTHING.
+
+    A faithful copy of what is on record must read as no work to do. It
+    is worth asserting in its own right - re-adopting the current state
+    being a no-op is the property that makes an accidental second upload
+    harmless - and it also proves the rows below are a safe baseline
+    rather than 96 silent corrections waiting to be written.
+  */
+  const mirror = await adopt.look(KEEP.length ? [HEAD].concat(KEEP).join('\n')
+                                              : [HEAD, brow('ZZB-000', 'x', 'Zebadiah')].join('\n'));
+  if (KEEP.length) {
+    chk('A WORKBOOK THAT MATCHES THE RECORD IS NO WORK AT ALL',
+        mirror.counts.added === 0 && mirror.counts.changed === 0 &&
+        mirror.counts.removed === 0,
+        JSON.stringify(mirror.counts) +
+        (mirror.counts.changed
+          ? ' first: ' + JSON.stringify(mirror.changed[0]) : ''));
+  }
+
+  const sheetA = [HEAD].concat(KEEP, [
+    brow('ZZB-001', 'First one',  'Zebadiah'),
+    brow('ZZB-002', 'Second one', 'Zebadiah / Zenobia'),
+    brow('ZZB-003', 'Third one',  'Zeb Support Team'),
+    brow('ZZB-005', 'Fifth one',   'Zenobia')]).join('\n');
+
+  // ---- look writes nothing --------------------------------------------
+  const lookA = await adopt.look(sheetA);
+  const noneYet = await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id LIKE 'ZZB-%'");
+  chk('LOOKING AT A WORKBOOK WRITES NOTHING',
+      lookA.ok === true && lookA.counts.added === 4 &&
+      lookA.counts.removed === 0 && noneYet[0].n === 0,
+      JSON.stringify({ counts: lookA.counts, rows: noneYet[0].n }));
+
+  const zeb = function (list) {
+    return (list || []).map(function (x) { return x.shortName; })
+      .filter(function (n) { return n.indexOf('Zeb') === 0 ||
+                                    n.indexOf('Zen') === 0; }).sort();
+  };
+  chk('  and the names it carries are proposed, not guessed',
+      zeb(lookA.names.resolved).join(',') === 'Zebadiah,Zenobia' &&
+      zeb(lookA.names.unresolved).join(',') === 'Zeb Support Team',
+      JSON.stringify({ resolved: zeb(lookA.names.resolved),
+                       unresolved: zeb(lookA.names.unresolved) }));
+
+  // ---- adopt ------------------------------------------------------------
+  const gotA = await adopt.adopt(sheetA, { id: BK[0] }, lookA.counts);
+  const haveA = await db.query(
+    "SELECT objective_id, objective_name, frequency, owner FROM obj_task " +
+    "WHERE objective_id LIKE 'ZZB-%' ORDER BY objective_id");
+  chk('ADOPTING IT WRITES THE OBJECTIVES',
+      gotA.ok === true && haveA.length === 4 &&
+      haveA[0].objective_id === 'ZZB-001',
+      JSON.stringify(haveA.map(function (r) { return r.objective_id; })));
+
+  const kept = await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id NOT LIKE 'ZZB-%'");
+  chk('  AND LEAVES EVERY OTHER OBJECTIVE EXACTLY WHERE IT WAS',
+      kept[0].n === already.length,
+      JSON.stringify({ before: already.length, after: kept[0].n }));
+
+  /*
+    A PROPOSAL IS NOT A CONFIRMATION, AND NOBODY IS PLACED UNTIL SOMEBODY
+    SAYS SO. The importer can see that "Zebadiah" is probably Zebadiah
+    Marlow; acting on that would be guessing at who may read whose
+    objectives. So adopting a workbook names nobody by itself.
+  */
+  const beforeSaid = await db.query(
+    "SELECT count(*)::int AS n FROM obj_task_owner " +
+    "WHERE objective_id LIKE 'ZZB-%'");
+  chk('  AND NOBODY IS PLACED ON THEM UNTIL A PERSON SAYS WHO IS WHO',
+      beforeSaid[0].n === 0, beforeSaid[0].n + ' row(s)');
+
+  await adopt.nameIs('Zebadiah', BK[0], { id: BK[0] });
+  await adopt.nameIs('Zenobia',  BK[1], { id: BK[0] });
+
+  const ownA = await db.query(
+    "SELECT objective_id, employee_id FROM obj_task_owner " +
+    "WHERE objective_id LIKE 'ZZB-%' ORDER BY objective_id, employee_id");
+  chk('  AND ONCE THEY HAVE, THE OBJECTIVES ARE THEIRS',
+      ownA.length === 4 &&
+      ownA.filter(function (o) { return o.objective_id === 'ZZB-002'; })
+        .length === 2,
+      JSON.stringify(ownA.map(function (o) {
+        return o.objective_id + ':' + o.employee_id; })));
+
+  chk('  and a name nobody has placed is on the list, not invented',
+      (await db.query(
+        "SELECT employee_id FROM obj_person WHERE short_name = 'Zeb Support Team'"
+      ))[0].employee_id === null,
+      'null employee_id');
+
+  // ---- the second workbook: one changed, one gone, one new -------------
+  const sheetB = [HEAD].concat(KEEP, [
+    brow('ZZB-001', 'First one',   'Zebadiah', '', 'Weekly'),
+    brow('ZZB-002', 'Second one',  'Zebadiah / Zenobia'),
+    brow('ZZB-004', 'Fourth one',  'Zenobia')]).join('\n');
+
+  /*
+    SOMETHING RECORDED AGAINST THE OBJECTIVE THAT IS ABOUT TO GO. This
+    is the whole promise of the removal: the objective disappears and
+    what was ticked against it does not.
+  */
+  await db.query(
+    `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, value, status)
+     VALUES ($1, 'TASK', 'ZZB-003', $2, 'Y', 0, '')`, [PERIOD, BK[0]]);
+
+  const lookB = await adopt.look(sheetB);
+  chk('A SECOND WORKBOOK IS READ AGAINST WHAT IS ALREADY THERE',
+      lookB.counts.added === 1 && lookB.counts.changed === 1 &&
+      lookB.counts.removed === 2 && lookB.added[0].id === 'ZZB-004' &&
+      lookB.removed.map(function (r) { return r.id; }).sort().join(',') ===
+        'ZZB-003,ZZB-005',
+      JSON.stringify({ counts: lookB.counts,
+                       added: lookB.added.map(function (r) { return r.id; }),
+                       removed: lookB.removed.map(function (r) { return r.id; }) }));
+
+  chk('  and a changed row says which field, from what, to what',
+      lookB.changed[0].id === 'ZZB-001' &&
+      lookB.changed[0].fields.some(function (f) {
+        return f.field === 'frequency' && f.from === 'Monthly' &&
+               f.to === 'Weekly';
+      }),
+      JSON.stringify(lookB.changed[0].fields));
+
+  // ---- a stale preview is refused --------------------------------------
+  const stale = await adopt.adopt(sheetB, { id: BK[0] },
+                                  { added: 1, changed: 1, removed: 1 });
+  const stillThere = await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id = 'ZZB-004'");
+  chk('A PREVIEW THAT NO LONGER MATCHES IS REFUSED, AND NOTHING IS WRITTEN',
+      stale.ok === false && stale.stale === true && stillThere[0].n === 0,
+      JSON.stringify({ refused: stale.ok === false, wrote: stillThere[0].n }));
+
+  /*
+    AND A PREVIEW WHOSE FIGURES STILL ADD UP BUT WHOSE REMOVAL IS A
+    DIFFERENT OBJECTIVE. One removal either way, so the counts agree and
+    the list the person read was about something else. Removal is the
+    one change that uploading the file again cannot put back.
+  */
+  const swapped = await adopt.adopt(sheetB, { id: BK[0] },
+    { added: 1, changed: 1, removed: 2,
+      removedIds: ['ZZB-003', 'ZZB-002'] });
+  const notYet = await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id = 'ZZB-004'");
+  chk('A PREVIEW THAT NAMES A DIFFERENT REMOVAL IS REFUSED TOO',
+      swapped.ok === false && swapped.stale === true && notYet[0].n === 0,
+      JSON.stringify({ refused: swapped.ok === false, wrote: notYet[0].n }));
+
+  /*
+    ---- and now for real, with the list BACKWARDS ----
+
+    Sent in the server's own order, the sort in that comparison never
+    had to do anything - taking it out broke nothing, because the two
+    lists were already in step. A list is a set here, not an order:
+    nothing promises the page lays it out the way the database did, and
+    a correct adopt refused as stale would read exactly like the data
+    having been changed underneath somebody.
+  */
+  const gotB = await adopt.adopt(sheetB, { id: BK[0] },
+    Object.assign({}, lookB.counts,
+      { removedIds: lookB.removed.map(function (r) { return r.id; })
+          .slice().reverse() }));
+  const haveB = await db.query(
+    "SELECT objective_id, frequency FROM obj_task " +
+    "WHERE objective_id LIKE 'ZZB-%' ORDER BY objective_id");
+
+  chk('THE FILE WINS: ADDED, CORRECTED AND REMOVED',
+      gotB.ok === true &&
+      haveB.map(function (r) { return r.objective_id; }).join(',') ===
+        'ZZB-001,ZZB-002,ZZB-004' &&
+      haveB[0].frequency === 'Weekly',
+      JSON.stringify(haveB));
+
+  /*
+    THE ONE THAT MATTERS. obj_log has no foreign key to obj_task on
+    purpose, so a retired objective leaves its record behind - and an
+    objective that comes back in a later workbook comes back with its
+    history. Without this, an upload of the wrong file would be
+    unrecoverable.
+  */
+  const survived = await db.query(
+    "SELECT marks FROM obj_log WHERE ref_id = 'ZZB-003'");
+  chk('  AND WHAT WAS TICKED AGAINST A REMOVED OBJECTIVE IS KEPT',
+      survived.length === 1 && survived[0].marks === 'Y',
+      JSON.stringify(survived));
+
+  const ownB = await db.query(
+    "SELECT objective_id FROM obj_task_owner WHERE objective_id = 'ZZB-003'");
+  chk('  and nobody is still named on it', ownB.length === 0,
+      ownB.length + ' row(s)');
+
+  // ---- names --------------------------------------------------------------
+  const notKnown = await adopt.nameIs('Zeb Support Team', '20990000',
+                                      { id: BK[0] });
+  chk('A NAME CANNOT BE PLACED ON SOMEBODY WHO IS NOT THERE',
+      notKnown.ok === false, notKnown.error);
+
+  const taken = await adopt.nameIs('Zebbie', BK[0], { id: BK[0] });
+  chk('  NOR ON SOMEBODY ANOTHER NAME ALREADY POINTS AT',
+      taken.ok === false && /Zebadiah/.test(taken.error || ''),
+      taken.error);
+
+  const notAPerson = await adopt.nameIs('Zeb Support Team', null,
+                                        { id: BK[0] }, 'a team, not a person');
+  const row3 = (await db.query(
+    "SELECT employee_id, confirmed_at, note FROM obj_person " +
+    "WHERE short_name = 'Zeb Support Team'"))[0];
+  chk('A NAME CAN BE RECORDED AS NOT A PERSON AT ALL',
+      notAPerson.ok === true && row3.employee_id === null &&
+      row3.confirmed_at !== null,
+      JSON.stringify({ id: row3.employee_id, note: row3.note }));
+
+  /*
+    AND THAT ANSWER IS NOT THE SAME AS SILENCE. A row with no employee
+    and no confirmed_at is a name nobody has looked at yet, which is the
+    to-do list; treating it as confirmed would turn "we have not decided"
+    into "this is nobody", permanently and without anybody being asked.
+  */
+  await db.query(
+    "INSERT INTO obj_person (short_name) VALUES ('Zeblet') " +
+    "ON CONFLICT (short_name) DO NOTHING");
+  const conf = await adopt.confirmedNames();
+  chk('  AND A NAME NOBODY HAS LOOKED AT IS NOT AN ANSWER',
+      conf.notPeople['Zeb Support Team'] !== undefined &&
+      conf.notPeople.Zeblet === undefined,
+      JSON.stringify({ decided: conf.notPeople['Zeb Support Team'],
+                       untouched: conf.notPeople.Zeblet === undefined }));
+
+  /*
+    AND A NAME THAT HAS BEEN ANSWERED STOPS BEING A QUESTION. Left among
+    the unresolved, "Zeb Support Team" would be asked about on every
+    single upload forever, and the list that exists to be worked through
+    would never empty.
+
+    AGAINST sheetA, WHICH STILL CARRIES THAT NAME. The first version of
+    this asked sheetB - and sheetB has no ZZB-003 in it, so the name is
+    not in the file at all and was never going to be asked about. The
+    assertion passed for a reason that had nothing to do with what it
+    was testing, and deleting the code that settles a decided name broke
+    nothing. Both halves are checked now: it IS among the names the file
+    carries, and it is NOT among the questions.
+  */
+  const asked = await adopt.look(sheetA);
+  const carries = adopt.namesInSheet(require('./objective-book')
+    .parseRoles(sheetA).rows).indexOf('Zeb Support Team') !== -1;
+  chk('  AND IT IS NO LONGER ASKED ABOUT',
+      carries === true &&
+      !(asked.names.unresolved || []).some(function (u) {
+        return u.shortName === 'Zeb Support Team'; }) &&
+      (asked.names.notPeople || []).some(function (u) {
+        return u.shortName === 'Zeb Support Team'; }),
+      JSON.stringify({ inTheFile: carries,
+                       stillAsked: (asked.names.unresolved || [])
+                         .map(function (u) { return u.shortName; }),
+                       answered: (asked.names.notPeople || [])
+                         .map(function (u) { return u.shortName; }) }));
+  await db.query("DELETE FROM obj_person WHERE short_name = 'Zeblet'");
+
+  /*
+    ---- CONFIRMING A WHOLE LIST IN ONE PRESS ----
+
+    The first workbook carries thirty-seven names. A screen that says
+    "nobody can see anything yet, press this button thirty-seven times"
+    is one somebody gives up on halfway through, leaving most objectives
+    admin-only with nothing on screen saying why.
+  */
+  await db.query("DELETE FROM obj_person WHERE short_name LIKE 'Zeb%'");
+  await db.query("DELETE FROM obj_person WHERE short_name = 'Zenobia'");
+  await db.query("DELETE FROM obj_task_owner WHERE objective_id LIKE 'ZZB-%'");
+
+  const toSay = (await adopt.look(sheetA)).names.resolved
+    .filter(function (r) { return r.shortName.indexOf('Zeb') === 0 ||
+                                  r.shortName.indexOf('Zen') === 0; })
+    .map(function (r) {
+      return { short_name: r.shortName, employee_id: r.employeeId };
+    });
+
+  /*
+    AND ONE THAT CANNOT BE PLACED IS REPORTED, NOT FATAL. A single
+    disagreement in a list of thirty-seven must not mean none of them
+    are placed - and a screen that quietly placed fewer people than it
+    listed would be the hardest kind of thing to notice.
+  */
+  const many = await adopt.confirmMany(
+    toSay.concat([{ short_name: 'Zeb Nobody', employee_id: '20990000' }]),
+    { id: BK[0] });
+
+  chk('A WHOLE LIST OF MATCHES IS CONFIRMED IN ONE PRESS',
+      many.ok === true && many.done.length === 2 &&
+      many.owners.written > 0,
+      JSON.stringify({ done: many.done.map(function (d) {
+        return d.shortName; }), owners: many.owners.written }));
+
+  chk('  AND ONE THAT CANNOT BE PLACED IS REPORTED, NOT FATAL',
+      many.refused.length === 1 &&
+      many.refused[0].shortName === 'Zeb Nobody' &&
+      /20990000/.test(many.refused[0].why || ''),
+      JSON.stringify(many.refused));
+
+  const nowOwned = await db.query(
+    "SELECT count(*)::int AS n FROM obj_task_owner " +
+    "WHERE objective_id LIKE 'ZZB-%'");
+  chk('  and the objectives are theirs straight afterwards',
+      nowOwned[0].n > 0, nowOwned[0].n + ' row(s)');
+
+  // ---- the routes are the admin's ---------------------------------------
+  const bookAs = async function (id, role, path, body) {
+    const r = await fetch(B + '/api/objectives/book/' + path, {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             asMe(id, role)),
+      body: JSON.stringify(body)
+    });
+    return { status: r.status, body: await r.json().catch(function () {
+      return {}; }) };
+  };
+
+  await db.query(
+    `INSERT INTO account (employee_id, password_hash, role, full_name, must_change)
+     VALUES ($1, 'no-password-in-a-test', 'USER', 'Zebadiah Marlow', false)
+     ON CONFLICT (employee_id) DO UPDATE SET role = 'USER', must_change = false`,
+    [BK[0]]);
+
+  const asUser = await bookAs(BK[0], 'USER', 'look', { text: sheetA });
+  chk('AN ORDINARY ACCOUNT MAY NOT READ A WORKBOOK IN',
+      asUser.status === 403, asUser.status + '');
+
+  const asBoss = await bookAs(BK[0], 'MASTER', 'look', { text: sheetA });
+  chk('  AND THE MASTER MAY', asBoss.status === 200 &&
+      asBoss.body.ok === true && typeof asBoss.body.counts === 'object',
+      JSON.stringify(asBoss.body.counts || asBoss.body));
+
+  const empty = await bookAs(BK[0], 'MASTER', 'look', { text: '   ' });
+  chk('  and an empty file is refused by name, not by a number',
+      empty.status === 400 && /empty/i.test(empty.body.error || ''),
+      empty.body.error);
+
+  await wipeBook();
+  const bookLeft = await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id LIKE 'ZZB-%'");
+  chk('  and this section leaves nothing behind', bookLeft[0].n === 0,
+      bookLeft[0].n + ' row(s)');
+
+
   /* clean up, taking only this suite's own marks */
   await db.query('DELETE FROM obj_task_owner WHERE objective_id LIKE $1', [OID + '%']);
   await db.query('DELETE FROM obj_task      WHERE objective_id LIKE $1', [OID + '%']);
   await db.query('DELETE FROM obj_person    WHERE employee_id  = ANY($1)', [IDS]);
+  await db.query('DELETE FROM obj_person    WHERE short_name   = ANY($1)', [SHORT]);
   await db.query('DELETE FROM team          WHERE employee_id  = ANY($1)', [IDS]);
 
   const left = await db.query(

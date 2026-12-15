@@ -76,6 +76,7 @@ async function requireAuth(req, res, next) {
 
 const obj = require('./objectives');
 const objRead = require('./objectives-read');
+const objBook = require('./objective-adopt');
 const objWrite = require('./objectives-write');
 const msgRead = require('./messenger-read');
 const msgWrite = require('./messenger-write');
@@ -351,6 +352,19 @@ app.use('/api/leave/add',
 */
 app.use('/api/leave/crosscheck',
         function (req, res, next) { requireAuth(req, res, next); },
+        express.json({ limit: '8mb' }));
+
+/*
+  AND THE OBJECTIVE WORKBOOK, which carries the whole Unique Roles sheet
+  as text. Ninety-six rows of descriptions and t-codes is about 60 KB -
+  under the parser's default hundred, but not by much, and a sheet that
+  grows past it would be refused by Express with an HTML error page and
+  no sentence anybody could act on. The room costs nothing until it is
+  used.
+*/
+app.use('/api/objectives/book',
+        function (req, res, next) { requireAuth(req, res, next); },
+        function (req, res, next) { requireAdmin(req, res, next); },
         express.json({ limit: '8mb' }));
 
 app.use(express.json());
@@ -1368,6 +1382,125 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
   milestone that exists. Those are edits to the agreed six-month plan, and
   the plan is agreed somewhere other than a web form.
 */
+/*
+  ---------------------------------------------------------------------------
+   THE OBJECTIVE WORKBOOK - look, then adopt
+  ---------------------------------------------------------------------------
+  The same two steps as the leave crosscheck, for the same reason: a
+  filtered sheet, a half-finished export and last quarter's file all look
+  exactly like a correct one, and no test tells them apart. A person
+  reading the list of what would change is the only check there is, so
+  the list has to exist before anything is written.
+
+  ADMIN ONLY, BOTH OF THEM. The unique roles decide who can read whose
+  objectives; replacing that sheet is replacing the permissions.
+*/
+app.post('/api/objectives/book/look', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const text = String((req.body || {}).text || '');
+      if (!text.trim()) {
+        return res.status(400).json({ ok: false,
+          error: 'That file came through empty.' });
+      }
+      const out = await objBook.look(text);
+      if (!out.ok) return res.status(400).json(out);
+      res.json(out);
+    } catch (e) {
+      console.error('objective book look failed:', e);
+      res.status(500).json({ ok: false,
+        error: 'That file could not be read: ' + (e.message || e) });
+    }
+  });
+
+app.post('/api/objectives/book/adopt', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const text = String(body.text || '');
+      if (!text.trim()) {
+        return res.status(400).json({ ok: false,
+          error: 'That file came through empty.' });
+      }
+      const out = await objBook.adopt(text,
+        { id: req.user.employeeId },
+        body.expect);
+      /*
+        A STALE PREVIEW IS 409 AND NOT 400. Nothing is wrong with the
+        request; the database moved underneath it. The difference matters
+        to whoever reads the log six months from now.
+      */
+      if (!out.ok) return res.status(out.stale ? 409 : 400).json(out);
+      res.json(out);
+    } catch (e) {
+      console.error('objective book adopt failed:', e);
+      res.status(500).json({ ok: false,
+        error: 'Nothing was written: ' + (e.message || e) });
+    }
+  });
+
+/*
+  WHO A SHORT NAME IS - or that it is not a person at all.
+
+  The workbook writes "Jafar" and the directory holds "Md. Jafar Iqbal"
+  against an employee id. Something has to join the two, and a guess is
+  not good enough: this decides who can read whose objectives. So the
+  importer proposes and a person confirms.
+
+  An empty employee_id is the second answer, not a mistake. Some rows
+  name a team - "SAP Support Team" - which is not an account and never
+  will be. Recorded, so that what is left on the list is outstanding.
+*/
+app.post('/api/objectives/book/name', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const out = await objBook.nameIs(body.short_name, body.employee_id,
+        { id: req.user.employeeId },
+        body.note);
+      if (!out.ok) return res.status(400).json(out);
+      res.json(out);
+    } catch (e) {
+      console.error('objective name failed:', e);
+      res.status(500).json({ ok: false,
+        error: 'That name was not saved: ' + (e.message || e) });
+    }
+  });
+
+/*
+  AND THE WHOLE LIST OF THEM AT ONCE, which is how the first workbook is
+  ever going to get placed - thirty-seven names, each one a press.
+  Nothing here an admin could not do one at a time; the checks are the
+  same ones, made one at a time, inside.
+*/
+app.post('/api/objectives/book/confirm', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const names = (req.body || {}).names;
+      if (!Array.isArray(names) || !names.length) {
+        return res.status(400).json({ ok: false,
+          error: 'No names were sent.' });
+      }
+      res.json(await objBook.confirmMany(names,
+        { id: req.user.employeeId }));
+    } catch (e) {
+      console.error('objective confirm failed:', e);
+      res.status(500).json({ ok: false,
+        error: 'Those names were not saved: ' + (e.message || e) });
+    }
+  });
+
+app.get('/api/objectives/book/names', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      res.json(Object.assign({ ok: true }, await objBook.nameList()));
+    } catch (e) {
+      console.error('objective name list failed:', e);
+      res.status(500).json({ ok: false, error: e.message || String(e) });
+    }
+  });
+
+
 app.post('/api/objectives/milestone', requireAuth, requireAdmin,
   async function (req, res) {
     try {

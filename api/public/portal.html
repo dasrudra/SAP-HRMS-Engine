@@ -1148,6 +1148,45 @@
         -->
         <div class="obj-warn" id="objWarn" role="status" hidden></div>
 
+        <!--
+          ---- THE WORKBOOK ----
+
+          The Unique Roles sheet is kept in Excel and changes often, so
+          the way to change it here is to hand over the new copy rather
+          than retype it. Admins only, and drawn for nobody else rather
+          than drawn and refused.
+
+          Two steps, like Monthly Data on the leave screen: the file is
+          read and what it WOULD change is listed, and nothing is written
+          until that has been looked at. A filtered sheet and a correct
+          one are indistinguishable to any test, and only the list makes
+          the difference visible.
+        -->
+        <div class="obj-book" id="objBook" hidden>
+          <div class="obj-book-head">
+            <strong>Workbook</strong>
+            <span>The Objective_Unique Roles sheet becomes the record</span>
+          </div>
+          <div class="obj-book-body">
+            <div class="obj-filebar">
+              <input id="objFile" type="file" class="obj-file-in"
+                     accept=".xls,.xlsx,.xlsm,.txt,.csv,.tsv">
+              <label class="obj-file-btn" for="objFile">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                     stroke="currentColor" stroke-width="2"
+                     stroke-linecap="round" stroke-linejoin="round"
+                     aria-hidden="true">
+                  <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <path d="M12 18v-7M9 14l3-3 3 3"/>
+                </svg>
+                Choose the objective workbook
+              </label>
+              <span class="obj-file-nm" id="objFileName">No file chosen</span>
+            </div>
+            <div id="objBookOut"></div>
+          </div>
+        </div>
+
         <div class="obj-stats tiles" id="objStats"></div>
 
         <div class="obj-listhead">
@@ -4505,7 +4544,12 @@
     // October rather than filtering a November payload in the browser: a
     // milestone counted from the ninety has a different figure every month,
     // and only the server can work out what it was.
-    get('/api/objectives?period=' +
+    //
+    // THE PROMISE IS RETURNED so that `await loadObjective()` means what it
+    // says. It did not, and the one caller that waits on it - the workbook,
+    // after adopting - was waiting on undefined: the screen redrew anyway,
+    // a moment later, so nothing looked wrong and nothing would have.
+    return get('/api/objectives?period=' +
         encodeURIComponent(period || OBJ.period || ''))
       .then(function (data) {
         ((data.tasks && data.tasks.list) || []).forEach(objExpand);
@@ -4540,6 +4584,16 @@
     // anybody else rather than drawn and refused.
     const add = document.getElementById('objNew');
     if (add) add.hidden = !(data.me && data.me.admin);
+
+    /*
+      AND THE WORKBOOK, ON THE UNIQUE ROLES SIDE ONLY. It replaces that
+      sheet and nothing else, so offering it beside the SMART objectives
+      would invite somebody to upload the wrong half of the file.
+    */
+    const bk = document.getElementById('objBook');
+    if (bk) {
+      bk.hidden = !(data.me && data.me.admin) || OBJ.sheet !== 'task';
+    }
 
     document.getElementById('objTabPlan')
       .classList.toggle('is-on', OBJ.sheet === 'plan');
@@ -6627,6 +6681,32 @@
     document.getElementById('objFRow')
       .addEventListener('change', objSheetNote);
 
+    /*
+      THE WORKBOOK. Only ever drawn for an admin, but wired for everybody
+      who reaches this code - the element simply is not there otherwise,
+      and a listener on nothing is not worth a condition.
+    */
+    const bookIn = document.getElementById('objFile');
+    if (bookIn) {
+      bookIn.addEventListener('change', function () {
+        objBookPick(this.files && this.files[0]);
+      });
+    }
+    const bookOut = document.getElementById('objBookOut');
+    if (bookOut) {
+      bookOut.addEventListener('click', function (e) {
+        const go = e.target.closest('[data-book-adopt]');
+        if (go) { objBookAdopt(); return; }
+        const all = e.target.closest('[data-book-all]');
+        if (all) { objBookConfirmAll(); return; }
+        const name = e.target.closest('[data-book-name]');
+        if (name) {
+          objBookName(name.getAttribute('data-book-name'),
+                      name.getAttribute('data-book-id'));
+        }
+      });
+    }
+
     document.getElementById('objFType').addEventListener('click', function (e) {
       const b = e.target.closest('[data-type]');
       if (!b) return;
@@ -6643,6 +6723,400 @@
       if (type === 'NUMBER' && (t.value === '100' || t.value === '')) t.value = 1;
       t.disabled = type === 'DONE';
     });
+  }
+
+
+  /*
+    ===========================================================================
+     THE WORKBOOK
+    ===========================================================================
+  */
+  const OBJBOOK = { text: '', look: null, busy: false, name: '' };
+
+  /**
+   * Fetch SheetJS, the first time a workbook is actually picked.
+   *
+   * NOT A SCRIPT TAG IN THE HEAD. The library is 861 KB and this runs
+   * when the sheet changes, not on every visit to the screen. The promise
+   * itself is remembered, so two quick picks share one request rather
+   * than racing to append two copies of the same script.
+   */
+  let objSheetReader = null;
+  function objLoadSheetReader() {
+    if (typeof XLSX !== 'undefined') return Promise.resolve();
+    if (objSheetReader) return objSheetReader;
+
+    objSheetReader = new Promise(function (resolve, reject) {
+      const tag = document.createElement('script');
+      tag.src = 'vendor/xlsx.full.min.js';
+      tag.onload = function () {
+        if (typeof XLSX === 'undefined') {
+          reject(new Error('The spreadsheet reader loaded but did not ' +
+            'start. Reload the page and try again.'));
+          return;
+        }
+        resolve();
+      };
+      tag.onerror = function () {
+        objSheetReader = null;
+        reject(new Error('That is a real .xlsx workbook and the reader ' +
+          'for it is not on this machine. In the api folder run: ' +
+          'node vendor.js - or save the Objective_Unique Roles sheet as ' +
+          'Tab delimited text, which needs no reader at all.'));
+      };
+      document.head.appendChild(tag);
+    });
+    return objSheetReader;
+  }
+
+  /*
+    WHICH SHEET OUT OF THE WORKBOOK.
+
+    NOT THE FIRST ONE. This workbook has several - Smart Objective, the
+    unique roles, working sheets - and the first is whichever was open
+    when somebody last saved it.
+
+    NOT BY NAME ALONE EITHER. "Objective_Unique Roles" is what it is
+    called today; it has been renamed once already, and a reader that
+    insists on the name refuses a file that is plainly right.
+
+    So the sheet is the one that CARRIES THE HEADINGS - the same four the
+    server looks for. The name is used only to break a tie, which is what
+    a name is good for.
+  */
+  const OBJ_NEED = ['objectiveid', 'objectivename', 'group', 'frequency'];
+
+  function objHeadingKey(text) {
+    return String(text === null || text === undefined ? '' : text)
+      .replace(/\u00A0/g, ' ').toLowerCase().replace(/[^a-z0-9]/g, '');
+  }
+
+  function objGridLooksRight(grid) {
+    for (let i = 0; i < Math.min(grid.length, 12); i++) {
+      const cols = (grid[i] || []).map(objHeadingKey);
+      const hits = OBJ_NEED.filter(function (n) {
+        return cols.indexOf(n) !== -1;
+      });
+      if (hits.length === OBJ_NEED.length) return true;
+    }
+    return false;
+  }
+
+  function objGridToText(grid) {
+    return grid.map(function (row) {
+      return (row || []).map(function (cell) {
+        /* a tab inside a cell would invent a column downstream */
+        return String(cell === null || cell === undefined ? '' : cell)
+          .replace(/[\t\r\n]+/g, ' ');
+      }).join('\t');
+    }).join('\n');
+  }
+
+  async function objReadBook(file) {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    const isZip = head[0] === 0x50 && head[1] === 0x4b;      /* "PK" */
+    if (!isZip) return file.text();
+
+    await objLoadSheetReader();
+    const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()),
+                         { type: 'array' });
+
+    const fits = [];
+    (wb.SheetNames || []).forEach(function (nm) {
+      const sheet = wb.Sheets[nm];
+      if (!sheet) return;
+      const grid = XLSX.utils.sheet_to_json(
+        sheet, { header: 1, raw: true, defval: '', blankrows: false });
+      if (objGridLooksRight(grid)) fits.push({ name: nm, grid: grid });
+    });
+
+    if (!fits.length) {
+      throw new Error('No sheet in that workbook has the unique roles ' +
+        'headings on it. It needs a sheet with Objective ID, Objective ' +
+        'name, Group and Frequency - normally "Objective_Unique Roles".');
+    }
+
+    const named = fits.filter(function (f) {
+      return /unique\s*_?\s*role/i.test(f.name);
+    });
+    const use = named.length ? named[0] : fits[0];
+    OBJBOOK.sheet = use.name;
+    return objGridToText(use.grid);
+  }
+
+
+  async function objBookPick(file) {
+    const out = document.getElementById('objBookOut');
+    const nm = document.getElementById('objFileName');
+    OBJBOOK.text = '';
+    OBJBOOK.look = null;
+    if (!file) {
+      if (nm) nm.textContent = 'No file chosen';
+      if (out) out.innerHTML = '';
+      return;
+    }
+    if (nm) nm.textContent = file.name;
+    OBJBOOK.name = file.name;
+    if (out) out.innerHTML = '<p class="obj-book-wait">Reading it' +
+                             '&#x2026;</p>';
+
+    try {
+      const text = await objReadBook(file);
+      const look = await api('POST', '/api/objectives/book/look',
+                             { text: text });
+      OBJBOOK.text = text;
+      OBJBOOK.look = look;
+      renderObjBookOut();
+    } catch (e) {
+      /*
+        THE FILE STAYS PICKED AND THE CARD STAYS OPEN. A dialog that
+        closes over its own error is how two Knowledge Share uploads
+        were lost without anybody being told.
+      */
+      if (out) {
+        out.innerHTML = '<p class="obj-book-bad">' +
+          escapeHtml(e.message || String(e)) + '</p>';
+      }
+    }
+  }
+
+
+  async function objBookAdopt() {
+    if (OBJBOOK.busy || !OBJBOOK.look) return;
+    const look = OBJBOOK.look;
+    const out = document.getElementById('objBookOut');
+    OBJBOOK.busy = true;
+    if (out) out.innerHTML = '<p class="obj-book-wait">Writing it' +
+                             '&#x2026;</p>';
+    try {
+      const done = await api('POST', '/api/objectives/book/adopt', {
+        text: OBJBOOK.text,
+        expect: { added: look.counts.added,
+                  changed: look.counts.changed,
+                  removed: look.counts.removed,
+                  /* which ones, not only how many - see adopt() */
+                  removedIds: (look.removed || []).map(function (r) {
+                    return r.id; }) }
+      });
+      OBJBOOK.busy = false;
+      OBJBOOK.text = '';
+      OBJBOOK.look = null;
+      const f = document.getElementById('objFile');
+      if (f) f.value = '';
+      const nm = document.getElementById('objFileName');
+      if (nm) nm.textContent = 'No file chosen';
+      if (out) {
+        out.innerHTML =
+          '<p class="obj-book-done">Adopted. ' +
+          escapeHtml(String(done.written)) + ' objectives on record, ' +
+          escapeHtml(String(done.counts.removed)) + ' removed, and ' +
+          escapeHtml(String(done.owners.written)) +
+          ' people named on them.</p>';
+      }
+      await loadObjective();
+    } catch (e) {
+      OBJBOOK.busy = false;
+      if (out) {
+        out.innerHTML = '<p class="obj-book-bad">' +
+          escapeHtml(e.message || String(e)) + '</p>';
+      }
+    }
+  }
+
+
+  async function objBookConfirmAll() {
+    const out = document.getElementById('objBookOut');
+    const look = OBJBOOK.look;
+    if (!look) return;
+    const names = ((look.names && look.names.resolved) || [])
+      .filter(function (r) { return !r.confirmed; })
+      .map(function (r) {
+        return { short_name: r.shortName, employee_id: r.employeeId };
+      });
+    if (!names.length) return;
+    try {
+      const done = await api('POST', '/api/objectives/book/confirm',
+                             { names: names });
+      if (OBJBOOK.text) {
+        OBJBOOK.look = await api('POST', '/api/objectives/book/look',
+                                 { text: OBJBOOK.text });
+        renderObjBookOut();
+      }
+      /*
+        A NAME THAT WAS REFUSED IS SAID OUT LOUD. One disagreement in a
+        list of thirty-seven does not stop the other thirty-six, and a
+        screen that silently placed fewer people than it listed would be
+        the hardest kind of thing to notice.
+      */
+      if (done.refused && done.refused.length && out) {
+        out.insertAdjacentHTML('beforeend',
+          '<p class="obj-book-bad">' + done.refused.length +
+          ' could not be placed: ' + done.refused.map(function (r) {
+            return escapeHtml(r.shortName) + ' (' +
+                   escapeHtml(r.why || '') + ')';
+          }).join('; ') + '</p>');
+      }
+      await loadObjective();
+    } catch (e) {
+      if (out) {
+        out.insertAdjacentHTML('beforeend', '<p class="obj-book-bad">' +
+          escapeHtml(e.message || String(e)) + '</p>');
+      }
+    }
+  }
+
+
+  async function objBookName(shortName, employeeId) {
+    const out = document.getElementById('objBookOut');
+    try {
+      await api('POST', '/api/objectives/book/name',
+                { short_name: shortName,
+                  employee_id: employeeId || null });
+      if (OBJBOOK.text) {
+        OBJBOOK.look = await api('POST', '/api/objectives/book/look',
+                                 { text: OBJBOOK.text });
+        renderObjBookOut();
+      }
+      await loadObjective();
+    } catch (e) {
+      if (out) {
+        out.innerHTML = '<p class="obj-book-bad">' +
+          escapeHtml(e.message || String(e)) + '</p>';
+      }
+    }
+  }
+
+
+  function renderObjBookOut() {
+    const out = document.getElementById('objBookOut');
+    const look = OBJBOOK.look;
+    if (!out || !look) return;
+
+    const c = look.counts;
+    const bits = [];
+
+    bits.push('<div class="obj-book-sum">' +
+      '<b>' + escapeHtml(String(look.read)) + '</b> objectives read' +
+      (OBJBOOK.sheet
+        ? ' from <i>' + escapeHtml(OBJBOOK.sheet) + '</i>' : '') +
+      '</div>');
+
+    bits.push('<ul class="obj-book-counts">' +
+      '<li><b>' + c.added + '</b> to add</li>' +
+      '<li><b>' + c.changed + '</b> to correct</li>' +
+      '<li class="' + (c.removed ? 'is-gone' : '') + '"><b>' +
+        c.removed + '</b> to remove</li>' +
+      '<li><b>' + c.same + '</b> unchanged</li>' +
+      '</ul>');
+
+    const show = function (title, rows, each) {
+      if (!rows || !rows.length) return;
+      bits.push('<div class="obj-book-sec">' + escapeHtml(title) + '</div>');
+      bits.push('<ul class="obj-book-rows">' +
+        rows.map(each).join('') + '</ul>');
+    };
+
+    show('Added', look.added, function (r) {
+      return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+             escapeHtml(r.name) + '</li>';
+    });
+
+    show('Corrected', look.changed, function (r) {
+      return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+             escapeHtml(r.name) + '<br><span class="obj-book-dif">' +
+             r.fields.map(function (f) {
+               return escapeHtml(f.field) + ': ' +
+                 escapeHtml(f.from || '(blank)') + ' &rarr; ' +
+                 escapeHtml(f.to || '(blank)');
+             }).join('<br>') + '</span></li>';
+    });
+
+    /*
+      REMOVALS GET THEIR OWN SENTENCE, NOT JUST A COUNT.
+
+      This is the one number that cannot be undone by uploading the file
+      again - the objectives go, and only their recorded ticks stay
+      behind. A filtered sheet looks exactly like a correct one here, so
+      the names are listed and the reader is the only check there is.
+    */
+    if (look.removed && look.removed.length) {
+      bits.push('<div class="obj-book-sec is-gone">Removed from the ' +
+        'record &#x2014; they are not in this file</div>');
+      bits.push('<ul class="obj-book-rows is-gone">' +
+        look.removed.map(function (r) {
+          return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+                 escapeHtml(r.name) + '</li>';
+        }).join('') + '</ul>');
+      bits.push('<p class="obj-book-note">What was already ticked against ' +
+        'them is kept, so an objective that comes back in a later ' +
+        'workbook comes back with its history.</p>');
+    }
+
+    if (look.problems && look.problems.length) {
+      bits.push('<div class="obj-book-sec is-gone">Rows skipped</div>');
+      bits.push('<ul class="obj-book-rows is-gone">' +
+        look.problems.map(function (p) {
+          return '<li>line ' + escapeHtml(String(p.line)) + ' <code>' +
+                 escapeHtml(p.id) + '</code> &#x2014; ' +
+                 escapeHtml(p.why) + '</li>';
+        }).join('') + '</ul>');
+    }
+
+    /*
+      MATCHES THE IMPORTER PROPOSES BUT NOBODY HAS CONFIRMED.
+
+      Listed in full and taken in one press. Adopting names nobody by
+      itself - a proposal is not a confirmation, and who may read whose
+      objectives is not a thing to guess at - but the first workbook
+      carries thirty-seven of these, and a screen asking for thirty-seven
+      presses is one somebody gives up on halfway through.
+    */
+    const toSay = ((look.names && look.names.resolved) || [])
+      .filter(function (r) { return !r.confirmed; });
+    if (toSay.length) {
+      bits.push('<div class="obj-book-sec">Matched, waiting to be ' +
+        'confirmed &#x2014; until then nobody is named on anything</div>');
+      bits.push('<ul class="obj-book-rows">' + toSay.map(function (r) {
+        return '<li><b>' + escapeHtml(r.shortName) + '</b> &rarr; ' +
+               escapeHtml(r.fullName) + '</li>';
+      }).join('') + '</ul>');
+      bits.push('<button type="button" class="obj-book-pick is-all" ' +
+        'data-book-all>Confirm these ' + toSay.length + '</button>');
+    }
+
+    /*
+      NAMES NOBODY HAS PLACED YET. An objective whose names are all
+      unresolved is visible to the admins only - which is the safe
+      failure - so this is a to-do list and not an error.
+    */
+    const un = (look.names && look.names.unresolved) || [];
+    if (un.length) {
+      bits.push('<div class="obj-book-sec">Names still to place ' +
+        '&#x2014; until then those objectives are yours only</div>');
+      bits.push('<ul class="obj-book-names">' + un.map(function (u) {
+        const opts = (u.candidates || []).map(function (c) {
+          return '<button type="button" class="obj-book-pick" ' +
+                 'data-book-name="' + escapeHtml(u.shortName) + '" ' +
+                 'data-book-id="' + escapeHtml(c.employee_id) + '">' +
+                 escapeHtml(c.full_name) + '</button>';
+        }).join('');
+        return '<li><b>' + escapeHtml(u.shortName) + '</b> ' +
+               '<span class="obj-book-why">' + escapeHtml(u.why) +
+               '</span>' + opts +
+               '<button type="button" class="obj-book-pick is-not" ' +
+               'data-book-name="' + escapeHtml(u.shortName) + '" ' +
+               'data-book-id="">Not a person</button></li>';
+      }).join('') + '</ul>');
+    }
+
+    const nothing = !c.added && !c.changed && !c.removed;
+    bits.push(nothing
+      ? '<p class="obj-book-done">Everything in that file is already on ' +
+        'record. Nothing to do.</p>'
+      : '<button type="button" class="obj-book-go" data-book-adopt>' +
+        'Take this workbook as the record</button>');
+
+    out.innerHTML = bits.join('');
   }
 
 

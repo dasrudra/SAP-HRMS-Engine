@@ -3142,6 +3142,131 @@ async function main() {
           "SELECT count(*)::int AS n FROM obj_plan WHERE row_id = $1 " +
           "AND milestone = 'x'", [OBJ_ROW]))[0].n === 0);
 
+  /*
+    ---- THE WORKBOOK CARD ----
+
+    Driven rather than looked at. The card is the admin's and it belongs
+    to the Unique Roles side only: offered beside the SMART objectives it
+    would invite somebody to upload the wrong half of the file.
+  */
+  const bookOn = async function (sheet) {
+    await p.evaluate(function (which) {
+      document.getElementById(which).click();
+    }, sheet === 'task' ? 'objTabTask' : 'objTabPlan');
+    await p.waitForTimeout(700);
+    return p.evaluate(function () {
+      const el = document.getElementById('objBook');
+      return { there: !!el, hidden: !el || el.hidden };
+    });
+  };
+
+  const onTask = await bookOn('task');
+  const onPlan = await bookOn('plan');
+  check('the workbook card is on the Unique Roles side and nowhere else',
+        onTask.there && onTask.hidden === false && onPlan.hidden === true,
+        JSON.stringify({ uniqueRoles: onTask, smart: onPlan }));
+
+  await bookOn('task');
+  const bookShown = await p.evaluate(async function () {
+    /*
+      THE SAME CALL THE CARD MAKES, with a sheet built here. A file
+      cannot be put into an <input type=file> from script, so what is
+      driven is everything after the reading: the look, the preview it
+      draws, and whether anything was written.
+    */
+    const head = ['Objective ID', 'Closing Objectives', 'Category',
+                  'Objective name', 'Group', 'Area', 'KPI',
+                  'Objective / Description', 'Target',
+                  'Measurement Method', 'Frequency', 'Responsible Person',
+                  'Responsible Person [MG]', 'Related T-codes [RMG]',
+                  'Related T-codes [MG]', 'Remarks / Outcome'].join('\t');
+    const row = ['ZZP-001', '', 'Test', 'A browser row', 'FI', 'RMG', 'No',
+                 '', '1', '', 'Monthly', 'Nobody At All', '', '', '',
+                 ''].join('\t');
+    const res = await fetch('/api/objectives/book/look', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+      body: JSON.stringify({ text: head + '\n' + row })
+    });
+    return { status: res.status, body: await res.json() };
+  });
+
+  check('it reads a sheet and says what would change, without writing',
+        bookShown.status === 200 && bookShown.body.ok === true &&
+        bookShown.body.counts.added === 1 &&
+        bookShown.body.counts.removed > 0,
+        JSON.stringify(bookShown.body.counts || bookShown.body));
+
+  const afterLook = (await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id = 'ZZP-001'"))[0].n;
+  check('  and looking really did write nothing', afterLook === 0,
+        afterLook + ' row(s)');
+
+  /*
+    AND NOW THE REAL PATH, FILE AND ALL.
+
+    A file CAN be put into an <input type=file> from script - build a
+    DataTransfer, add a File to it, assign input.files - and that is
+    worth doing rather than calling the page's renderer directly. What
+    it covers is everything a person's press covers: the reader, the
+    request, and what is drawn from the reply. A test hook on window
+    would have proved the renderer works and nothing about whether
+    anything reaches it.
+
+    A .tsv is not a ZIP, so this goes down the plain-text branch and
+    needs no spreadsheet reader - which is also how HR's file arrives
+    when somebody saves it as Tab delimited text.
+  */
+  await p.evaluate(function () {
+    const head = ['Objective ID', 'Closing Objectives', 'Category',
+                  'Objective name', 'Group', 'Area', 'KPI',
+                  'Objective / Description', 'Target',
+                  'Measurement Method', 'Frequency', 'Responsible Person',
+                  'Responsible Person [MG]', 'Related T-codes [RMG]',
+                  'Related T-codes [MG]', 'Remarks / Outcome'].join('\t');
+    const row = ['ZZP-001', '', 'Test', 'A browser row', 'FI', 'RMG', 'No',
+                 '', '1', '', 'Monthly', 'Nobody At All', '', '', '',
+                 ''].join('\t');
+    const file = new File([head + '\n' + row], 'roles.tsv',
+                          { type: 'text/tab-separated-values' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById('objFile');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await p.waitForTimeout(1500);
+
+  const bookCard = await p.evaluate(function () {
+    return {
+      name: (document.getElementById('objFileName') || {}).textContent || '',
+      text: (document.getElementById('objBookOut') || {}).textContent || ''
+    };
+  });
+
+  check('  and picking the file really does draw the preview',
+        bookCard.name === 'roles.tsv' &&
+        /objectives read/.test(bookCard.text),
+        JSON.stringify({ name: bookCard.name,
+                         text: bookCard.text.slice(0, 90) }));
+
+  /*
+    THE REMOVALS ARE NAMED ON SCREEN, not just counted. This is the one
+    figure that cannot be undone by uploading the file again - a
+    filtered sheet and a correct one look identical here - so the list
+    is the only check there is.
+  */
+  check('  and it names what would be removed, not just a count',
+        /Removed from the record/.test(bookCard.text) &&
+        /Take this workbook as the record/.test(bookCard.text),
+        bookCard.text.slice(0, 200));
+
+  const afterPick = (await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id = 'ZZP-001'"))[0].n;
+  check('  and drawing a preview still writes nothing', afterPick === 0,
+        afterPick + ' row(s)');
+
   await sweepObjective();
   check('and nothing this file added to the plan is left',
         (await db.query('SELECT count(*)::int AS n FROM obj_plan ' +

@@ -4742,3 +4742,155 @@
     .lrn-archive { opacity: 1; }
     .lrn-shelf { padding: 8px 13px; font-size: 12.5px; }
   }
+
+
+  /* ===========================================================
+     THE WORKBOOK CARD on the Objective screen
+     ===========================================================
+     Sits above the tiles, inside the same body, and reads as a
+     panel rather than a tile: it is a thing you do once a month,
+     not a figure you look at. The removal list is the only part
+     that takes a colour of its own, because it is the only part
+     that cannot be undone by uploading the file again.
+  */
+  .obj-book {
+    background: var(--ob-paper);
+    border: 1px solid var(--ob-line-2);
+    border-radius: 14px;
+    margin-bottom: 18px;
+    overflow: hidden;
+  }
+  .obj-book-head {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    padding: 14px 18px;
+    background: linear-gradient(180deg, #f8f9fc, #f2f4f7);
+    border-bottom: 1px solid var(--ob-line);
+  }
+  .obj-book-head strong {
+    font-size: 14px; font-weight: 640; letter-spacing: -.2px;
+    color: var(--ob-ink);
+  }
+  .obj-book-head span { font-size: 12.2px; color: var(--ob-dim); }
+  .obj-book-body { padding: 16px 18px; }
+
+  .obj-filebar {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  }
+  /* Hidden, not display:none - a display:none input cannot be focused,
+     so the label would not be reachable from the keyboard. */
+  .obj-file-in {
+    position: absolute; width: 1px; height: 1px;
+    opacity: 0; pointer-events: none;
+  }
+  .obj-file-btn {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 9px 15px; border-radius: 9px; cursor: pointer;
+    font-size: 12.8px; font-weight: 600;
+    color: #fff; background: var(--ob-accent);
+    border: 1px solid var(--ob-accent);
+  }
+  .obj-file-btn:hover { background: var(--ob-band-2); }
+  .obj-file-in:focus-visible + .obj-file-btn {
+    outline: 2px solid var(--ob-band-3); outline-offset: 2px;
+  }
+  .obj-file-nm { font-size: 12.4px; color: var(--ob-dim); }
+
+  .obj-book-wait, .obj-book-done, .obj-book-bad, .obj-book-note {
+    margin: 14px 0 0; font-size: 12.6px; line-height: 1.55;
+  }
+  .obj-book-wait { color: var(--ob-dim); }
+  .obj-book-done { color: #027a48; font-weight: 600; }
+  .obj-book-bad  { color: #b42318; font-weight: 600; }
+  .obj-book-note { color: var(--ob-dim); }
+
+  .obj-book-sum {
+    margin-top: 16px; font-size: 13px; color: var(--ob-mid);
+  }
+  .obj-book-sum b { color: var(--ob-ink); font-weight: 680; }
+  .obj-book-sum i { font-style: normal; color: var(--ob-dim); }
+
+  .obj-book-counts {
+    display: flex; flex-wrap: wrap; gap: 8px;
+    list-style: none; margin: 10px 0 0; padding: 0;
+  }
+  .obj-book-counts li {
+    padding: 7px 12px; border-radius: 8px;
+    background: #f2f4f7; border: 1px solid var(--ob-line);
+    font-size: 12.3px; color: var(--ob-mid);
+  }
+  .obj-book-counts li b {
+    color: var(--ob-ink); font-weight: 680; margin-right: 4px;
+  }
+  .obj-book-counts li.is-gone {
+    background: #fef3f2; border-color: #fecdca; color: #b42318;
+  }
+  .obj-book-counts li.is-gone b { color: #b42318; }
+
+  .obj-book-sec {
+    margin: 18px 0 8px; font-size: 11.6px; font-weight: 700;
+    letter-spacing: .4px; text-transform: uppercase;
+    color: var(--ob-faint);
+  }
+  .obj-book-sec.is-gone { color: #b42318; }
+
+  .obj-book-rows {
+    list-style: none; margin: 0; padding: 0;
+    max-height: 230px; overflow: auto;
+    border: 1px solid var(--ob-line); border-radius: 9px;
+  }
+  .obj-book-rows li {
+    padding: 8px 12px; font-size: 12.4px; color: var(--ob-mid);
+    border-bottom: 1px solid var(--ob-line);
+  }
+  .obj-book-rows li:last-child { border-bottom: 0; }
+  .obj-book-rows li:nth-child(odd) { background: #fcfcfd; }
+  .obj-book-rows.is-gone li { color: #b42318; }
+  .obj-book-rows code {
+    font-size: 11.6px; color: var(--ob-accent);
+    background: #eef2ff; border-radius: 4px; padding: 1px 5px;
+    margin-right: 6px;
+  }
+  .obj-book-dif {
+    display: inline-block; margin-top: 4px;
+    font-size: 11.8px; color: var(--ob-dim);
+  }
+
+  .obj-book-names { list-style: none; margin: 0; padding: 0; }
+  .obj-book-names li {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 9px 0; border-bottom: 1px solid var(--ob-line);
+  }
+  .obj-book-names li:last-child { border-bottom: 0; }
+  .obj-book-names b { font-size: 12.8px; color: var(--ob-ink); }
+  .obj-book-why { font-size: 11.9px; color: var(--ob-dim); }
+  .obj-book-pick {
+    padding: 5px 11px; border-radius: 7px; cursor: pointer;
+    font-size: 12.1px; font-weight: 600;
+    color: var(--ob-accent); background: #eef2ff;
+    border: 1px solid #c7d2fe;
+  }
+  .obj-book-pick:hover { background: #e0e7ff; }
+  .obj-book-pick.is-not {
+    color: var(--ob-dim); background: #f2f4f7;
+    border-color: var(--ob-line-2);
+  }
+  .obj-book-pick.is-not:hover { background: #eaecf0; }
+
+  .obj-book-go {
+    margin-top: 18px; padding: 11px 18px; border-radius: 9px;
+    cursor: pointer; font-size: 13px; font-weight: 640;
+    color: #fff; background: var(--ob-accent);
+    border: 1px solid var(--ob-accent);
+  }
+  .obj-book-go:hover { background: var(--ob-band-2); }
+
+  @media (max-width: 640px) {
+    .obj-book-head, .obj-book-body { padding-left: 14px; padding-right: 14px; }
+    .obj-file-btn { width: 100%; justify-content: center; }
+  }
+
+  .obj-book-pick.is-all {
+    margin-top: 12px; padding: 9px 16px; font-size: 12.6px;
+    color: #fff; background: #027a48; border-color: #027a48;
+  }
+  .obj-book-pick.is-all:hover { background: #05603a; }
