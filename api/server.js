@@ -77,6 +77,7 @@ async function requireAuth(req, res, next) {
 const obj = require('./objectives');
 const objRead = require('./objectives-read');
 const objBook = require('./objective-adopt');
+const objRoles = require('./objective-roles');
 const objWrite = require('./objectives-write');
 const msgRead = require('./messenger-read');
 const msgWrite = require('./messenger-write');
@@ -1052,10 +1053,18 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       every ported function below computes THEIR progress without any of
       them having to learn what an owner is. See its own header.
     */
-    const [plan, tasks, log] = await Promise.all([
-      objRead.readObjPlan(), objRead.readObjTasks(),
-      objRead.readObjLog(req.user.employeeId)
+    const [me, plan, tasks] = await Promise.all([
+      objWrite.objWhoAmI(req.user.employeeId, req.user.role),
+      objRead.readObjPlan(), objRead.readObjTasks()
     ]);
+
+    /*
+      AND AS WHOEVER'S ROLES THEY ARE HOLDING. objWhoAmI is read first
+      rather than further down for this one reason: a person covering
+      somebody who is away has to be shown the squares their press lands
+      in, and readObjLog cannot work that out from an employee id alone.
+    */
+    const log = await objRead.readObjLog(req.user.employeeId, me.coverFor);
 
     /*
       THE DEPARTMENT'S VIEW, NOT THIS PERSON'S.
@@ -1073,8 +1082,6 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
     const deptTasks = objRead.expandByOwner(tasks.tasks, log.owners);
     const deptLog = { byKey: log.pairByKey, count: log.count };
     const autoAll = obj.objAutoAll(deptTasks, deptLog, periods, now);
-
-    const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
 
     /*
       THE TWO SUMMARY CARDS DESCRIBE WHAT THE READER CAN SEE.
@@ -1098,6 +1105,13 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       if (canSeeAll) return true;
       if (t.kpi) return true;
       if (me.owns && me.owns[t.id]) return true;
+      /*
+        AND WHAT THEY ARE HOLDING FOR SOMEBODY WHO IS AWAY. Without this
+        an objective named only against the absent person stays hidden,
+        and nobody is doing it: not the person who has left, and not the
+        one who was asked to cover.
+      */
+      if (me.covering && me.covering[t.id]) return true;
       return !(me.assigned && me.assigned[t.id]);
     });
 
@@ -1501,6 +1515,61 @@ app.get('/api/objectives/book/names', requireAuth, requireAdmin,
   });
 
 
+/*
+  ---------------------------------------------------------------------
+   WHO IS HOLDING WHOSE ROLES
+  ---------------------------------------------------------------------
+
+  ADMIN ONLY, and not negotiable. A cover widens who may read and tick
+  another person's unique roles, which is the one thing the whole screen
+  is built to keep private. It is an exception somebody with the
+  authority to make it sets by hand, never something a person claims for
+  themselves - "I am covering for him" from the person who would gain the
+  access is precisely the request that must not be self-served.
+*/
+app.get('/api/objectives/cover', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      res.json({ ok: true,
+                 covers: await objRoles.coverList(),
+                 roster: await objRoles.coverRoster() });
+    } catch (e) {
+      console.error('cover list failed:', e);
+      res.status(500).json({ ok: false, error: e.message || String(e) });
+    }
+  });
+
+
+app.post('/api/objectives/cover', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const out = await objRoles.setCover(body.absent_id, body.cover_id,
+                                         req.user.employeeId, body.note);
+      if (!out.ok) return res.status(400).json(out);
+      res.json(Object.assign({ ok: true }, out,
+                             { covers: await objRoles.coverList() }));
+    } catch (e) {
+      console.error('setting a cover failed:', e);
+      res.status(500).json({ ok: false, error: e.message || String(e) });
+    }
+  });
+
+
+app.post('/api/objectives/cover/clear', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const out = await objRoles.clearCover((req.body || {}).absent_id);
+      if (!out.ok) return res.status(400).json(out);
+      res.json(Object.assign({ ok: true }, out,
+                             { covers: await objRoles.coverList() }));
+    } catch (e) {
+      console.error('clearing a cover failed:', e);
+      res.status(500).json({ ok: false, error: e.message || String(e) });
+    }
+  });
+
+
 app.post('/api/objectives/milestone', requireAuth, requireAdmin,
   async function (req, res) {
     try {
@@ -1702,9 +1771,34 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
     let marks = '';
     let markedAt = {};
 
+    /*
+      EVERY SQUARE THIS ONE PRESS HAS TO MARK.
+
+      Normally one: their own, or the shared row. Two when they are
+      holding somebody's roles and both are named on this objective -
+      "when Mosharraf performs his roles, Mahfuzur's will also be done".
+
+      A SEPARATE writeObjLog PER SQUARE, not one write of several rows,
+      because the lock is per key: two people ticking different squares
+      must not queue behind each other, and each row's marks have to be
+      computed from THAT row as it stands inside its own lock. The
+      arithmetic below runs once per square for exactly that reason.
+
+      The presser's own square is first, and the reply describes it - see
+      objTickOwners. `marks` and `markedAt` therefore hold the first
+      square's result, which is the one the page is drawing.
+    */
+    const squares = objWrite.objTickOwners(me, task);
+    let first = true;
+
+    for (let sq = 0; sq < squares.length; sq++) {
+      const ownerId = squares[sq];
+      let theseMarks = '';
+      let theseTimes = {};
+
     await objWrite.writeObjLog(period, obj.OBJ_KIND_TASK, task.id,
       function (had) {
-        marks = obj.objMarksSet(
+        theseMarks = obj.objMarksSet(
           obj.objMarksRead(had ? had.marks : '', slots), slot, mark);
 
         /*
@@ -1716,19 +1810,19 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
           cleared. Unmarking and marking again resets the clock, which is
           correct: it is a fresh claim about when the work was recorded.
         */
-        markedAt = {};
+        theseTimes = {};
         const hadTimes = (had && had.marked_at) || {};
         Object.keys(hadTimes).forEach(function (k) {
           const n = Number(hadTimes[k]);
-          if (n > 0) markedAt[String(Number(k))] = n;
+          if (n > 0) theseTimes[String(Number(k))] = n;
         });
-        if (marks.charAt(slot) === obj.OBJ_DONE) {
-          markedAt[String(slot)] = Date.now();
+        if (theseMarks.charAt(slot) === obj.OBJ_DONE) {
+          theseTimes[String(slot)] = Date.now();
         } else {
-          delete markedAt[String(slot)];
+          delete theseTimes[String(slot)];
         }
 
-        return { marks: marks, markedAt: markedAt };
+        return { marks: theseMarks, markedAt: theseTimes };
       },
       { name: me.name, id: me.id },
       /*
@@ -1740,8 +1834,14 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
         One function for both so the screen and the write cannot
         disagree - a mark on a row the page never reads back from looks
         exactly like a press that did nothing.
+
+        by_id is still whoever pressed the button, so a square marked for
+        an absent person says who actually did the work.
       */
-      objWrite.objTickOwner(me, task));
+      ownerId);
+
+      if (first) { marks = theseMarks; markedAt = theseTimes; first = false; }
+    }
 
     const state = obj.objTaskState(task, marks, period, new Date(), markedAt);
     res.json({
@@ -1981,7 +2081,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       two in different places: the note would be saved, and the grid
       that wrote it would never show it again.
     */
-    let noteOwner = '';
+    let noteSquares = [''];
 
     if (kind === obj.OBJ_KIND_PLAN) {
       if (!me.planner) {
@@ -2016,7 +2116,13 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
                ('That objective belongs to the ' + task.group + ' module. ' +
                 'You can write notes on the ones for your own module.')) });
       }
-      noteOwner = objWrite.objTickOwner(me, task);
+      /*
+        A NOTE GOES WHERE ITS TICK GOES. If one press marks two squares,
+        a note left in the same breath belongs on both - an admin reading
+        the absent person's row would otherwise find a bare tick and no
+        account of the work behind it.
+      */
+      noteSquares = objWrite.objTickOwners(me, task);
       slots = obj.objSlotCount(period, task.frequency);
 
     } else {
@@ -2038,6 +2144,12 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     }
 
     let saved = null;
+    let firstNote = true;
+
+    for (let sq = 0; sq < noteSquares.length; sq++) {
+      const noteOwner = noteSquares[sq];
+      let thisSaved = null;
+
     await objWrite.writeObjLog(period, kind, ref, function (had) {
       const notes = {};
       const hadNotes = (had && had.notes) || {};
@@ -2061,9 +2173,12 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
           n: ((before && before.n) || 0) + 1
         };
       }
-      saved = notes[key] || null;
+      thisSaved = notes[key] || null;
       return { notes: notes, noteSlot: slot };
     }, { name: me.name, id: me.id }, noteOwner);
+
+      if (firstNote) { saved = thisSaved; firstNote = false; }
+    }
 
     res.json({ ok: true, kind: kind, id: ref, period: period, slot: slot,
                note: saved });

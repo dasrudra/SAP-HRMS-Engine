@@ -3267,6 +3267,194 @@ async function main() {
   check('  and drawing a preview still writes nothing', afterPick === 0,
         afterPick + ' row(s)');
 
+  /*
+    ---- WHO IS STANDING IN FOR WHOM ----
+
+    DRIVEN THROUGH THE BUTTONS, not through the routes. The routes have
+    their own suite; what is not covered anywhere else is whether a press
+    reaches them at all. The first version of this card put the Hand back
+    listener inside the workbook's handler - a different element - so the
+    button did nothing, and every route test still passed.
+  */
+  const coverWhere = async function (sheet) {
+    await p.evaluate(function (which) {
+      document.getElementById(which).click();
+    }, sheet === 'task' ? 'objTabTask' : 'objTabPlan');
+    await p.waitForTimeout(900);
+    return p.evaluate(function () {
+      const el = document.getElementById('objCover');
+      return { there: !!el, hidden: !el || el.hidden };
+    });
+  };
+
+  const cvTask = await coverWhere('task');
+  const cvPlan = await coverWhere('plan');
+  check('the standing-in card is on the Unique Roles side and nowhere else',
+        cvTask.there && cvTask.hidden === false && cvPlan.hidden === true,
+        JSON.stringify({ uniqueRoles: cvTask, smart: cvPlan }));
+
+  await coverWhere('task');
+  await p.waitForTimeout(900);
+
+  /*
+    THE SELECTS ARE FILLED FROM THE SERVER, and the Away list offers only
+    people who actually hold roles. Somebody with none is not away from
+    anything, and offering them is how a list of 36 names becomes one
+    nobody reads.
+  */
+  const cvFilled = await p.evaluate(function () {
+    const away = document.getElementById('objCoverAbsent');
+    const by = document.getElementById('objCoverBy');
+    const opt = function (sel) {
+      return Array.prototype.slice.call(sel.options)
+        .map(function (o) { return o.textContent.trim(); });
+    };
+    return { away: opt(away), by: opt(by),
+             text: (document.getElementById('objCoverOut') || {}).textContent || '' };
+  });
+
+  /*
+    AND NOBODY WITH NO ROLES IS OFFERED. This asked only that every
+    option carried a count, which "(0 roles)" satisfies - so dropping the
+    filter changed nothing it looked at. A person with nothing against
+    their name is not away from anything, and offering them turns a list
+    of people who matter into a directory.
+  */
+  check('  and it fills itself from the server, with the role counts',
+        cvFilled.away.length > 1 && cvFilled.by.length > 1 &&
+        cvFilled.away.slice(1).every(function (t) { return /\(\d+ roles?\)/.test(t); }),
+        JSON.stringify({ away: cvFilled.away.slice(0, 3),
+                         by: cvFilled.by.slice(0, 3) }));
+
+  check('  and offers nobody who holds no roles at all',
+        cvFilled.away.slice(1).length > 0 &&
+        cvFilled.away.slice(1).every(function (t) { return !/\(0 roles?\)/.test(t); }),
+        JSON.stringify(cvFilled.away.slice(1).filter(function (t) {
+          return /\(0 roles?\)/.test(t); })));
+
+  check('  and says plainly when nobody is standing in for anybody',
+        /Nobody is standing in/.test(cvFilled.text) ||
+        /Hand back/.test(cvFilled.text),
+        cvFilled.text.slice(0, 120));
+
+  /*
+    PRESSING IT WITH NOTHING CHOSEN SAYS SO AND SENDS NOTHING. A button
+    that silently does nothing is indistinguishable from a broken one.
+  */
+  const cvEmpty = await p.evaluate(async function () {
+    document.getElementById('objCoverGo').click();
+    await new Promise(function (r) { setTimeout(r, 600); });
+    return (document.getElementById('objCoverOut') || {}).textContent || '';
+  });
+  check('  and pressing it with nothing chosen says so',
+        /Choose both/.test(cvEmpty), cvEmpty.slice(0, 120));
+
+  /*
+    AND THE WHOLE ROUND TRIP: choose two people, press, see it listed,
+    press Hand back, see it gone. The confirmation is answered by
+    clicking the dialog's own button, so the dialog is in the path too.
+  */
+  const cvPair = await p.evaluate(function () {
+    const away = document.getElementById('objCoverAbsent');
+    const by = document.getElementById('objCoverBy');
+    if (away.options.length < 2 || by.options.length < 2) return null;
+    const a = away.options[1].value;
+    let b = '';
+    for (let i = 1; i < by.options.length; i++) {
+      if (by.options[i].value !== a) { b = by.options[i].value; break; }
+    }
+    if (!b) return null;
+    away.value = a; by.value = b;
+    document.getElementById('objCoverNote').value = 'driven by the browser test';
+    document.getElementById('objCoverGo').click();
+    return { a: a, b: b };
+  });
+  await p.waitForTimeout(2500);
+
+  const cvAfter = await p.evaluate(function () {
+    return {
+      text: (document.getElementById('objCoverOut') || {}).textContent || '',
+      buttons: document.querySelectorAll('[data-cover-clear]').length
+    };
+  });
+  check('pressing it really hands the roles over, and the card says so',
+        !!cvPair && cvAfter.buttons >= 1 && /is now holding/.test(cvAfter.text),
+        JSON.stringify({ pair: cvPair, buttons: cvAfter.buttons,
+                         text: cvAfter.text.slice(0, 140) }));
+
+  const inDb = cvPair ? (await db.query(
+    'SELECT cover_id, note FROM obj_cover WHERE absent_id = $1',
+    [cvPair.a])) : [];
+  check('  and the row really is there, with the reason typed in',
+        inDb.length === 1 && inDb[0].cover_id === cvPair.b &&
+        inDb[0].note === 'driven by the browser test',
+        JSON.stringify(inDb));
+
+  /*
+    ---- AND SAYING NO LEAVES IT ALONE ----
+
+    The check below used to be the only one, and it passed with the
+    answer thrown away: easDialog.confirm still opens the card, so "was a
+    dialog up" was true whether or not anybody read what it returned.
+    Deleting `if (!ok) return;` changed nothing. The property worth
+    asserting is the opposite one - press Hand back, say NO, and find the
+    cover exactly where it was.
+  */
+  await p.evaluate(function (absent) {
+    const b = document.querySelector('[data-cover-clear="' + absent + '"]');
+    if (b) b.click();
+  }, cvPair ? cvPair.a : '');
+  await p.waitForTimeout(900);
+
+  const saidNo = await p.evaluate(function () {
+    const no = document.getElementById('modalCancel');
+    if (!no) return false;
+    no.click();
+    return true;
+  });
+  await p.waitForTimeout(1500);
+
+  const stillHeld = cvPair ? (await db.query(
+    'SELECT count(*)::int AS n FROM obj_cover WHERE absent_id = $1',
+    [cvPair.a])) : [{ n: 0 }];
+  check('  and saying no leaves the roles exactly where they were',
+        saidNo === true && stillHeld[0].n === 1 &&
+        (await p.evaluate(function () {
+          return document.querySelectorAll('[data-cover-clear]').length; })) >= 1,
+        JSON.stringify({ askedAndRefused: saidNo, rows: stillHeld[0].n }));
+
+  /* ---- and then Hand back for real, through the dialog ---- */
+  await p.evaluate(function (absent) {
+    const b = document.querySelector('[data-cover-clear="' + absent + '"]');
+    if (b) b.click();
+  }, cvPair ? cvPair.a : '');
+  await p.waitForTimeout(900);
+
+  const dialogUp = await p.evaluate(function () {
+    const btns = Array.prototype.slice.call(document.querySelectorAll('button'));
+    const go = btns.filter(function (b) {
+      return /^Hand back$/.test((b.textContent || '').trim()) &&
+             !b.hasAttribute('data-cover-clear'); })[0];
+    if (go) { go.click(); return true; }
+    return false;
+  });
+  await p.waitForTimeout(2500);
+
+  const cvGone = cvPair ? (await db.query(
+    'SELECT count(*)::int AS n FROM obj_cover WHERE absent_id = $1',
+    [cvPair.a])) : [{ n: 0 }];
+  const cvText = await p.evaluate(function () {
+    return (document.getElementById('objCoverOut') || {}).textContent || '';
+  });
+  check('  and Hand back asks first, then really hands them back',
+        dialogUp === true && cvGone[0].n === 0 && /Handed back/.test(cvText),
+        JSON.stringify({ askedFirst: dialogUp, rows: cvGone[0].n,
+                         text: cvText.slice(0, 120) }));
+
+  if (cvPair) {
+    await db.query('DELETE FROM obj_cover WHERE absent_id = $1', [cvPair.a]);
+  }
+
   await sweepObjective();
   check('and nothing this file added to the plan is left',
         (await db.query('SELECT count(*)::int AS n FROM obj_plan ' +

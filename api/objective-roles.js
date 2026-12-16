@@ -218,7 +218,7 @@ function namesInTasks(tasks) {
  */
 async function rebuildOwners() {
   const tasks = await db.query(
-    'SELECT objective_id, owner, owner_mg FROM obj_task ORDER BY objective_id');
+    'SELECT objective_id, area, owner, owner_mg FROM obj_task ORDER BY objective_id');
   const map = await db.query(
     'SELECT short_name, employee_id FROM obj_person WHERE employee_id IS NOT NULL');
 
@@ -226,30 +226,77 @@ async function rebuildOwners() {
   map.forEach(function (m) { idOf[m.short_name] = m.employee_id; });
 
   /*
-    objective -> employee -> which COLUMN(S) of the workbook named them.
+    objective -> employee -> WHICH SIDE OF THE BUSINESS THEY DO IT FOR.
 
-    in_rmg and in_mg are not a statement about business units. obj_task.area
-    is that, and on this workbook the two disagree on most rows: an MG
-    objective can name its person in the plain column, and an RMG/MG
-    objective often leaves the MG column empty. All these two flags say is
-    where the name was written, so the screen can show the workbook's own
-    two columns back.
+    Area decides, and the MG column divides. Take OJT-005: area RMG/MG,
+    Responsible Person "Osman / Lincoln / Mosharraf / Muhib / Jafar /
+    Mahfuzur", Responsible Person [MG] "Muhib / Jafar / Mahfuzur". Those
+    three are the MG side and the other three are the RMG side - they are
+    not six people doing both.
+
+      area MG            everyone named is MG
+      area RMG           everyone named is RMG
+      area RMG/MG
+        MG column empty  everyone in Responsible Person does both sides
+        MG column named  those names are MG; the rest of Responsible
+                         Person is RMG
+
+    THIS REPLACES "WHERE THE NAME WAS WRITTEN", which was wrong. It
+    flagged Muhib as both RMG and MG on OJT-005 because he appears in
+    both columns - and the whole point of the MG column is to say he is
+    only one of them. On the 46 RMG/MG rows that leave the MG column
+    empty it also said RMG when both sides are meant.
+
+    A row whose area says neither keeps the old reading, so an area
+    nobody has thought of yet loses nothing.
   */
   const pairs = [];
   const missing = {};
 
   tasks.forEach(function (t) {
     const flags = {};
-    const note = function (cell, which) {
+    const area = String(t.area || '').toUpperCase();
+    const onMG = /\bMG\b/.test(area);
+    const onRMG = /\bRMG\b/.test(area);
+
+    const note = function (cell, rmg, mg) {
       splitNames(cell).forEach(function (n) {
         const id = idOf[n];
         if (!id) { missing[n] = (missing[n] || 0) + 1; return; }
         if (!flags[id]) flags[id] = { rmg: false, mg: false };
-        flags[id][which] = true;
+        if (rmg) flags[id].rmg = true;
+        if (mg) flags[id].mg = true;
       });
     };
-    note(t.owner, 'rmg');
-    note(t.owner_mg, 'mg');
+
+    const mgNames = splitNames(t.owner_mg);
+
+    if (onRMG && onMG) {
+      if (mgNames.length) {
+        /*
+          The MG column is the dividing line. Written first, so that a
+          name in both columns ends up MG and not both: the plain column
+          is then read as "everyone else", which is what it means on a
+          row that bothers to name an MG side.
+        */
+        note(t.owner_mg, false, true);
+        splitNames(t.owner).forEach(function (n) {
+          if (mgNames.indexOf(n) >= 0) return;
+          note(n, true, false);
+        });
+      } else {
+        note(t.owner, true, true);
+      }
+    } else if (onMG) {
+      note(t.owner, false, true);
+      note(t.owner_mg, false, true);
+    } else if (onRMG) {
+      note(t.owner, true, false);
+      note(t.owner_mg, true, false);
+    } else {
+      note(t.owner, true, false);
+      note(t.owner_mg, false, true);
+    }
     Object.keys(flags).forEach(function (id) {
       pairs.push([t.objective_id, id, flags[id].rmg, flags[id].mg]);
     });
@@ -346,7 +393,160 @@ async function ownersOf() {
 }
 
 
+/**
+ * Whose roles is this person holding, and which objectives does that cover?
+ *
+ * Returns { for: [absentId], covering: { objectiveId: [absentId] } }.
+ *
+ * `covering` is keyed by objective rather than by person because that is
+ * the question every caller asks - may this press go ahead, and whose
+ * square does it land in. Working it out per request would mean parsing
+ * the owner table on every tick.
+ *
+ * ONE HOP. The absent person's own covers are not followed; see the note
+ * in db/32-objective-cover.sql.
+ */
+async function coversFor(employeeId) {
+  const id = String(employeeId || '').trim();
+  const out = { for: [], covering: {} };
+  if (!id) return out;
+
+  const rows = await db.query(
+    'SELECT absent_id FROM obj_cover WHERE cover_id = $1 ORDER BY absent_id',
+    [id]);
+  if (!rows.length) return out;
+
+  out.for = rows.map(function (r) { return r.absent_id; });
+
+  const owned = await db.query(
+    'SELECT objective_id, employee_id FROM obj_task_owner' +
+    ' WHERE employee_id = ANY($1) ORDER BY objective_id, employee_id',
+    [out.for]);
+  owned.forEach(function (o) {
+    if (!out.covering[o.objective_id]) out.covering[o.objective_id] = [];
+    out.covering[o.objective_id].push(o.employee_id);
+  });
+  return out;
+}
+
+
+/**
+ * Everybody the cover card can choose between, with how many roles each
+ * holds.
+ *
+ * THE COUNT IS THE POINT. "Mahfuzur Rahman - 12 roles" tells somebody
+ * they are handing over twelve pieces of work; a bare list of names does
+ * not, and the first they would know is the other person's screen
+ * filling up. Inactive people are included, because the person whose
+ * roles need covering is precisely the one who has left.
+ */
+async function coverRoster() {
+  return await db.query(`
+    SELECT t.employee_id, t.full_name, t.is_active,
+           (SELECT count(*)::int FROM obj_task_owner o
+             WHERE o.employee_id = t.employee_id) AS roles
+      FROM team t
+     ORDER BY t.full_name, t.employee_id`);
+}
+
+
+/**
+ * Every cover there is, for the admin screen, with both names spelled out.
+ */
+async function coverList() {
+  return await db.query(`
+    SELECT c.absent_id, c.cover_id, c.since, c.set_by, c.note,
+           a.full_name AS absent_name, b.full_name AS cover_name,
+           (SELECT count(*)::int FROM obj_task_owner o
+             WHERE o.employee_id = c.absent_id) AS roles
+      FROM obj_cover c
+      LEFT JOIN team a ON a.employee_id = c.absent_id
+      LEFT JOIN team b ON b.employee_id = c.cover_id
+     ORDER BY a.full_name, c.absent_id`);
+}
+
+
+/**
+ * Hand one person's roles to another, or hand them back.
+ *
+ * REFUSES A CHAIN IN BOTH DIRECTIONS, and says which row is in the way.
+ * Without that, "Mosharraf covers Mahfuzur" plus "Mahfuzur covers X"
+ * reads as a sensible pair of rows and silently does nothing for X,
+ * because covers are resolved one hop. A rule the screen does not enforce
+ * is a rule somebody finds out about by being wrong.
+ */
+async function setCover(absentId, coverId, by, note) {
+  const absent = String(absentId || '').trim();
+  const cover = String(coverId || '').trim();
+  if (!absent || !cover) {
+    return { ok: false, error: 'Both the person who is away and the person ' +
+                               'holding their roles are needed.' };
+  }
+  if (absent === cover) {
+    return { ok: false, error: 'Somebody cannot cover their own roles.' };
+  }
+
+  const who = await db.query(
+    'SELECT employee_id, full_name FROM team WHERE employee_id = ANY($1)',
+    [[absent, cover]]);
+  const nameOf = {};
+  who.forEach(function (w) { nameOf[w.employee_id] = w.full_name || w.employee_id; });
+  if (!nameOf[absent]) {
+    return { ok: false, error: absent + ' is not in the team directory.' };
+  }
+  if (!nameOf[cover]) {
+    return { ok: false, error: cover + ' is not in the team directory.' };
+  }
+
+  const chain = await db.query(
+    'SELECT absent_id, cover_id FROM obj_cover' +
+    ' WHERE absent_id = $1 OR cover_id = $2', [cover, absent]);
+  for (let i = 0; i < chain.length; i++) {
+    const c = chain[i];
+    if (c.absent_id === cover) {
+      return { ok: false, error: nameOf[cover] + ' is away themselves - their ' +
+        'own roles are already being held by somebody else - so they are not ' +
+        'there to take anybody else\u0027s on.' };
+    }
+    if (c.cover_id === absent) {
+      return { ok: false, error: nameOf[absent] + ' is currently covering ' +
+        'somebody else. Hand that back before putting their own roles ' +
+        'into somebody else\u0027s hands.' };
+    }
+  }
+
+  await db.query(`
+    INSERT INTO obj_cover (absent_id, cover_id, set_by, note)
+         VALUES ($1, $2, $3, $4)
+    ON CONFLICT (absent_id) DO UPDATE
+       SET cover_id = EXCLUDED.cover_id,
+           since    = current_date,
+           set_by   = EXCLUDED.set_by,
+           note     = EXCLUDED.note`,
+    [absent, cover, String(by || ''), String(note || '').trim()]);
+
+  const roles = await db.query(
+    'SELECT count(*)::int AS n FROM obj_task_owner WHERE employee_id = $1',
+    [absent]);
+  return { ok: true, absent: absent, cover: cover,
+           absentName: nameOf[absent], coverName: nameOf[cover],
+           roles: roles[0].n };
+}
+
+
+async function clearCover(absentId) {
+  const absent = String(absentId || '').trim();
+  const gone = await db.query(
+    'DELETE FROM obj_cover WHERE absent_id = $1 RETURNING cover_id', [absent]);
+  if (!gone.length) {
+    return { ok: false, error: 'Nobody is covering that person\u0027s roles.' };
+  }
+  return { ok: true, absent: absent, was: gone[0].cover_id };
+}
+
+
 module.exports = {
   splitNames, words, candidatesFor, propose, namesInTasks,
-  rebuildOwners, ownedBy, assignedObjectives, ownersOf
+  rebuildOwners, ownedBy, assignedObjectives, ownersOf,
+  coversFor, coverList, coverRoster, setCover, clearCover
 };

@@ -323,7 +323,8 @@ async function checkDatabase() {
     'knowledge_file': 'db\\26-knowledge-file.sql',
     'leave_file': 'db\\27-leave-file.sql',
     'obj_person': 'db\\31-objective-roles.sql',
-    'obj_task_owner': 'db\\31-objective-roles.sql'
+    'obj_task_owner': 'db\\31-objective-roles.sql',
+    'obj_cover': 'db\\32-objective-cover.sql'
   };
 
   /*

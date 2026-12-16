@@ -596,25 +596,38 @@ chk('  a changed row is not also counted as unchanged',
   const at = (o, e) => owners.filter(r => r.objective_id === o && r.employee_id === e)[0];
 
   /*
-    THE CHECK THE TWO FLAGS EXIST FOR. A person named in BOTH columns is
-    ONE row, not two: a key that included the column would give him two
-    sets of squares for one piece of work, and the Sum tab would count
-    him twice.
+    A PERSON NAMED IN BOTH COLUMNS IS ONE ROW, NOT TWO. A key that
+    included the column would give them two sets of squares for one piece
+    of work, and the Sum tab would count them twice. This half survives
+    every change to what the flags MEAN, which is why it is now asserted
+    apart from the side rule below.
   */
   const both = owners.filter(r => r.objective_id === 'ZZT-013' && r.employee_id === '20995004');
-  chk('SOMEBODY NAMED IN BOTH COLUMNS IS ONE ROW, FLAGGED TWICE',
-      both.length === 1 && both[0].in_rmg === true && both[0].in_mg === true,
-      JSON.stringify(both));
+  chk('SOMEBODY NAMED IN BOTH COLUMNS IS STILL ONE ROW',
+      both.length === 1, JSON.stringify(both));
 
-  chk('  AND THE FLAGS COME FROM THE COLUMNS, NOT FROM THE AREA',
-      /* area MG, named in the plain column -> in_rmg, NOT in_mg */
+  /*
+    AND THE AREA DECIDES WHICH SIDE, NOT WHICH COLUMN HAPPENED TO NAME
+    THEM. This used to read the other way round - "the flags come from
+    the columns, not from the area" - and it failed the moment the rule
+    was corrected, which is what should happen to a test that describes
+    an implementation rather than a requirement. The four shapes are
+    driven in full further down; these are here because this fixture
+    already has three of them.
+
+      ZZT-011  area MG, named in the plain column        -> MG
+      ZZT-012  area RMG/MG with the MG column empty      -> both sides
+      ZZT-013  area RMG/MG, Marsh named in the MG column -> MG only
+  */
+  chk('  AND THE AREA DECIDES THE SIDE, NOT THE COLUMN',
       !!at('ZZT-011', '20995005') &&
-      at('ZZT-011', '20995005').in_rmg === true &&
-      at('ZZT-011', '20995005').in_mg === false &&
-      /* area RMG/MG with an empty MG column -> in_mg stays false */
+      at('ZZT-011', '20995005').in_rmg === false &&
+      at('ZZT-011', '20995005').in_mg === true &&
       !!at('ZZT-012', '20995001') &&
-      at('ZZT-012', '20995001').in_mg === false,
-      JSON.stringify(owners.filter(r => r.objective_id !== 'ZZT-013')
+      at('ZZT-012', '20995001').in_rmg === true &&
+      at('ZZT-012', '20995001').in_mg === true &&
+      both[0].in_rmg === false && both[0].in_mg === true,
+      JSON.stringify(owners
         .map(r => r.objective_id + ':' + r.employee_id +
                   (r.in_rmg ? ' rmg' : '') + (r.in_mg ? ' mg' : ''))));
 
@@ -1163,6 +1176,65 @@ chk('  a changed row is not also counted as unchanged',
   const KEEP = already.map(asRow);
 
   /*
+    AND IT PUTS BACK WHAT A SHEET CANNOT CARRY.
+
+    Two objectives on the machine that keeps the record hold a real
+    newline inside the objective name - "Production Order Management \\n
+    (Re-open, Lock/Unlock...)" - typed into Excel with Alt+Enter. A tab
+    separated file cannot carry that: a newline in a cell IS the end of
+    the row, so asRow above turns it into a space.
+
+    Which means the sheet this suite builds is NOT a faithful copy of
+    those two rows, and adopting it rewrites them. Running the tests
+    would quietly normalise real data. That is not a test's business,
+    whatever the product does with the same file, so whatever a sheet
+    could not carry is written back after every adopt and checked at the
+    end. Planting a newline in a real row and watching the stored text
+    come back collapsed is how this was found.
+  */
+  const COLS = adopt.COLUMNS.split(', ');
+  const FRAGILE = already.filter(function (r) {
+    return COLS.some(function (c) {
+      return /[\t\r\n]/.test(String(r[c] === null || r[c] === undefined ? '' : r[c]));
+    });
+  });
+
+  /*
+    AND IT RESTORES WHATEVER MOVED, NOT ONLY THE NEWLINES.
+
+    The first version of this put back only the rows holding a newline,
+    and a row belonging to another suite still failed the check below:
+    ZZT-011 was inserted with NULLs, and adopt writes '' for a cell the
+    sheet does not carry. Which is correct of adopt - a blank cell is
+    blank - but it is still this suite changing a row it did not make.
+    Found by having the check name the column rather than count.
+
+    So the comparison is the authority and the repair follows it: every
+    column adopt touches, every row that was here first.
+  */
+  const mend = async function () {
+    const rest = COLS.slice(1);
+    const now = await db.query(
+      'SELECT ' + adopt.COLUMNS + " FROM obj_task WHERE objective_id NOT LIKE 'ZZB-%'");
+    const held = {};
+    now.forEach(function (r) { held[r.objective_id] = r; });
+    for (let i = 0; i < already.length; i++) {
+      const was = already[i];
+      const is = held[was.objective_id];
+      if (!is) { continue; }
+      const differs = COLS.some(function (c) {
+        return String(was[c]) !== String(is[c]);
+      });
+      if (!differs) { continue; }
+      await db.query(
+        'UPDATE obj_task SET ' +
+        rest.map(function (c, j) { return c + ' = $' + (j + 2); }).join(', ') +
+        ' WHERE objective_id = $1',
+        [was.objective_id].concat(rest.map(function (c) { return was[c]; })));
+    }
+  };
+
+  /*
     AND THE FIRST THING ASKED OF IT IS THAT IT CHANGES NOTHING.
 
     A faithful copy of what is on record must read as no work to do. It
@@ -1173,13 +1245,45 @@ chk('  a changed row is not also counted as unchanged',
   */
   const mirror = await adopt.look(KEEP.length ? [HEAD].concat(KEEP).join('\n')
                                               : [HEAD, brow('ZZB-000', 'x', 'Zebadiah')].join('\n'));
+
+  /*
+    EXCEPT WHERE THE RECORD HOLDS TEXT A SHEET CANNOT HOLD.
+
+    Two of the objectives on the machine that keeps the record have a
+    real newline inside the objective name - "Production Order
+    Management \n (Re-open, Lock/Unlock...)" - put there by whoever
+    typed it into Excel with Alt+Enter. A tab separated file has no way
+    to carry that: a newline in a cell IS the end of the row, so both
+    the browser and this test turn it into a space before sending.
+
+    So the round trip is not byte for byte, and asserting that it was
+    failed on a database that is perfectly correct. What must be true is
+    narrower and more useful: nothing is added, nothing is removed, and
+    anything that reads as changed differs ONLY in its whitespace. A row
+    whose CONTENT differed would still fail, loudly, which is the thing
+    worth catching.
+
+    On the screen this shows up once: the first workbook corrects those
+    two rows to what the sheet actually says, and every upload after
+    that agrees with them.
+  */
+  const flat = function (v) {
+    return String(v === null || v === undefined ? '' : v)
+      .replace(/\s+/g, ' ').trim();
+  };
+  const contentOnly = (mirror.changed || []).filter(function (c) {
+    return c.fields.some(function (f) { return flat(f.from) !== flat(f.to); });
+  });
+
   if (KEEP.length) {
     chk('A WORKBOOK THAT MATCHES THE RECORD IS NO WORK AT ALL',
-        mirror.counts.added === 0 && mirror.counts.changed === 0 &&
-        mirror.counts.removed === 0,
+        mirror.counts.added === 0 && mirror.counts.removed === 0 &&
+        contentOnly.length === 0,
         JSON.stringify(mirror.counts) +
+        (contentOnly.length
+          ? ' first real difference: ' + JSON.stringify(contentOnly[0]) : '') +
         (mirror.counts.changed
-          ? ' first: ' + JSON.stringify(mirror.changed[0]) : ''));
+          ? ' (' + mirror.counts.changed + ' differ in whitespace only)' : ''));
   }
 
   const sheetA = [HEAD].concat(KEEP, [
@@ -1210,6 +1314,7 @@ chk('  a changed row is not also counted as unchanged',
 
   // ---- adopt ------------------------------------------------------------
   const gotA = await adopt.adopt(sheetA, { id: BK[0] }, lookA.counts);
+  await mend();
   const haveA = await db.query(
     "SELECT objective_id, objective_name, frequency, owner FROM obj_task " +
     "WHERE objective_id LIKE 'ZZB-%' ORDER BY objective_id");
@@ -1271,22 +1376,40 @@ chk('  a changed row is not also counted as unchanged',
      VALUES ($1, 'TASK', 'ZZB-003', $2, 'Y', 0, '')`, [PERIOD, BK[0]]);
 
   const lookB = await adopt.look(sheetB);
+  /*
+    NAMED, NOT COUNTED.
+
+    These two used to read lookB.counts.changed === 1 and
+    lookB.changed[0]. Both are hostage to how much real data the
+    database happens to hold: the rows above put back a newline a sheet
+    cannot carry, so that objective reads as changed too, and it sorts
+    ahead of ZZB-001. Three assertions failed on a database doing
+    exactly the right thing. A test that asks about ZZB-001 should say
+    ZZB-001.
+  */
+  const idsOf = function (list) {
+    return (list || []).map(function (r) { return r.id; }).sort().join(',');
+  };
+  const changedZZB = (lookB.changed || []).filter(function (c) {
+    return c.id.indexOf('ZZB-') === 0;
+  });
+
   chk('A SECOND WORKBOOK IS READ AGAINST WHAT IS ALREADY THERE',
-      lookB.counts.added === 1 && lookB.counts.changed === 1 &&
-      lookB.counts.removed === 2 && lookB.added[0].id === 'ZZB-004' &&
-      lookB.removed.map(function (r) { return r.id; }).sort().join(',') ===
-        'ZZB-003,ZZB-005',
+      idsOf(lookB.added) === 'ZZB-004' &&
+      idsOf(lookB.removed) === 'ZZB-003,ZZB-005' &&
+      idsOf(changedZZB) === 'ZZB-001',
       JSON.stringify({ counts: lookB.counts,
-                       added: lookB.added.map(function (r) { return r.id; }),
-                       removed: lookB.removed.map(function (r) { return r.id; }) }));
+                       added: idsOf(lookB.added),
+                       changed: idsOf(changedZZB),
+                       removed: idsOf(lookB.removed) }));
 
   chk('  and a changed row says which field, from what, to what',
-      lookB.changed[0].id === 'ZZB-001' &&
-      lookB.changed[0].fields.some(function (f) {
+      changedZZB.length === 1 &&
+      changedZZB[0].fields.some(function (f) {
         return f.field === 'frequency' && f.from === 'Monthly' &&
                f.to === 'Weekly';
       }),
-      JSON.stringify(lookB.changed[0].fields));
+      JSON.stringify(changedZZB.length ? changedZZB[0].fields : changedZZB));
 
   // ---- a stale preview is refused --------------------------------------
   const stale = await adopt.adopt(sheetB, { id: BK[0] },
@@ -1326,6 +1449,7 @@ chk('  a changed row is not also counted as unchanged',
     Object.assign({}, lookB.counts,
       { removedIds: lookB.removed.map(function (r) { return r.id; })
           .slice().reverse() }));
+  await mend();
   const haveB = await db.query(
     "SELECT objective_id, frequency FROM obj_task " +
     "WHERE objective_id LIKE 'ZZB-%' ORDER BY objective_id");
@@ -1344,6 +1468,38 @@ chk('  a changed row is not also counted as unchanged',
     history. Without this, an upload of the wrong file would be
     unrecoverable.
   */
+  /*
+    AND NOT ONE CHARACTER OF THE REAL RECORD MOVED.
+
+    Asserted rather than trusted. A mend that quietly did nothing would
+    look exactly like one that worked, and this suite has shipped two
+    helpers that could not fail. The comparison is byte for byte over
+    every column adopt touches, so a lost newline fails here even though
+    every other assertion in this section would still pass.
+  */
+  const mended = await db.query(
+    'SELECT ' + adopt.COLUMNS + " FROM obj_task WHERE objective_id NOT LIKE 'ZZB-%'" +
+    ' ORDER BY objective_id');
+  const byId = {};
+  mended.forEach(function (r) { byId[r.objective_id] = r; });
+  const moved = [];
+  already.forEach(function (was) {
+    const now = byId[was.objective_id];
+    if (!now) { moved.push(was.objective_id + ' is gone'); return; }
+    COLS.forEach(function (c) {
+      if (String(was[c]) !== String(now[c])) {
+        moved.push(was.objective_id + '.' + c + ': ' +
+                   JSON.stringify(String(was[c])) + ' -> ' +
+                   JSON.stringify(String(now[c])));
+      }
+    });
+  });
+  chk('AND EVERY OBJECTIVE ALREADY ON RECORD IS BYTE FOR BYTE WHERE IT WAS',
+      moved.length === 0 && mended.length === already.length,
+      moved.length ? moved.slice(0, 3).join(' | ')
+                   : already.length + ' on record, ' + FRAGILE.length +
+                     ' holding text a sheet cannot carry, none moved');
+
   const survived = await db.query(
     "SELECT marks FROM obj_log WHERE ref_id = 'ZZB-003'");
   chk('  AND WHAT WAS TICKED AGAINST A REMOVED OBJECTIVE IS KEPT',
@@ -1506,6 +1662,354 @@ chk('  a changed row is not also counted as unchanged',
     "SELECT count(*)::int AS n FROM obj_task WHERE objective_id LIKE 'ZZB-%'");
   chk('  and this section leaves nothing behind', bookLeft[0].n === 0,
       bookLeft[0].n + ' row(s)');
+
+
+  // =========================================================================
+  //  WHICH SIDE OF THE BUSINESS, AND WHO SAYS SO
+  // =========================================================================
+  /*
+    Area decides the side; the MG column divides the people. His words,
+    about OJT-005:
+
+      "checking the area of this objective, this is for both the MG and
+       RMG sectors. So, Muhib, Jafar, and Mahfuzur are for the MG side,
+       and the others are for the RMG side."
+
+    The rule this replaced read the two columns as "where the name was
+    written", which made the three people who appear in BOTH columns
+    count as both sides - and the entire purpose of the MG column is to
+    say they are one side only.
+
+    FOUR SHAPES, AND HIS WORKBOOK HAS ALL FOUR: 9 rows MG, 23 RMG, 46
+    RMG/MG with the MG column empty, 18 RMG/MG with it filled in.
+  */
+  const SID = ['20995401', '20995402', '20995403'];
+  const SIDN = ['Sidra', 'Sidwell', 'Sidonie'];
+
+  await db.query('DELETE FROM obj_person WHERE short_name = ANY($1)', [SIDN]);
+  await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [SID]);
+  await db.query(
+    "INSERT INTO team (employee_id, full_name, module)" +
+    " VALUES ($1,'Sidra Person','FI'), ($2,'Sidwell Person','FI'), ($3,'Sidonie Person','FI')",
+    SID);
+  await db.query(
+    "INSERT INTO obj_person (short_name, employee_id, confirmed_by, confirmed_at)" +
+    " VALUES ($4,$1,'objective-test',now()), ($5,$2,'objective-test',now())," +
+    "        ($6,$3,'objective-test',now())",
+    SID.concat(SIDN));
+
+  await db.query(
+    `INSERT INTO obj_task
+       (objective_id, objective_name, grp, area, kpi, frequency, owner, owner_mg)
+     VALUES ('ZZT-SA', 'Both sides, MG named',   'FI', 'RMG/MG', false, 'Monthly',
+             'Sidra / Sidwell / Sidonie', 'Sidwell / Sidonie'),
+            ('ZZT-SB', 'Both sides, MG blank',   'FI', 'RMG/MG', false, 'Monthly',
+             'Sidra / Sidwell', ''),
+            ('ZZT-SC', 'MG only',                'FI', 'MG',     false, 'Monthly',
+             'Sidra', 'Sidwell'),
+            ('ZZT-SD', 'RMG only',               'FI', 'RMG',    false, 'Monthly',
+             'Sidra / Sidwell', ''),
+            ('ZZT-SE', 'An area nobody expected','FI', 'Canteen',false, 'Monthly',
+             'Sidra', 'Sidwell')`);
+  await roles.rebuildOwners();
+
+  const sides = async function (objective) {
+    const rows = await db.query(
+      'SELECT employee_id, in_rmg, in_mg FROM obj_task_owner' +
+      ' WHERE objective_id = $1 ORDER BY employee_id', [objective]);
+    const out = {};
+    rows.forEach(function (r) {
+      const n = SIDN[SID.indexOf(r.employee_id)] || r.employee_id;
+      out[n] = (r.in_rmg ? 'R' : '') + (r.in_mg ? 'M' : '');
+    });
+    return out;
+  };
+
+  const sa = await sides('ZZT-SA');
+  chk('RMG/MG WITH AN MG COLUMN: THOSE NAMES ARE MG, THE REST ARE RMG',
+      sa.Sidra === 'R' && sa.Sidwell === 'M' && sa.Sidonie === 'M',
+      JSON.stringify(sa));
+
+  /*
+    THE ONE THAT WAS WRONG. Sidwell and Sidonie are in BOTH columns, as
+    Muhib, Jafar and Mahfuzur are on OJT-005. Reading the columns as
+    "where the name was written" gave them 'RM' - both sides - which is
+    the opposite of what naming an MG side means.
+  */
+  chk('  and a name in both columns is MG, not both',
+      sa.Sidwell === 'M' && sa.Sidonie === 'M',
+      JSON.stringify({ Sidwell: sa.Sidwell, Sidonie: sa.Sidonie }));
+
+  const sb = await sides('ZZT-SB');
+  chk('RMG/MG WITH NO MG COLUMN: EVERYBODY DOES BOTH SIDES',
+      sb.Sidra === 'RM' && sb.Sidwell === 'RM' && !sb.Sidonie,
+      JSON.stringify(sb));
+
+  const sc = await sides('ZZT-SC');
+  chk('AN MG OBJECTIVE IS MG WHICHEVER COLUMN NAMED THE PERSON',
+      sc.Sidra === 'M' && sc.Sidwell === 'M',
+      JSON.stringify(sc));
+
+  const sd = await sides('ZZT-SD');
+  chk('AND AN RMG OBJECTIVE IS RMG',
+      sd.Sidra === 'R' && sd.Sidwell === 'R',
+      JSON.stringify(sd));
+
+  /*
+    AND AN AREA NOBODY HAS THOUGHT OF YET LOSES NOBODY. The fallback is
+    the old reading - plain column RMG, MG column MG - which is a guess,
+    but a guess that still puts both people on the objective. Dropping
+    them would take the objective off their screen entirely, and the
+    first anyone would know of a new area word is the work going quiet.
+  */
+  const se = await sides('ZZT-SE');
+  chk('AN AREA THE RULE DOES NOT KNOW STILL NAMES BOTH PEOPLE',
+      se.Sidra === 'R' && se.Sidwell === 'M',
+      JSON.stringify(se));
+
+
+  // =========================================================================
+  //  WHEN SOMEBODY'S ROLES ARE BEING HELD BY SOMEBODY ELSE
+  // =========================================================================
+  /*
+      "And you know that Mahfuzur has resigned. So for now, his roles
+       will be handled by Mosharraf. When Mosharraf performs his roles,
+       Mahfuzur's will also be done. I will assign Mahfuzur's task after
+       anyone join at his place."
+
+    Two shapes, and OJT-005 is the first of them: both are named, so one
+    press has to mark two squares. The second is an objective only the
+    absent person is named on - Mosharraf has to be able to see it and
+    tick it, and the mark belongs on Mahfuzur's square, because that is
+    whose role the workbook says it is.
+  */
+  const CV = ['20995501', '20995502', '20995503'];   // absent, cover, a third
+  const CVN = ['Covia', 'Coventry', 'Covell'];
+
+  await db.query('DELETE FROM obj_cover WHERE absent_id = ANY($1) OR cover_id = ANY($1)', [CV]);
+  await db.query('DELETE FROM obj_person WHERE short_name = ANY($1)', [CVN]);
+  await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [CV]);
+  await db.query(
+    "INSERT INTO team (employee_id, full_name, module)" +
+    " VALUES ($1,'Covia Absent','FI'), ($2,'Coventry Cover','FI'), ($3,'Covell Third','FI')",
+    CV);
+  await db.query(
+    "INSERT INTO obj_person (short_name, employee_id, confirmed_by, confirmed_at)" +
+    " VALUES ($4,$1,'objective-test',now()), ($5,$2,'objective-test',now())," +
+    "        ($6,$3,'objective-test',now())",
+    CV.concat(CVN));
+  await db.query(
+    `INSERT INTO obj_task
+       (objective_id, objective_name, grp, area, kpi, frequency, owner, owner_mg)
+     VALUES ('ZZT-CV1', 'Only the absent one', 'FI', 'RMG', false, 'Monthly',
+             'Covia', ''),
+            ('ZZT-CV2', 'Both of them',        'FI', 'RMG', false, 'Monthly',
+             'Covia / Coventry', '')`);
+  await roles.rebuildOwners();
+
+  const cover = async function (body, id, role) {
+    const r = await fetch(B + '/api/objectives/cover', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             asMe(id || IDS[0], role || 'MASTER')),
+      body: JSON.stringify(body) });
+    return { status: r.status, body: await r.json() };
+  };
+  const squaresOn = async function (objective) {
+    const rows = await db.query(
+      "SELECT owner_id, marks, by_id FROM obj_log" +
+      " WHERE ref_id = $1 AND owner_id <> '' ORDER BY owner_id", [objective]);
+    return rows;
+  };
+
+  // ---- before anybody is covering, it is private ----------------------
+  const beforeCover = await screen(CV[1]);
+  const tickBefore = await tick(CV[1], 'ZZT-CV1', 0);
+  chk('AN ABSENT PERSON\u0027S ROLES ARE PRIVATE UNTIL SOMEBODY IS GIVEN THEM',
+      !(beforeCover.tasks.list || []).some(function (t) { return t.id === 'ZZT-CV1'; }) &&
+      tickBefore.status === 403,
+      JSON.stringify({ shown: (beforeCover.tasks.list || [])
+        .filter(function (t) { return t.id.indexOf('ZZT-CV') === 0; })
+        .map(function (t) { return t.id; }), tick: tickBefore.status }));
+
+  // ---- only an admin may hand them over -------------------------------
+  const byUser = await cover({ absent_id: CV[0], cover_id: CV[1] }, CV[1], 'USER');
+  chk('  and nobody may give themselves somebody else\u0027s roles',
+      byUser.status === 403,
+      JSON.stringify({ status: byUser.status, error: byUser.body.error }));
+
+  const set = await cover({ absent_id: CV[0], cover_id: CV[1], note: 'resigned' });
+  chk('AN ADMIN HANDS THEM OVER, AND IS TOLD HOW MANY',
+      set.status === 200 && set.body.ok === true && set.body.roles === 2 &&
+      set.body.absentName === 'Covia Absent' && set.body.coverName === 'Coventry Cover',
+      JSON.stringify({ status: set.status, roles: set.body.roles,
+                       error: set.body.error }));
+
+  // ---- the one only the absent person is named on ---------------------
+  const afterHand = await screen(CV[1]);
+  const tickAfter = await tick(CV[1], 'ZZT-CV1', 0);
+  const landed = await squaresOn('ZZT-CV1');
+  chk('A ROLE ONLY THE ABSENT PERSON HOLDS CAN NOW BE SEEN AND TICKED',
+      (afterHand.tasks.list || []).some(function (t) { return t.id === 'ZZT-CV1'; }) &&
+      tickAfter.status === 200,
+      JSON.stringify({ shown: (afterHand.tasks.list || [])
+        .some(function (t) { return t.id === 'ZZT-CV1'; }), tick: tickAfter.status }));
+
+  /*
+    AND THE MARK LANDS ON THE ABSENT PERSON'S SQUARE, not the one
+    covering. The workbook says whose role it is and that does not change
+    because somebody is standing in - which is also what makes handing it
+    back a single deleted row rather than a correction exercise.
+  */
+  chk('  and the mark is recorded against the person whose role it is',
+      landed.length === 1 && landed[0].owner_id === CV[0] &&
+      landed[0].marks.charAt(0) === 'Y',
+      JSON.stringify(landed));
+
+  chk('  while by_id still says who actually pressed it',
+      landed.length === 1 && landed[0].by_id === CV[1],
+      JSON.stringify(landed.map(function (r) { return r.by_id; })));
+
+  /*
+    AND THE PERSON PRESSING SEES IT. Without the overlay in readObjLog
+    they are shown the shared row - blank - so the press is recorded
+    correctly and the screen says it was not. That is indistinguishable
+    from a broken button.
+  */
+  const sawIt = await screen(CV[1]);
+  const cv1 = (sawIt.tasks.list || []).filter(function (t) { return t.id === 'ZZT-CV1'; })[0];
+  chk('  and the person who pressed it can see that it took',
+      !!cv1 && cv1.marks.charAt(0) === 'Y', JSON.stringify(cv1 && cv1.marks));
+
+  // ---- the OJT-005 shape: both named ----------------------------------
+  const tickBoth = await tick(CV[1], 'ZZT-CV2', 0);
+  const bothSquares = await squaresOn('ZZT-CV2');
+  chk('WHERE BOTH ARE NAMED, ONE PRESS MARKS BOTH SQUARES',
+      tickBoth.status === 200 && bothSquares.length === 2 &&
+      bothSquares.map(function (r) { return r.owner_id; }).join(',') ===
+        [CV[0], CV[1]].sort().join(',') &&
+      bothSquares.every(function (r) { return r.marks.charAt(0) === 'Y'; }),
+      JSON.stringify(bothSquares));
+
+  /*
+    AND THE PRESSER IS SHOWN THEIR OWN. On an objective both are named
+    on, the absent person's square is also marked - but the one square
+    the page draws must be the presser's, or two people's work would read
+    as one person's.
+  */
+  const ownView = await screen(CV[1]);
+  const cv2 = (ownView.tasks.list || []).filter(function (t) { return t.id === 'ZZT-CV2'; })[0];
+  const mineRow = bothSquares.filter(function (r) { return r.owner_id === CV[1]; })[0];
+  chk('  and the square the presser is shown is their own',
+      !!cv2 && !!mineRow && cv2.marks === mineRow.marks,
+      JSON.stringify({ shown: cv2 && cv2.marks, own: mineRow && mineRow.marks }));
+
+  // ---- unticking takes both back --------------------------------------
+  const unt = await fetch(B + '/api/objectives/tick-task', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, asMe(CV[1])),
+    body: JSON.stringify({ task_id: 'ZZT-CV2', period: PERIOD, slot: 0, mark: '' }) });
+  const untBody = await unt.json();
+  const clearedBoth = await squaresOn('ZZT-CV2');
+  chk('  and clearing it clears both, not just the presser\u0027s',
+      untBody.ok === true && clearedBoth.length === 2 &&
+      clearedBoth.every(function (r) { return r.marks.charAt(0) !== 'Y'; }),
+      JSON.stringify(clearedBoth.map(function (r) { return r.marks; })));
+
+  // ---- a note goes where its tick goes ---------------------------------
+  const noteR = await fetch(B + '/api/objectives/note', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, asMe(CV[1])),
+    body: JSON.stringify({ kind: 'TASK', ref_id: 'ZZT-CV1', period: PERIOD,
+                           slot: 0, note: 'done while covering' }) });
+  const noteBody = await noteR.json();
+  const coverNotes = await db.query(
+    "SELECT owner_id, notes FROM obj_log WHERE ref_id = 'ZZT-CV1' AND owner_id <> ''");
+  chk('A NOTE IS KEPT WHERE ITS TICK IS KEPT',
+      noteBody.ok === true && coverNotes.length === 1 &&
+      coverNotes[0].owner_id === CV[0] &&
+      (coverNotes[0].notes || {})['0'] &&
+      coverNotes[0].notes['0'].t === 'done while covering' &&
+      coverNotes[0].notes['0'].id === CV[1],
+      JSON.stringify(coverNotes.map(function (r) {
+        return { owner: r.owner_id, note: (r.notes || {})['0'] }; })));
+
+  // ---- chains are refused, in both directions -------------------------
+  const chainA = await cover({ absent_id: CV[1], cover_id: CV[2] });
+  chk('SOMEBODY ALREADY HOLDING ROLES CANNOT HAND THEIR OWN ON',
+      chainA.status === 400 && /currently covering/.test(chainA.body.error || ''),
+      JSON.stringify({ status: chainA.status, error: chainA.body.error }));
+
+  const chainB = await cover({ absent_id: CV[2], cover_id: CV[0] });
+  chk('  and somebody who is away cannot be given anybody else\u0027s',
+      chainB.status === 400 && /away themselves/.test(chainB.body.error || ''),
+      JSON.stringify({ status: chainB.status, error: chainB.body.error }));
+
+  /*
+    AND NOBODY COVERS THEMSELVES - ASKED OF SOMEBODY WITH NO COVER ROW.
+
+    This used to ask it of CV[0], who by this point IS being covered. So
+    the request was refused by the CHAIN guard, and deleting the
+    self-check changed nothing: the sweep walked past it. A case that is
+    refused by a different rule from the one under test is not a test of
+    that rule.
+
+    The message is required as well as the status. Without the guard the
+    insert reaches the table's own CHECK, which refuses it too - as a 500
+    with a constraint name in it. Right outcome, wrong way round, and
+    the next person to see it would be debugging Postgres rather than
+    reading a sentence.
+  */
+  const selfCover = await cover({ absent_id: CV[2], cover_id: CV[2] });
+  chk('  and nobody covers their own roles',
+      selfCover.status === 400 &&
+      /cannot cover their own roles/.test(selfCover.body.error || ''),
+      JSON.stringify({ status: selfCover.status, error: selfCover.body.error }));
+
+  const ghostCover = await cover({ absent_id: '20990099', cover_id: CV[1] });
+  chk('  and nobody outside the directory',
+      ghostCover.status === 400 &&
+      /not in the team directory/.test(ghostCover.body.error || ''),
+      JSON.stringify({ status: ghostCover.status, error: ghostCover.body.error }));
+
+  // ---- handing them back ----------------------------------------------
+  const back = await fetch(B + '/api/objectives/cover/clear', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' },
+                           asMe(IDS[0], 'MASTER')),
+    body: JSON.stringify({ absent_id: CV[0] }) });
+  const backBody = await back.json();
+  const afterBack = await screen(CV[1]);
+  chk('HANDING THEM BACK IS ONE DELETED ROW',
+      backBody.ok === true &&
+      !(afterBack.tasks.list || []).some(function (t) { return t.id === 'ZZT-CV1'; }),
+      JSON.stringify({ ok: backBody.ok, stillShown: (afterBack.tasks.list || [])
+        .some(function (t) { return t.id === 'ZZT-CV1'; }) }));
+
+  /*
+    AND THE WORK DONE MEANWHILE IS STILL THERE. It was recorded against
+    the person whose role it is, so handing the role back hands back a
+    month that has been kept up - which is the point of recording it
+    there rather than against whoever was standing in.
+  */
+  const keptWork = await db.query(
+    "SELECT marks FROM obj_log WHERE ref_id = 'ZZT-CV1' AND owner_id = $1", [CV[0]]);
+  chk('  and the work recorded meanwhile stays with the role',
+      keptWork.length === 1 && keptWork[0].marks.charAt(0) === 'Y',
+      JSON.stringify(keptWork));
+
+  const noCover = await fetch(B + '/api/objectives/cover/clear', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' },
+                           asMe(IDS[0], 'MASTER')),
+    body: JSON.stringify({ absent_id: CV[2] }) });
+  chk('  and handing back what nobody holds says so',
+      noCover.status === 400, String(noCover.status));
+
+  await db.query('DELETE FROM obj_cover   WHERE absent_id = ANY($1) OR cover_id = ANY($1)', [CV]);
+  await db.query('DELETE FROM obj_log     WHERE ref_id LIKE $1', [OID + '%']);
+  await db.query('DELETE FROM obj_person  WHERE short_name = ANY($1)', [CVN.concat(SIDN)]);
+  await db.query('DELETE FROM team        WHERE employee_id = ANY($1)', [CV.concat(SID)]);
 
 
   /* clean up, taking only this suite's own marks */
