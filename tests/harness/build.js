@@ -207,6 +207,25 @@ const stub = `
   var OBJ_PERIODS = ['2026-10', '2026-11', '2026-12',
                      '2027-01', '2027-02', '2027-03'];
   var OBJ_NOW = '2026-11';
+  /*
+    AND THE CLOCK THAT GOES WITH IT.
+
+    OBJ_NOW pins which month the page believes it is in. Every mark also
+    carries WHEN it was made, and when is what tells green from yellow -
+    so a stamp taken from the real clock means the fixture's own month
+    silently goes late the moment the real calendar leaves it.
+
+    It did. Three assertions about November turned yellow on the first of
+    December, on a page nobody had touched, and stayed that way. A test
+    that fails by the calendar gets read as broken and then stops being
+    run at all.
+
+    The 10th at 09:00 - inside the month, and far enough from either edge
+    that a time zone cannot push it out.
+  */
+  var OBJ_CLOCK = new Date(Number(OBJ_NOW.slice(0, 4)),
+                           Number(OBJ_NOW.slice(5, 7)) - 1,
+                           10, 9, 0, 0, 0).getTime();
   var OBJ_PERIOD = OBJ_NOW;
   var OBJ_LOG = {};
 
@@ -590,7 +609,7 @@ const stub = `
     showing what has.
   */
   OBJ_LOG['2026-11|TASK|OJT-007'] = { marks: 'YYNYYYY...............',
-    by: 'Bilal Hossain', at: Date.now() - 86400000, history: [],
+    by: 'Bilal Hossain', at: OBJ_CLOCK - 86400000, history: [],
     /*
       A NOTE AGAINST ONE DAY, not against the month. Slot 2 is the 3rd of
       November, which is the square the page draws red - so the panel has
@@ -600,7 +619,7 @@ const stub = `
     notes: { '2': { t: 'POD report did not generate. Raised with SD, ' +
                        'ticket INC-4471.',
                     by: 'Bilal Hossain', id: '20000012',
-                    at: Date.now() - 86400000, made: Date.now() - 86400000,
+                    at: OBJ_CLOCK - 86400000, made: OBJ_CLOCK - 86400000,
                     n: 1 } } };
   /*
     TWO OF THESE WERE CAUGHT UP ON, not kept up with.
@@ -616,18 +635,18 @@ const stub = `
   OBJ_LOG['2026-11|TASK|OJT-009'] = { marks: 'YYYYYYYY..............',
     markedAt: { '0': new Date(2026, 10, 10, 9, 30).getTime(),
                 '1': new Date(2026, 10, 10, 9, 31).getTime() },
-    by: 'Bilal Hossain', at: Date.now() - 3600000, history: [] };
+    by: 'Bilal Hossain', at: OBJ_CLOCK - 3600000, history: [] };
   OBJ_LOG['2026-11|TASK|OJT-006'] = { marks: 'YY...',
-    by: 'Bilal Hossain', at: Date.now() - 7200000, history: [] };
+    by: 'Bilal Hossain', at: OBJ_CLOCK - 7200000, history: [] };
   OBJ_LOG['2026-11|PLAN|OBJ-002'] = { value: 1, status: 'ON_TRACK',
-    marks: 'Y', markedAt: { '0': Date.now() - 172800000 },
+    marks: 'Y', markedAt: { '0': OBJ_CLOCK - 172800000 },
     notes: { '0': { t: 'RCA done for the repeated GI posting failure in ' +
                        'MM. The second is in progress with the FI team.',
                     by: 'Rudra Das', id: '20000001',
-                    at: Date.now() - 172800000, made: Date.now() - 172800000,
+                    at: OBJ_CLOCK - 172800000, made: OBJ_CLOCK - 172800000,
                     n: 1 } },
-    by: 'Rudra Das', at: Date.now() - 172800000,
-    history: [{ at: Date.now() - 600000000, by: 'Ayesha Rahman', value: 0,
+    by: 'Rudra Das', at: OBJ_CLOCK - 172800000,
+    history: [{ at: OBJ_CLOCK - 600000000, by: 'Ayesha Rahman', value: 0,
                 status: 'AT_RISK', note: 'Nothing closed yet this month.' }] };
   /*
     OCTOBER, RECORDED IN NOVEMBER. The month closed on the 31st and this
@@ -636,9 +655,9 @@ const stub = `
   */
   OBJ_LOG['2026-10|PLAN|OBJ-002'] = { value: 2, status: 'ON_TRACK',
     marks: 'Y', markedAt: { '0': new Date(2026, 10, 2, 11, 0).getTime() },
-    by: 'Ayesha Rahman', at: Date.now() - 900000000, history: [] };
+    by: 'Ayesha Rahman', at: OBJ_CLOCK - 900000000, history: [] };
   OBJ_LOG['2026-11|PLAN|OBJ-009'] = { value: 100, status: 'ON_TRACK',
-    note: '', by: 'Rudra Das', at: Date.now() - 200000000, history: [] };
+    note: '', by: 'Rudra Das', at: OBJ_CLOCK - 200000000, history: [] };
 
   /*
     The store, where a test can read it.
@@ -1807,12 +1826,15 @@ const stub = `
       Object.keys(had.markedAt || {}).forEach(function (k) {
         when[k] = had.markedAt[k];
       });
-      if (ch === 'Y') { when[String(i)] = Date.now(); }
+      // THE PINNED CLOCK, not the real one - see OBJ_CLOCK. A press in
+      // the fixture's own month has to land inside it, in any month of
+      // any year that the suite happens to be run in.
+      if (ch === 'Y') { when[String(i)] = OBJ_CLOCK; }
       else { delete when[String(i)]; }
 
       OBJ_LOG[key] = { marks: marks, note: had.note || '',
                        notes: had.notes || {},
-                       by: 'Utpal Biswas', at: Date.now(), history: [],
+                       by: 'Utpal Biswas', at: OBJ_CLOCK, history: [],
                        markedAt: when };
       // Everything the page needs to redraw that one row. A tick used to be
       // followed by a whole getObjectives to change one square's colour.
@@ -1869,11 +1891,12 @@ const stub = `
       var had = OBJ_LOG[key] || { notes: {} };
       var marks = (mark === 'Y') ? 'Y' : '.';
       var when = {};
-      if (marks === 'Y') when['0'] = Date.now();
+      // The pinned clock, as on the other sheet - see OBJ_CLOCK.
+      if (marks === 'Y') when['0'] = OBJ_CLOCK;
       had.marks = marks;
       had.markedAt = when;
       had.by = 'Utpal Biswas';
-      had.at = Date.now();
+      had.at = OBJ_CLOCK;
       OBJ_LOG[key] = had;
       var st = objPlanMonth(found, had, period);
       return { ok: true, id: id, period: period, marks: marks,

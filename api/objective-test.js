@@ -1768,6 +1768,811 @@ chk('  a changed row is not also counted as unchanged',
       JSON.stringify(se));
 
 
+  // =========================================================================
+  console.log('');
+  console.log('  Reading the SMART sheet');
+  // =========================================================================
+  /*
+    THE SHAPE OF THIS SHEET IS NOTHING LIKE THE OTHER ONE, and every
+    assertion here is about one of the four ways it differs:
+
+      one spreadsheet row is a CATEGORY and holds several milestones in
+      a single cell, separated by Alt+Enter and numbered by hand;
+
+      the Category cell is blank on continuation rows, because a person
+      reading down the page can see which heading it belongs under;
+
+      the table ends at a total row, under which this workbook keeps a
+      separate block that is not objectives at all;
+
+      and there is no id column, ever, so a milestone is matched on its
+      own words.
+  */
+  const BRK = book.BREAK;
+  const srow = function (cat, obj, det, mil, w, out) {
+    return ['', cat, obj, det, mil.join(BRK), w, out].join('\t');
+  };
+  const SHEAD = ['', 'Category', 'Objective', 'Objective details',
+                 'Milestones', 'Weightage', 'Expected Outcome'].join('\t');
+
+  /*
+    THE REAL SHEET'S OWN SHAPE, in miniature: a heading row that is not
+    row 1, a category carried down two continuation rows, one cell with
+    three numbered milestones and a paragraph under each, a total row,
+    and a block below it that must not be read.
+  */
+  const smartSheet = [
+    '\t\tSMART Objective',
+    '',
+    SHEAD,
+    srow('Zed Operation', 'Zed objective one', 'Zed details one',
+         ['1. Zed monitor 40 processes and keep 99.5% uptime.',
+          '2. Zed complete at least 2 reviews every month.'], '20',
+         'Zed outcome one'),
+    srow('', 'Zed objective two', '',
+         ['3. Zed finish 100% of what was assigned.'], '10',
+         'Zed outcome two'),
+    srow('', 'Zed objective three', 'Zed details three',
+         ['1. Zed first course',
+          'Take the first course from somewhere reputable.',
+          '2. Zed second course',
+          'Then the second one, if there is time for it.'], '5',
+         'Zed outcome three'),
+    ['', '', '', '', '', '35', ''].join('\t'),
+    ['', 'Zed plan with objective setup', '', '', '', '', ''].join('\t'),
+    ['', 'Zed write the objectives down', '-', '', '', '', ''].join('\t')
+  ].join('\n');
+
+  const sm = book.parseSmart(smartSheet);
+  chk('THE SMART SHEET IS READ', sm.ok === true, sm.error);
+  chk('  and every milestone of every row is one milestone',
+      sm.ok && sm.rows.length === 5,
+      sm.ok ? sm.rows.length + ': ' +
+              sm.rows.map(function (r) { return r.text.slice(0, 18); }).join(' | ')
+            : '-');
+
+  /*
+    FOUR LINES, THREE MILESTONES, AND THE DIFFERENCE IS THE NUMBERING.
+
+    Row 11 of the real workbook is three courses, each followed by a
+    paragraph explaining it. Splitting on every line break turns three
+    milestones into six, and three of the six are prose with nothing to
+    count. Only a line that opens with its own number starts a new one.
+  */
+  const courses = sm.ok ? sm.rows.filter(function (r) {
+    return /course/.test(r.text); }) : [];
+  chk('A PARAGRAPH UNDER A MILESTONE BELONGS TO IT, NOT BESIDE IT',
+      courses.length === 2 &&
+      /first course Take the first course/.test(courses[0].text),
+      courses.length + ': ' +
+      courses.map(function (c) { return c.text.slice(0, 40); }).join(' | '));
+
+  const cats = sm.ok ? sm.rows.map(function (r) { return r.category; }) : [];
+  chk('A BLANK CATEGORY IS THE ONE ABOVE IT',
+      cats.length === 5 && cats.every(function (c) {
+        return c === 'Zed Operation'; }),
+      JSON.stringify(cats));
+
+  /*
+    THE TOTAL ROW ENDS THE TABLE, and what is under it is not read.
+
+    "Plan with Objective Setup" is a schedule for writing the objectives,
+    not objectives, and its rows look exactly like short ones. Matching
+    those words would work on this workbook and break the day somebody
+    retitles the block; stopping at the row that adds the weights up is
+    structural, and any sheet that totals its weights has one.
+  */
+  const below = sm.ok && sm.rows.some(function (r) {
+    return /plan with objective|write the objectives/i.test(r.text) ||
+           /plan with objective/i.test(r.category); });
+  chk('NOTHING UNDER THE TOTAL ROW IS READ AS A MILESTONE', !below,
+      sm.ok ? sm.rows.map(function (r) { return r.text.slice(0, 22); }).join(' | ')
+            : '-');
+
+  const w = {};
+  if (sm.ok) sm.rows.forEach(function (r) { w[r.weight] = (w[r.weight] || 0) + 1; });
+  chk('  and each milestone carries its own row\'s weight',
+      w['20'] === 2 && w['10'] === 1 && w['5'] === 2, JSON.stringify(w));
+
+  /*
+    THE KEY A MILESTONE IS MATCHED ON.
+
+    Each of these is something the same sentence picks up between one
+    revision of the workbook and the next, and every one of them would
+    report an unchanged milestone as new - which, on a sheet that adds
+    what it cannot match, means a duplicate every single upload.
+  */
+  const K = book.smartKey('3. Complete 100% of the thing.');
+  chk('THE LEADING NUMBER IS NOT PART OF THE MILESTONE',
+      book.smartKey('7. Complete 100% of the thing.') === K,
+      K + ' vs ' + book.smartKey('7. Complete 100% of the thing.'));
+  chk('  nor is the case, the spacing or the full stop',
+      book.smartKey('COMPLETE   100%  of the   thing') === K,
+      book.smartKey('COMPLETE   100%  of the   thing'));
+  chk('  nor whether a word processor curled the punctuation',
+      book.smartKey('3. Complete \u2265100% of the thing.') ===
+      book.smartKey('3. Complete >=100% of the thing.') &&
+      book.smartKey('The \u2018Go-to-Market\u2019 strategy') ===
+      book.smartKey("The 'Go-to-Market' strategy") &&
+      book.smartKey('Oct\u201326 to Mar\u201327') ===
+      book.smartKey('Oct-26 to Mar-27'),
+      book.smartKey('3. Complete \u2265100% of the thing.') + ' / ' +
+      book.smartKey('The \u2018Go-to-Market\u2019 strategy'));
+
+  const dupe = book.parseSmart([SHEAD,
+    srow('Zed C', 'o', '', ['1. Zed the very same words'], '10', ''),
+    srow('Zed C', 'o', '', ['2. Zed the very same words'], '10', '')
+  ].join('\n'));
+  chk('THE SAME MILESTONE TWICE IS REPORTED, NOT IMPORTED TWICE',
+      dupe.ok && dupe.rows.length === 1 && dupe.problems.length === 1,
+      dupe.ok ? dupe.rows.length + ' row(s), ' + dupe.problems.length +
+                ' problem(s)' : dupe.error);
+
+  const noHead = book.parseSmart('one\ttwo\nthree\tfour');
+  chk('A SHEET WITHOUT THE SMART HEADINGS IS REFUSED, BY NAME',
+      noHead.ok === false && /Category, Objective, Milestones, Weightage/
+        .test(noHead.error), noHead.error);
+
+  /*
+    AND A LINE BREAK INSIDE A CELL DOES NOT SURVIVE INTO THE RECORD.
+
+    It has to travel, because the SMART sheet uses it to separate one
+    milestone from the next - but two rows of the Unique Roles sheet have
+    one inside the objective NAME, and storing the marker would put a
+    control character in the name and make the row differ from itself on
+    every upload.
+  */
+  chk('THE BREAK MARKER NEVER REACHES A STORED VALUE',
+      book.cell('Production Order' + BRK + ' (Re-open)') ===
+        'Production Order (Re-open)',
+      JSON.stringify(book.cell('Production Order' + BRK + ' (Re-open)')));
+
+
+  // ---- what a new milestone would count -----------------------------------
+  /*
+    READ OFF THE MILESTONE'S OWN ENGLISH, because the sheet has no column
+    for any of it. Only ever for a milestone being ADDED: one already on
+    record keeps what it has, whatever the sheet says.
+  */
+  const sc1 = adopt.score('Complete 100% monthly closing monitoring.');
+  chk('100% IS A PERCENTAGE, NOT A HUNDRED THINGS TO DO',
+      sc1.countType === 'PERCENT' && sc1.target === 100, JSON.stringify(sc1));
+
+  const sc2 = adopt.score('achieve at least 90% closure of action items.');
+  chk('AND SO IS ANY OTHER PERCENTAGE',
+      sc2.countType === 'PERCENT' && sc2.target === 90, JSON.stringify(sc2));
+
+  const sc3 = adopt.score('Complete at least 2 RCA actions every month.');
+  chk('"AT LEAST 2 ... EVERY MONTH" IS TWO A MONTH',
+      sc3.countType === 'NUMBER' && sc3.target === 2 && sc3.per === 'MONTH',
+      JSON.stringify(sc3));
+
+  const sc4 = adopt.score('Conduct at least 1 session (Oct-26 to Mar-27).');
+  chk('A DATE RANGE AND NO MONTH IS FOR THE WHOLE PERIOD',
+      sc4.per === 'PERIOD' && sc4.target === 1, JSON.stringify(sc4));
+
+  /*
+    MONTHLY WINS WHERE BOTH ARE PRESENT. "Complete one team initiative
+    each month from October 2026 to March 2027" names the period it runs
+    over and is still one a month; reading it as one for the whole six
+    would score six times too generously.
+  */
+  const sc5 = adopt.score(
+    'Complete one team initiative each month from October 2026 to March 2027.');
+  chk('  but a month named inside a date range is still a month',
+      sc5.per === 'MONTH', JSON.stringify(sc5));
+
+  const sc6 = adopt.score('Monitor 40 SAP processes and keep uptime.',
+                          '40 Objective');
+  chk('A SOURCE THAT NAMES A COUNT OF OBJECTIVES IS THE UNIQUE ROLES',
+      sc6.auto === 'UNIQUE_ROLES' && sc6.target === 40, JSON.stringify(sc6));
+
+  /*
+    AND "Selected Unique role" IS NOT. UNIQUE_ROLES counts every objective
+    on the sheet; that milestone is about a chosen few, and scoring it off
+    all of them would read as done when it is not.
+  */
+  const sc7 = adopt.score('Complete 100% monthly closing monitoring.',
+                          'Selected Unique role');
+  chk('  but a source naming no count is not',
+      sc7.auto === '' && sc7.countType === 'PERCENT', JSON.stringify(sc7));
+
+
+  // ---- the tracking sheet -------------------------------------------------
+  const trackSheet = [
+    ['Category', 'Milestones', 'Tracking type.', 'Source'].join('\t'),
+    ['Zed Operation', '1. Zed monitor 40 processes and keep 99.5% uptime.',
+     'Zed unique role', '40 Objective'].join('\t'),
+    /*
+      THE SAME MILESTONE IN DIFFERENT WORDS. The two sheets are two
+      documents describing the same work, and the real pair differ by a
+      whole clause - "resolve incidents, conduct RCA" against "and review
+      4 KPI results monthly" - while plainly being the same milestone.
+    */
+    ['Zed Operation', '2. Zed complete at least 2 reviews, every single month.',
+     'Zed two documents', 'Manual entry Attachment.'].join('\t'),
+    ['Zed Operation', '9. Zed something nobody wrote a milestone for.',
+     'Zed nothing', 'Zed nowhere'].join('\t')
+  ].join('\n');
+
+  const tr = book.parseTrack(trackSheet);
+  chk('THE TRACKING SHEET IS READ', tr.ok === true && tr.read === 3,
+      tr.ok ? String(tr.read) : tr.error);
+
+  const over = book.trackOver(tr, sm);
+  chk('  a note whose words match exactly is placed',
+      over.placed[book.smartKey(
+        '1. Zed monitor 40 processes and keep 99.5% uptime.')] !== undefined,
+      JSON.stringify(Object.keys(over.placed)));
+  chk('  and one that opens the same way and then diverges is too',
+      over.placed[book.smartKey(
+        '2. Zed complete at least 2 reviews every month.')] !== undefined,
+      JSON.stringify(Object.keys(over.placed)).slice(0, 90));
+  chk('  and one that matches nothing is reported, not guessed at',
+      over.unplaced.length === 1 &&
+      /nobody wrote a milestone/.test(over.unplaced[0].text),
+      JSON.stringify(over.unplaced));
+
+  /*
+    AN AMBIGUOUS OPENING IS NOT PLACED EITHER WAY.
+
+    A note says what evidence a person has to produce. Two milestones
+    that begin the same way would otherwise take each other's, and a
+    wrong one is worse than none: none is visible, and wrong is not.
+  */
+  const twinSheet = book.parseSmart([SHEAD,
+    srow('Zed C', 'o', '', ['1. Zed conduct the review of the first kind',
+                            '2. Zed conduct the review of the second kind'],
+         '10', '')].join('\n'));
+  const twinTrack = book.parseTrack([
+    ['Category', 'Milestones', 'Tracking type.', 'Source'].join('\t'),
+    ['Zed C', '1. Zed conduct the review of whichever kind', 'x',
+     'Zed somewhere'].join('\t')].join('\n'));
+  const twin = book.trackOver(twinTrack, twinSheet);
+  chk('A NOTE THAT COULD BELONG TO EITHER MILESTONE GOES TO NEITHER',
+      Object.keys(twin.placed).length === 0 && twin.unplaced.length === 1,
+      JSON.stringify(twin.placed) + ' / ' + JSON.stringify(twin.unplaced));
+
+
+  // =========================================================================
+  console.log('');
+  console.log('  Adopting the SMART sheet');
+  // =========================================================================
+  /*
+    THE SMART HALF IS SAFE IN A WAY THE ROLES HALF IS NOT, ON PURPOSE.
+
+    Unique Roles is a table with an id column, so a row missing from it
+    is unambiguous: that objective has gone. The SMART sheet has neither
+    an id nor a table - a milestone is matched on its own words, and a
+    reworded one looks exactly like a deleted one plus a new one.
+
+    So nothing here is ever removed by a file, and these assertions exist
+    to keep it that way. Twelve of the milestones on the machine that
+    keeps the record do not appear in v3.4 of the sheet at all; a half of
+    this that removed what it could not match would take a year of
+    recorded ticks with it.
+  */
+  /*
+    HOW MANY OBJECTIVES THERE ARE *NOW*, not when the suite started. The
+    roles section above adopts workbooks of its own, so a count taken at
+    the top is a count of a table that has since moved - and an assertion
+    against it fails for having been right earlier, which says nothing
+    about the thing being tested.
+  */
+  const tasksWere = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_task'))[0].n;
+
+  const wipePlan = async function () {
+    const mine = await db.query(
+      "SELECT milestone_id FROM obj_plan WHERE milestone LIKE 'Zed %'" +
+      " OR milestone LIKE '%Zed %'");
+    const ids = mine.map(function (r) { return r.milestone_id; });
+    if (ids.length) {
+      await db.query('DELETE FROM obj_log  WHERE ref_id = ANY($1)', [ids]);
+      await db.query('DELETE FROM obj_plan WHERE milestone_id = ANY($1)', [ids]);
+    }
+    return ids;
+  };
+  await wipePlan();
+
+  /*
+    AND THE PLAN AS IT STANDS *AFTER* THIS SUITE'S OWN ROWS ARE CLEARED.
+    Taken before the wipe it counts a previous run's leftovers, and then
+    "what is on record and not in this file" is five too many - an
+    assertion that fails on the second run of the day and passes on the
+    first.
+  */
+  const planWas = await db.query(
+    'SELECT ' + adopt.PLAN_COLUMNS + ' FROM obj_plan ORDER BY milestone_id');
+
+  const smBoss = { id: BK[0] };
+
+  /* ---- what it would do, and then what it did ---- */
+  const look1 = await adopt.look({ smart: smartSheet, track: trackSheet });
+  chk('A WORKBOOK WITH ONLY A SMART SHEET IS A LEGITIMATE WORKBOOK',
+      look1.ok === true && look1.smart && look1.smart.ok === true,
+      JSON.stringify(look1).slice(0, 120));
+  chk('  it reads every milestone and proposes to add them all',
+      look1.smart.counts.added === 5 && look1.smart.counts.changed === 0,
+      JSON.stringify(look1.smart.counts));
+  chk('  and says what is on record that it does not mention',
+      look1.smart.counts.kept === planWas.length,
+      look1.smart.counts.kept + ' kept of ' + planWas.length + ' on record');
+
+  /*
+    AND IT SAYS WHAT EACH NEW ONE WOULD COUNT, BEFORE ANYTHING IS WRITTEN.
+
+    There is no column for it in the sheet, so it is read off the
+    milestone's own English - and a wrong reading is a wrong percentage on
+    the dashboard for six months. Shown, not assumed.
+  */
+  const smProp = {};
+  look1.smart.added.forEach(function (a) { smProp[a.text.slice(0, 24)] = a; });
+  const first = look1.smart.added[0];
+  chk('EVERY NEW MILESTONE ARRIVES WITH WHAT IT WOULD COUNT',
+      look1.smart.added.every(function (a) {
+        return a.id && a.rowId && a.countType && a.target > 0 && a.per; }),
+      JSON.stringify(look1.smart.added.map(function (a) {
+        return a.id + ':' + a.countType + a.target + '/' + a.per; })));
+  chk('  and the tracking sheet\'s source with it',
+      /Objective/.test(first.source || ''),
+      JSON.stringify({ id: first.id, source: first.source }));
+
+  const did = await adopt.adopt({ smart: smartSheet, track: trackSheet },
+                                smBoss, { smart: look1.smart.counts });
+  chk('IT WRITES THEM', did.ok === true, did.error);
+
+  const now1 = await db.query(
+    "SELECT milestone_id, row_id, category, weight, objective, milestone, " +
+    "expected_outcome, count_type, target, per, auto_source, details, " +
+    "tracked_by, source_note FROM obj_plan WHERE milestone LIKE '%Zed %'" +
+    ' ORDER BY milestone_id');
+  chk('  five milestones on record', now1.length === 5,
+      now1.length + ': ' + now1.map(function (r) {
+        return r.milestone_id; }).join(' '));
+
+  /*
+    ONE ROW OF THE SHEET IS ONE ROW OF THE PLAN, AND NOT ONE CATEGORY.
+
+    The scorer averages a row's milestones and then applies that row's
+    weight, in that order. "People & Organization" occupies four rows of
+    v3.4 weighted 10, 5, 10 and 5; filing all four under one row id scores
+    thirty points' worth of objectives as ten and leaves the plan adding
+    up to eighty-five instead of a hundred. The three rows here are one
+    category with three different weights, which is the same shape.
+  */
+  const rowsOf = {};
+  now1.forEach(function (r) {
+    if (!rowsOf[r.row_id]) rowsOf[r.row_id] = { w: Number(r.weight), n: 0 };
+    rowsOf[r.row_id].n++;
+  });
+  const rowIds = Object.keys(rowsOf).sort();
+  chk('ONE ROW OF THE SHEET IS ONE ROW OF THE PLAN, NOT ONE CATEGORY',
+      rowIds.length === 3, rowIds.length + ': ' + JSON.stringify(rowsOf));
+  chk('  so the weights still add up to what the sheet says',
+      rowIds.reduce(function (a, k) { return a + rowsOf[k].w; }, 0) === 35,
+      JSON.stringify(rowsOf));
+  chk('  and two milestones on one line share that line\'s row',
+      rowIds.some(function (k) { return rowsOf[k].n === 2 && rowsOf[k].w === 20; }) &&
+      rowIds.some(function (k) { return rowsOf[k].n === 2 && rowsOf[k].w === 5; }),
+      JSON.stringify(rowsOf));
+
+  const byText = {};
+  now1.forEach(function (r) { byText[book.smartKey(r.milestone)] = r; });
+  const mon = byText[book.smartKey('Zed monitor 40 processes and keep 99.5% uptime.')];
+  chk('  the tracking sheet\'s two columns are stored against it',
+      mon && mon.tracked_by === 'Zed unique role' &&
+      mon.source_note === '40 Objective',
+      JSON.stringify(mon && { t: mon.tracked_by, s: mon.source_note }));
+  chk('  and a source naming a count of objectives counts from them',
+      mon && mon.auto_source === 'UNIQUE_ROLES' && Number(mon.target) === 40,
+      JSON.stringify(mon && { a: mon.auto_source, t: Number(mon.target) }));
+
+  const det = byText[book.smartKey('Zed finish 100% of what was assigned.')];
+  chk('  the Objective details column is kept beside the objective',
+      det && det.objective === 'Zed objective two' && det.details === '',
+      JSON.stringify(det && { o: det.objective, d: det.details }));
+
+  /* ---- the same file again is no work at all ---- */
+  const look2 = await adopt.look({ smart: smartSheet, track: trackSheet });
+  chk('THE SAME FILE A SECOND TIME CHANGES NOTHING',
+      look2.smart.counts.added === 0 && look2.smart.counts.changed === 0 &&
+      look2.smart.counts.same === 5,
+      JSON.stringify(look2.smart.counts));
+
+  /*
+    WHICH IS THE WHOLE POINT OF MATCHING ON THE TEXT. Without it every
+    upload adds five more copies of the same five milestones, and the
+    plan's weight doubles every time somebody hands over the file.
+  */
+  const dupes = await db.query(
+    "SELECT count(*)::int AS n FROM obj_plan WHERE milestone LIKE '%Zed %'");
+  chk('  and leaves no duplicate behind', dupes[0].n === 5, String(dupes[0].n));
+
+  /* ---- a correction, and what a correction may not touch ---- */
+  const smEdited = smartSheet
+    .replace('Zed Operation\tZed objective one', 'Zed Ops\tZed objective one!')
+    .replace('\t20\tZed outcome one', '\t25\tZed outcome one');
+  const look3 = await adopt.look({ smart: smEdited, track: trackSheet });
+  /*
+    ALL FIVE, NOT TWO. The category cell is blank on the continuation rows
+    and inherited from the heading above them, so renaming the heading
+    renames the category of every milestone under it - which is the point
+    of inheriting it, and is what the sheet means.
+  */
+  chk('A REWORDED CATEGORY, OBJECTIVE OR WEIGHT IS A CORRECTION',
+      look3.smart.counts.changed === 5 && look3.smart.counts.added === 0,
+      JSON.stringify(look3.smart.counts));
+
+  const fields = {};
+  look3.smart.changed.forEach(function (c) {
+    c.fields.forEach(function (f) { fields[f.field] = true; });
+  });
+  chk('  of the things the sheet knows about, and nothing else',
+      fields.category && fields.objective && fields.weight &&
+      !fields.countType && !fields.target && !fields.per,
+      JSON.stringify(Object.keys(fields)));
+
+  await adopt.adopt({ smart: smEdited, track: trackSheet }, smBoss,
+                    { smart: look3.smart.counts });
+
+  const after3 = await db.query(
+    "SELECT count_type, target, per, category, weight FROM obj_plan " +
+    'WHERE milestone_id = $1', [mon.milestone_id]);
+  chk('  the correction lands',
+      after3[0].category === 'Zed Ops' && Number(after3[0].weight) === 25,
+      JSON.stringify(after3[0]));
+  chk('  AND HOW IT IS COUNTED IS NOT TOUCHED BY THE FILE',
+      after3[0].count_type === mon.count_type &&
+      Number(after3[0].target) === Number(mon.target) &&
+      after3[0].per === mon.per,
+      JSON.stringify({ was: { c: mon.count_type, t: Number(mon.target), p: mon.per },
+                       is: { c: after3[0].count_type,
+                             t: Number(after3[0].target), p: after3[0].per } }));
+
+  /*
+    A BLANK CELL IS NOT A CORRECTION TO BLANK.
+
+    Objective details is empty on four rows of v3.4 while the text is
+    still on record from an earlier revision. Reading blank as "clear it"
+    would quietly delete the paragraph every time the file was handed
+    over, and nothing on screen would mention it.
+  */
+  const emptied = smEdited.replace('Zed details three', '');
+  const look4 = await adopt.look({ smart: emptied, track: trackSheet });
+  chk('A BLANK CELL DOES NOT CLEAR WHAT IS ON RECORD',
+      look4.smart.counts.changed === 0,
+      JSON.stringify(look4.smart.changed));
+
+  /* ---- and nothing is ever removed ---- */
+  const partial = [SHEAD,
+    srow('Zed Operation', 'Zed objective one!', 'Zed details one',
+         ['1. Zed monitor 40 processes and keep 99.5% uptime.'], '25',
+         'Zed outcome one')].join('\n');
+  const look5 = await adopt.look({ smart: partial });
+  chk('A SHEET MISSING MOST OF ITS MILESTONES REMOVES NONE OF THEM',
+      look5.smart.counts.kept === planWas.length + 4 &&
+      look5.smart.counts.added === 0,
+      JSON.stringify(look5.smart.counts));
+
+  await adopt.adopt({ smart: partial }, smBoss, { smart: look5.smart.counts });
+  const smLeft = await db.query(
+    "SELECT count(*)::int AS n FROM obj_plan WHERE milestone LIKE '%Zed %'");
+  chk('  and adopting it leaves every one of them alone',
+      smLeft[0].n === 5, String(smLeft[0].n));
+
+  /*
+    AND IT TOUCHES NO OBJECTIVE AT ALL. The two halves of the workbook are
+    written in one transaction, and a SMART-only file has no roles half -
+    the roles table must come out of it untouched, not emptied by a sheet
+    that said nothing about it.
+  */
+  const tasksLeft = await db.query('SELECT count(*)::int AS n FROM obj_task');
+  chk('A SMART-ONLY WORKBOOK LEAVES THE UNIQUE ROLES ALONE',
+      tasksLeft[0].n === tasksWere,
+      tasksLeft[0].n + ' of ' + tasksWere);
+
+  /* ---- a preview that has gone smStale ---- */
+  const look6 = await adopt.look({ smart: smartSheet, track: trackSheet });
+  const smStale = await adopt.adopt({ smart: smartSheet, track: trackSheet },
+    smBoss, { smart: { added: look6.smart.counts.added + 3,
+                       changed: look6.smart.counts.changed } });
+  chk('A SMART PREVIEW THAT NO LONGER MATCHES IS REFUSED',
+      smStale.ok === false && smStale.stale === true,
+      JSON.stringify(smStale).slice(0, 100));
+
+
+  // =========================================================================
+  console.log('');
+  console.log('  Everybody\'s unique roles, in one table');
+  // =========================================================================
+  /*
+    THE THIRD TAB. One row per person with how many roles they hold and
+    how many of their squares are ticked, for an admin and the master
+    account and nobody else.
+
+    THE ONE PROPERTY THAT MATTERS IS THAT IT AGREES WITH THE CARD ABOVE IT.
+
+    Both are computed from the same expanded pair list and the same
+    pair-keyed log, by the same objTaskState. If the table and the
+    department figure ever disagree, one of them is wrong and there is no
+    way to tell which from the screen - so adding the table up is checked
+    against the card, not just against itself.
+  */
+  const EV = ['20995301', '20995302', '20995303'];
+  const EVN = ['Evaline', 'Evander', 'Everly'];
+
+  const wipeEv = async function () {
+    await db.query("DELETE FROM obj_log        WHERE ref_id LIKE 'ZZE-%'");
+    await db.query("DELETE FROM obj_task_owner WHERE objective_id LIKE 'ZZE-%'");
+    await db.query("DELETE FROM obj_task       WHERE objective_id LIKE 'ZZE-%'");
+    await db.query('DELETE FROM obj_person     WHERE short_name = ANY($1)', [EVN]);
+    await db.query('DELETE FROM obj_person     WHERE employee_id = ANY($1)', [EV]);
+    await db.query('DELETE FROM team           WHERE employee_id = ANY($1)', [EV]);
+  };
+  await wipeEv();
+
+  await db.query(
+    `INSERT INTO team (employee_id, full_name, module, is_active)
+     VALUES ($1, 'Evaline Thorne', 'FI', true),
+            ($2, 'Evander Thorne', 'FI', true),
+            ($3, 'Everly Thorne',  'FI', true)`, EV);
+
+  /*
+    TWO OBJECTIVES BETWEEN THREE PEOPLE, AND ONE OF THEM IS A KPI.
+
+      ZZE-001  Evaline and Evander, both named - two pieces of work
+      ZZE-002  Evaline alone
+      ZZE-003  a KPI objective, with Everly named on it
+
+    Everly therefore holds no unique role at all, which is the case the
+    table has to leave out: she is not behind, she is not involved.
+  */
+  await db.query(
+    `INSERT INTO obj_task
+       (objective_id, objective_name, grp, area, kpi, frequency, owner, owner_mg)
+     VALUES ('ZZE-001', 'Ev shared one', 'FI', 'RMG', false, 'Monthly',
+             'Evaline / Evander', ''),
+            ('ZZE-002', 'Ev alone',      'FI', 'RMG', false, 'Monthly',
+             'Evaline', ''),
+            ('ZZE-003', 'Ev the KPI',    'FI', 'RMG', true,  'Monthly',
+             'Everly', '')`);
+  await db.query(
+    `INSERT INTO obj_person (short_name, employee_id, confirmed_by, confirmed_at)
+     VALUES ('Evaline', $1, 'objective-test', now()),
+            ('Evander', $2, 'objective-test', now()),
+            ('Everly',  $3, 'objective-test', now())`, EV);
+  await roles.rebuildOwners();
+
+  /* Evaline ticks one of her two; Evander ticks nothing. */
+  await tick(EV[0], 'ZZE-001', 0);
+
+  const evBoss = await screen(EV[0], 'MASTER');
+  const evPlain = await screen(EV[1]);
+
+  chk('AN ORDINARY ACCOUNT IS NOT SENT EVERYBODY\'S ROLES AT ALL',
+      !evPlain.everyone,
+      JSON.stringify(evPlain.everyone ? Object.keys(evPlain.everyone) : null));
+  chk('  and an admin is', Boolean(evBoss.everyone && evBoss.everyone.rows),
+      JSON.stringify(evBoss.everyone ? evBoss.everyone.rows.length : null));
+
+  const evRow = function (id) {
+    return (evBoss.everyone.rows || []).filter(function (p) {
+      return p.id === id; })[0];
+  };
+
+  chk('SOMEBODY NAMED ON A ROLE IS IN THE TABLE, WITH THEIR NAME',
+      evRow(EV[0]) && evRow(EV[0]).name === 'Evaline Thorne' &&
+      evRow(EV[0]).roles === 2,
+      JSON.stringify(evRow(EV[0])));
+  chk('  and a shared role counts once for each of them',
+      evRow(EV[1]) && evRow(EV[1]).roles === 1,
+      JSON.stringify(evRow(EV[1])));
+
+  /*
+    A KPI OBJECTIVE IS NOT ANYBODY'S UNIQUE ROLE. The KPI engine scores
+    those four and nobody ticks them, so somebody named on one and
+    nothing else would show as permanently behind on work they cannot do.
+  */
+  chk('SOMEBODY WHOSE ONLY OBJECTIVE IS A KPI IS NOT IN THE TABLE',
+      evRow(EV[2]) === undefined,
+      JSON.stringify(evRow(EV[2])));
+
+  chk('A TICK SHOWS AGAINST THE PERSON WHO MADE IT',
+      evRow(EV[0]).done === 1, JSON.stringify(
+        { done: evRow(EV[0]).done, slots: evRow(EV[0]).slots }));
+  chk('  and not against the other person on the same objective',
+      evRow(EV[1]).done === 0, JSON.stringify(
+        { done: evRow(EV[1]).done, slots: evRow(EV[1]).slots }));
+
+  /*
+    THE TABLE ADDS UP TO THE CARD ABOVE IT.
+
+    `slots` is every monitoring period of every role, and the department
+    card's `overall.total` is the same figure arrived at by a different
+    function; `done` is every tick, and the card's `overall.ticked` the
+    same. Two readings of the same rows, which have to agree.
+  */
+  const evT = evBoss.everyone.total;
+  const evCard = evBoss.progress.tasks.overall;
+
+  /*
+    EVERY TICK THE CARD COUNTS IS AGAINST SOMEBODY IN THE TABLE. Exactly,
+    with nothing to explain: a tick nobody could be shown for would be a
+    tick the table silently loses, and the figure under it would be lower
+    than the card above it for no reason a reader could see.
+  */
+  chk('EVERY TICK THE CARD COUNTS IS AGAINST SOMEBODY IN THE TABLE',
+      evT.done === evCard.ticked,
+      evT.done + ' vs ' + evCard.ticked);
+
+  /*
+    AND EVERY SQUARE, BAR THE ONES BELONGING TO NOBODY.
+
+    The card counts an objective nobody is named on as one piece of work;
+    the table cannot, because there is no person to put it against. So the
+    two differ by exactly those, and that is worked out here from the
+    tables themselves rather than assumed to be nil - it was nil in the
+    sandbox when this was written, which would have made an assertion of
+    plain equality pass for the wrong reason.
+  */
+  const loose = await db.query(
+    'SELECT t.frequency FROM obj_task t ' +
+    ' LEFT JOIN obj_task_owner o ON o.objective_id = t.objective_id ' +
+    ' WHERE t.kpi = false AND o.objective_id IS NULL');
+  const upto = (evBoss.periods || []).filter(function (p) {
+    return p <= obj.objPeriodOf(new Date()); });
+  let looseSlots = 0;
+  loose.forEach(function (t) {
+    upto.forEach(function (p) {
+      looseSlots += obj.objSlotCount(p, t.frequency);
+    });
+  });
+  chk('  and every square, bar the ones belonging to nobody',
+      evT.slots === evCard.total - looseSlots,
+      JSON.stringify({ table: evT.slots, card: evCard.total,
+                       nobody: looseSlots, objectives: loose.length }));
+  /*
+    AND THE OBJECTIVES IT COUNTS ARE EVERY PERSON ON EVERY NON-KPI ROLE.
+
+    NOT the card's `base`, which is deliberately a different figure: that
+    counts an objective nobody is named on as one piece of work, and this
+    table cannot - there is no person to put it against. Asserting the two
+    are equal would have been asserting that the sandbox happens to have
+    nobody un-named, which is a fact about the fixture.
+  */
+  const pairs = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_task_owner o ' +
+    'JOIN obj_task t ON t.objective_id = o.objective_id ' +
+    'WHERE t.kpi = false'))[0].n;
+  chk('  and it counts every person on every role that is not a KPI',
+      evT.roles === pairs, evT.roles + ' vs ' + pairs);
+
+  /*
+    AND THE TOTAL IS THE SUM OF THE ROWS, not a second walk over the
+    tasks. A second walk is a second chance to filter them differently,
+    and then the line under the table disagrees with the table.
+  */
+  const evSum = (evBoss.everyone.rows || []).reduce(function (a, p) {
+    return { slots: a.slots + p.slots, done: a.done + p.done,
+             roles: a.roles + p.roles };
+  }, { slots: 0, done: 0, roles: 0 });
+  chk('  and the total line is the sum of the rows in it',
+      evSum.slots === evT.slots && evSum.done === evT.done &&
+      evSum.roles === evT.roles,
+      JSON.stringify(evSum) + ' vs ' + JSON.stringify(
+        { slots: evT.slots, done: evT.done, roles: evT.roles }));
+
+  /*
+    FURTHEST BEHIND FIRST. Alphabetical would mean reading all thirty-six
+    to find the one that matters, which is the only reason the table is
+    opened.
+  */
+  const order = (evBoss.everyone.rows || []).map(function (p) { return p.pct; });
+  let sorted = true;
+  for (let i = 1; i < order.length; i++) {
+    if (order[i] < order[i - 1]) sorted = false;
+  }
+  chk('THE TABLE LEADS WITH WHOEVER IS FURTHEST BEHIND', sorted,
+      JSON.stringify(order.slice(0, 8)));
+
+  await wipeEv();
+
+
+  // =========================================================================
+  console.log('');
+  console.log('  Correcting how a milestone is counted');
+  // =========================================================================
+  /*
+    A milestone imported from the workbook had its count type, target and
+    per read off its own English, because the sheet has no column for any
+    of them. A wrong reading is a wrong percentage for six months, and
+    until this route existed the only way to put one right was in the
+    database by hand.
+  */
+  const CT = ['20995401'];
+  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', ['ZZC-001']);
+  await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [CT]);
+  await db.query(
+    `INSERT INTO team (employee_id, full_name, module, is_active)
+     VALUES ($1, 'Cordelia Vance', 'FI', true)`, CT);
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
+                           milestone, count_type, target, per, owner, auto_source)
+     VALUES ('ZZC-001', 'ZZC-R01', 'Zed counting', 10, 'o',
+             'Zed count this one', 'NUMBER', 7, 'MONTH', '', '')`);
+
+  const counting = async function (body, id, role) {
+    const r = await fetch(B + '/api/objectives/milestone/counting', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             asMe(id || CT[0], role || 'MASTER')),
+      body: JSON.stringify(body)
+    });
+    return { status: r.status, body: await r.json() };
+  };
+
+  const notMine = await counting({ id: 'ZZC-001', countType: 'PERCENT',
+                                   target: 90, per: 'MONTH' }, CT[0], 'USER');
+  chk('AN ORDINARY ACCOUNT CANNOT CHANGE HOW A MILESTONE IS COUNTED',
+      notMine.status === 403, notMine.status + ' ' +
+      JSON.stringify(notMine.body).slice(0, 70));
+
+  const badType = await counting({ id: 'ZZC-001', countType: 'SOMEHOW',
+                                   target: 2, per: 'MONTH' });
+  chk('  a count type that is not one of the three is refused',
+      badType.status === 400 && /number, a percentage/.test(badType.body.error),
+      badType.status + ' ' + badType.body.error);
+
+  const badPer = await counting({ id: 'ZZC-001', countType: 'NUMBER',
+                                  target: 2, per: 'FORTNIGHT' });
+  chk('  and so is a period that is not one of the three',
+      badPer.status === 400, badPer.status + ' ' + badPer.body.error);
+
+  const noSuch = await counting({ id: 'ZZC-999', countType: 'NUMBER',
+                                  target: 2, per: 'MONTH' });
+  chk('  and a milestone that is not there is 404, not a silent no-op',
+      noSuch.status === 404, noSuch.status + ' ' +
+      JSON.stringify(noSuch.body).slice(0, 60));
+
+  /*
+    DONE IS OUT OF ONE AND A PERCENTAGE IS OUT OF A HUNDRED, the same two
+    rules the add form is held to. Taking the caller's word for it would
+    let somebody save a done-or-not milestone with a target of seven,
+    which then scores for ever at a seventh.
+  */
+  const asDone = await counting({ id: 'ZZC-001', countType: 'DONE',
+                                  target: 7, per: 'MONTH' });
+  chk('DONE OR NOT DONE IS ALWAYS OUT OF ONE',
+      asDone.status === 200 && asDone.body.now.target === 1,
+      JSON.stringify(asDone.body.now));
+
+  const asPc = await counting({ id: 'ZZC-001', countType: 'PERCENT',
+                                target: '', per: 'QUARTER' });
+  chk('  and a percentage with no target is out of a hundred',
+      asPc.status === 200 && asPc.body.now.target === 100,
+      JSON.stringify(asPc.body.now));
+
+  const asNum = await counting({ id: 'ZZC-001', countType: 'NUMBER',
+                                 target: 3, per: 'PERIOD' });
+  chk('A CORRECTION IS WRITTEN, AND SAYS WHAT IT REPLACED',
+      asNum.status === 200 && asNum.body.was.target === 100 &&
+      asNum.body.was.per === 'QUARTER',
+      JSON.stringify(asNum.body));
+
+  const ctNow = await db.query(
+    "SELECT count_type, target, per, milestone FROM obj_plan " +
+    "WHERE milestone_id = 'ZZC-001'");
+  chk('  and the milestone itself is not reworded by it',
+      ctNow[0].count_type === 'NUMBER' && Number(ctNow[0].target) === 3 &&
+      ctNow[0].per === 'PERIOD' &&
+      ctNow[0].milestone === 'Zed count this one',
+      JSON.stringify(ctNow[0]));
+
+  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', ['ZZC-001']);
+  await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [CT]);
+
+
   await db.query('DELETE FROM obj_person  WHERE short_name = ANY($1)', [SIDN]);
   await db.query('DELETE FROM team        WHERE employee_id = ANY($1)', [SID]);
 
@@ -1778,10 +2583,52 @@ chk('  a changed row is not also counted as unchanged',
   await db.query('DELETE FROM obj_person    WHERE short_name   = ANY($1)', [SHORT]);
   await db.query('DELETE FROM team          WHERE employee_id  = ANY($1)', [IDS]);
 
+  /*
+    AND THE SMART MILESTONES THIS SUITE WROTE.
+
+    They are cleared at the START of the section too, so a crash halfway
+    does not poison the next run - but clearing only there leaves five
+    rows in obj_plan after every successful run, and obj_plan is scored:
+    five milestones nobody set would change the percentage on the
+    dashboard of the machine this was run on. attendance-test had the
+    same shape of fault and it was found by looking, not by reading.
+  */
+  const zedGone = await wipePlan();
+
   const left = await db.query(
     'SELECT count(*)::int AS n FROM obj_task WHERE objective_id LIKE $1', [OID + '%']);
+  const zedLeft = await db.query(
+    "SELECT count(*)::int AS n FROM obj_plan WHERE milestone LIKE '%Zed %'");
   chk('THIS SUITE LEAVES NOTHING BEHIND',
-      left[0].n === 0, left[0].n + ' row(s) left');
+      left[0].n === 0 && zedLeft[0].n === 0,
+      left[0].n + ' objective(s) and ' + zedLeft[0].n +
+      ' milestone(s) left, ' + zedGone.length + ' cleared');
+
+  /*
+    AND THE PLAN IS EXACTLY WHAT IT WAS. Not "about the same size": the
+    same milestones, with the same scoring on each. A suite that scores
+    the real plan differently afterwards has changed the dashboard of
+    whoever ran it.
+  */
+  const planNow = await db.query(
+    'SELECT ' + adopt.PLAN_COLUMNS + ' FROM obj_plan ORDER BY milestone_id');
+  const planDiff = [];
+  if (planNow.length !== planWas.length) {
+    planDiff.push(planWas.length + ' milestones before, ' +
+                  planNow.length + ' after');
+  } else {
+    planWas.forEach(function (r, i) {
+      Object.keys(r).forEach(function (k) {
+        if (String(r[k]) !== String(planNow[i][k])) {
+          planDiff.push(r.milestone_id + '.' + k);
+        }
+      });
+    });
+  }
+  chk('  AND EVERY SMART MILESTONE ON RECORD IS WHERE IT WAS',
+      planDiff.length === 0,
+      planDiff.length ? planDiff.slice(0, 4).join(' | ')
+                      : planWas.length + ' on record, none moved');
 
   console.log('');
   console.log('  ' + (total - bad) + ' passed, ' + bad + ' failed');

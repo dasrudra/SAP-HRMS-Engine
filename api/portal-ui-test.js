@@ -2728,7 +2728,32 @@ async function main() {
                    '(SELECT milestone_id FROM obj_plan WHERE row_id = $1)',
                    [OBJ_ROW]);
     await db.query('DELETE FROM obj_plan WHERE row_id = $1', [OBJ_ROW]);
+    /*
+      AND ANY SMART MILESTONE THIS FILE'S WORKBOOK FIXTURES PUT THERE.
+
+      The workbook card is only ever asked what it WOULD do, so in a
+      working system this deletes nothing. It is here because obj_plan is
+      scored: one milestone nobody set, with no weight, moves the
+      dashboard of whoever ran the suite - and a preview that quietly
+      writes is exactly the fault the assertions above exist to catch, so
+      the run that catches it must not leave the evidence behind.
+    */
+    await db.query(
+      'DELETE FROM obj_log WHERE ref_id IN (SELECT milestone_id ' +
+      "FROM obj_plan WHERE milestone LIKE '%Prt grid%' " +
+      "   OR objective LIKE '%Prt grid%' OR milestone LIKE '%Prt browser%' " +
+      "   OR objective LIKE '%Prt browser%')");
+    const strays = await db.query(
+      "DELETE FROM obj_plan WHERE milestone LIKE '%Prt grid%' " +
+      "   OR objective LIKE '%Prt grid%' OR milestone LIKE '%Prt browser%' " +
+      "   OR objective LIKE '%Prt browser%' RETURNING milestone_id");
+    return strays.length;
   }
+
+  const planWasUi = await db.query(
+    'SELECT milestone_id, row_id, category, weight, objective, milestone, ' +
+    'expected_outcome, count_type, target, per, auto_source ' +
+    'FROM obj_plan ORDER BY milestone_id');
 
   await seedObjective();
   await open(p, 'ADMIN');
@@ -3145,14 +3170,23 @@ async function main() {
   /*
     ---- THE WORKBOOK CARD ----
 
-    Driven rather than looked at. The card is the admin's and it belongs
-    to the Unique Roles side only: offered beside the SMART objectives it
-    would invite somebody to upload the wrong half of the file.
+    Driven rather than looked at. It belongs to BOTH objective sheets,
+    because one file carries both of them: the SMART objectives and the
+    unique roles are two sheets of the same workbook, maintained together.
+
+    It used to be on Unique Roles alone, and that was right while it read
+    that sheet alone - "offered beside the SMART objectives it would
+    invite somebody to upload the wrong half of the file". There is no
+    wrong half to upload any more, and leaving it there would mean
+    switching tabs to upload the file that fills the tab you are on.
+
+    It is still off the third tab, which is a list of people.
   */
   const bookOn = async function (sheet) {
     await p.evaluate(function (which) {
       document.getElementById(which).click();
-    }, sheet === 'task' ? 'objTabTask' : 'objTabPlan');
+    }, sheet === 'task' ? 'objTabTask'
+       : sheet === 'all' ? 'objTabAll' : 'objTabPlan');
     await p.waitForTimeout(700);
     return p.evaluate(function () {
       const el = document.getElementById('objBook');
@@ -3162,9 +3196,12 @@ async function main() {
 
   const onTask = await bookOn('task');
   const onPlan = await bookOn('plan');
-  check('the workbook card is on the Unique Roles side and nowhere else',
-        onTask.there && onTask.hidden === false && onPlan.hidden === true,
-        JSON.stringify({ uniqueRoles: onTask, smart: onPlan }));
+  const onAll = await bookOn('all');
+  check('the workbook card is on both objective sheets, and not on Everyone',
+        onTask.there && onTask.hidden === false &&
+        onPlan.hidden === false && onAll.hidden === true,
+        JSON.stringify({ uniqueRoles: onTask, smart: onPlan,
+                         everyone: onAll }));
 
   await bookOn('task');
   const bookShown = await p.evaluate(async function () {
@@ -3267,10 +3304,279 @@ async function main() {
   check('  and drawing a preview still writes nothing', afterPick === 0,
         afterPick + ' row(s)');
 
-  await sweepObjective();
+  /*
+    ---------------------------------------------------------------------
+     ONE WORKBOOK, BOTH SHEETS
+    ---------------------------------------------------------------------
+
+    The file carries the SMART objectives and the unique roles together,
+    so the card that takes it belongs on both tabs. It was on Unique Roles
+    alone while it read that sheet alone, and leaving it there would mean
+    switching tabs to upload the file that fills the tab you are looking
+    at - which is also two chances to hand over last quarter's copy to one
+    half and this quarter's to the other.
+  */
+  await p.evaluate(function () { window.__portalScreen.objShowSheet('plan'); });
+  await p.waitForTimeout(300);
+  const cardOnPlan = await p.evaluate(function () {
+    const el = document.getElementById('objBook');
+    return { shown: !el.hidden,
+             says: el.textContent.replace(/\s+/g, ' ').slice(0, 80) };
+  });
+  check('THE WORKBOOK CARD IS ON THE SMART TAB TOO', cardOnPlan.shown,
+        JSON.stringify(cardOnPlan));
+  check('  and says it takes both sheets',
+        /both sheets/i.test(cardOnPlan.says), cardOnPlan.says);
+
+  /*
+    AND IT READS A SMART SHEET DOWN THE SAME PATH A PERSON USES.
+
+    The in-cell line breaks are the whole difficulty: one Milestones cell
+    holds several numbered milestones separated by nothing but Alt+Enter,
+    and a newline cannot travel as itself through a tab-separated stream
+    without inventing a row. So this drives the real input with a real
+    file and checks the milestones came out as milestones.
+  */
+  await p.evaluate(function () {
+    const head = ['', 'Category', 'Objective', 'Objective details',
+                  'Milestones', 'Weightage', 'Expected Outcome'].join('\t');
+    const row = ['', 'Prt browser category', 'Prt objective', 'Prt details',
+                 '1. Prt browser milestone one.\n2. Prt browser milestone two.',
+                 '10', 'Prt outcome'].join('\t');
+    const file = new File([head + '\n' + row], 'smart.tsv',
+                          { type: 'text/tab-separated-values' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById('objFile');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await p.waitForTimeout(1500);
+
+  const smartCard = await p.evaluate(function () {
+    return (document.getElementById('objBookOut') || {}).textContent || '';
+  });
+  check('A SMART SHEET IS READ FROM THE SAME CARD',
+        /SMART objectives/.test(smartCard) &&
+        /milestones? read/.test(smartCard),
+        smartCard.replace(/\s+/g, ' ').slice(0, 140));
+
+  /*
+    TWO MILESTONES FROM ONE CELL, AND THE GRID IS WHERE THAT IS DECIDED.
+
+    One Milestones cell holds several numbered milestones separated by
+    nothing but Alt+Enter. A newline cannot travel as itself through a
+    tab-separated stream - it would invent a row - so the page replaces it
+    with a marker the server splits on again. Throw the break away and the
+    cell reads as one long sentence and the card says ONE milestone, which
+    is a number that looks perfectly reasonable on screen.
+
+    A grid of arrays is exactly what the spreadsheet reader hands over, so
+    this drives the real chain: build the grid, convert it the way the
+    page does, and ask the server what it sees.
+
+    NOT THROUGH A .tsv FILE, because that cannot carry the thing being
+    tested. A newline in a text file IS the end of a row - a person saving
+    HR's workbook as Tab delimited text loses the breaks before this code
+    ever runs, and the test above is the honest reading of that case.
+  */
+  const fromGrid = await p.evaluate(async function () {
+    const S = window.__portalScreen;
+    const grid = [
+      ['', 'Category', 'Objective', 'Objective details', 'Milestones',
+       'Weightage', 'Expected Outcome'],
+      ['', 'Prt grid category', 'Prt grid objective', '',
+       '1. Prt grid milestone one.\n2. Prt grid milestone two.',
+       '10', 'Prt grid outcome']
+    ];
+    const text = S.objGridToText(grid);
+    const r = await fetch('/api/objectives/book/look', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' + sessionStorage.getItem('easToken') },
+      body: JSON.stringify({ smart: text })
+    });
+    const body = await r.json();
+    return { rows: text.split('\n').length,
+             read: body.smart && body.smart.read,
+             texts: ((body.smart && body.smart.added) || [])
+               .map(function (a) { return a.text; }) };
+  });
+  check('  two numbered lines in one cell are two milestones',
+        fromGrid.rows === 2 && fromGrid.read === 2 &&
+        /milestone one/.test(fromGrid.texts.join(' ')) &&
+        /milestone two/.test(fromGrid.texts.join(' ')),
+        JSON.stringify(fromGrid));
+
+  check('  and each new one says what it would count',
+        /what each one would count/i.test(smartCard) &&
+        /1 a month/.test(smartCard),
+        smartCard.replace(/\s+/g, ' ').slice(0, 260));
+
+  /*
+    AND ASKING WHAT IT WOULD DO WROTE NOTHING.
+
+    MATCHED ANYWHERE IN THE TEXT, NOT AT THE FRONT OF IT. A milestone is
+    stored with the number the sheet wrote on it - "1. Prt grid milestone
+    one." - so a pattern anchored at "Prt" matches no row that exists and
+    passes however many rows the preview wrote. Both halves of this check
+    were that pattern until a deliberate break wrote two rows and neither
+    one noticed.
+  */
+  const afterGrid = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_plan ' +
+    "WHERE milestone LIKE '%Prt grid%' OR objective LIKE '%Prt grid%'"))[0].n;
+  check('  and asking what it would do wrote none of them',
+        afterGrid === 0, afterGrid + ' row(s)');
+
+  /*
+    AND NOTHING ON RECORD IS PROPOSED FOR REMOVAL. A SMART sheet has no
+    id column, so a reworded milestone looks exactly like a deleted one -
+    the card has to say "left alone" where the roles half says "removed".
+  */
+  check('  and nothing on record is proposed for removal',
+        /left exactly as they are|left alone/i.test(smartCard) &&
+        !/Removed from the record/.test(smartCard),
+        smartCard.replace(/\s+/g, ' ').slice(0, 200));
+
+  const afterSmart = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_plan ' +
+    "WHERE milestone LIKE '%Prt browser%' " +
+    "   OR objective LIKE '%Prt browser%'"))[0].n;
+  check('  and drawing the SMART preview writes nothing either',
+        afterSmart === 0, afterSmart + ' row(s)');
+
+  /*
+    ---------------------------------------------------------------------
+     EVERYBODY'S UNIQUE ROLES - the third tab
+    ---------------------------------------------------------------------
+  */
+  const objTabs = await p.evaluate(function () {
+    return Array.prototype.slice.call(document.querySelectorAll('.obj-tab'))
+      .map(function (t) {
+        return { label: t.textContent.replace(/\s+/g, ' ').trim(),
+                 hidden: t.hidden };
+      });
+  });
+  check('THERE IS A THIRD TAB, AND AN ADMIN CAN SEE IT',
+        objTabs.length === 3 && /Everyone/.test(objTabs[2].label) &&
+        objTabs[2].hidden === false,
+        JSON.stringify(objTabs));
+
+  await p.evaluate(function () { window.__portalScreen.objShowSheet('all'); });
+  await p.waitForTimeout(400);
+
+  const ev = await p.evaluate(function () {
+    const tb = document.querySelector('.obj-all-tb');
+    if (!tb) return null;
+    const num = function (tr, i) {
+      const td = tr.children[i];
+      return Number(String(td.textContent).replace(/[^0-9.]/g, '')) || 0;
+    };
+    const body = Array.prototype.slice.call(tb.querySelectorAll('tbody tr'));
+    const foot = tb.querySelector('tfoot tr');
+    return {
+      head: Array.prototype.slice.call(tb.querySelectorAll('th'))
+        .map(function (t) { return t.textContent.trim(); }),
+      rows: body.length,
+      sumRoles: body.reduce(function (a, tr) { return a + num(tr, 1); }, 0),
+      sumDone: body.reduce(function (a, tr) { return a + num(tr, 3); }, 0),
+      footRoles: num(foot, 1),
+      footDone: num(foot, 3),
+      bars: tb.querySelectorAll('.obj-all-bar').length,
+      headBg: getComputedStyle(tb.querySelector('th')).backgroundImage,
+      chips: (document.getElementById('objFilters') || {}).innerHTML || '',
+      card: !document.getElementById('objBook').hidden
+    };
+  });
+
+  check('  and it draws a table of people', ev && ev.rows > 0,
+        JSON.stringify(ev && { rows: ev.rows, head: ev.head }));
+  check('  with a column for each figure it reports',
+        ev && ev.head.join('|') ===
+          'Person|Roles|Squares|Done|Not said|Not due|Progress',
+        JSON.stringify(ev && ev.head));
+
+  /*
+    THE LINE UNDER THE TABLE IS THE TABLE ADDED UP.
+
+    Not computed again from the tasks - a second walk is a second chance
+    to filter them differently, and then the total disagrees with the rows
+    above it and there is nothing on screen to say which is right.
+  */
+  check('  and the total line is the rows added up',
+        ev && ev.footRoles === ev.sumRoles && ev.footDone === ev.sumDone,
+        JSON.stringify(ev && { foot: [ev.footRoles, ev.footDone],
+                               rows: [ev.sumRoles, ev.sumDone] }));
+
+  /*
+    AND IT WEARS THE SYSTEM'S TABLE HEADING, which is defined once in
+    app.css. deploy-test fails if a page redefines it; this checks the
+    page actually gets it, which is the other half of that question.
+  */
+  check('  and its heading is the one every other table wears',
+        ev && /linear-gradient/.test(ev.headBg) &&
+        /47, 61, 82|2f3d52/.test(ev.headBg), ev && ev.headBg.slice(0, 60));
+
+  check('  the module chips are gone, because it is a list of people',
+        ev && ev.chips === '', (ev && ev.chips || '').slice(0, 60));
+
+  /*
+    ---- and none of it is offered to anybody else ----
+
+    A list of who is behind on what is precisely what the Unique Roles
+    screen keeps private. The tab is not drawn AND the figures are not
+    sent: a page that is handed them and chooses not to draw them is one
+    devtools tab away from handing them over anyway, which is the fault
+    the leave ledger had.
+  */
+  await open(p, 'USER');
+  await p.evaluate(function () { window.__portalScreen.showView('objective'); });
+  await p.waitForTimeout(1200);
+
+  const asViewer = await p.evaluate(function () {
+    const t = document.getElementById('objTabAll');
+    return { tab: t ? t.hidden : 'missing',
+             table: Boolean(document.querySelector('.obj-all-tb')),
+             sent: Boolean(window.__portalScreen.OBJ.data &&
+                           window.__portalScreen.OBJ.data.everyone),
+             card: document.getElementById('objBook').hidden };
+  });
+  check('AN ORDINARY ACCOUNT IS NOT OFFERED THE THIRD TAB',
+        asViewer.tab === true && asViewer.table === false,
+        JSON.stringify(asViewer));
+  check('  and is not sent the figures behind it either',
+        asViewer.sent === false, JSON.stringify(asViewer));
+  check('  nor the workbook card', asViewer.card === true,
+        JSON.stringify(asViewer));
+
+  await open(p, 'ADMIN');
+  await p.evaluate(function () { window.__portalScreen.showView('objective'); });
+  await p.waitForTimeout(1200);
+
+  const planLeft = await sweepObjective();
   check('and nothing this file added to the plan is left',
         (await db.query('SELECT count(*)::int AS n FROM obj_plan ' +
-                        'WHERE row_id = $1', [OBJ_ROW]))[0].n === 0);
+                        'WHERE row_id = $1', [OBJ_ROW]))[0].n === 0 &&
+        planLeft === 0,
+        planLeft + ' stray milestone(s) had to be cleared');
+
+  /*
+    AND EVERY MILESTONE THAT WAS ON RECORD IS BYTE FOR BYTE WHERE IT WAS.
+
+    obj_plan is scored. A suite that runs on the machine keeping the
+    record must hand it back unchanged - not "about the same number of
+    rows", which a row swapped for another satisfies.
+  */
+  const planNow = await db.query(
+    'SELECT milestone_id, row_id, category, weight, objective, milestone, ' +
+    'expected_outcome, count_type, target, per, auto_source ' +
+    'FROM obj_plan ORDER BY milestone_id');
+  const planMoved = JSON.stringify(planNow) !== JSON.stringify(planWasUi);
+  check('  and every milestone already on record is where it was',
+        !planMoved,
+        planWasUi.length + ' on record, ' + planNow.length + ' now' +
+        (planMoved ? ' - CHANGED' : ', none moved'));
 
   // =======================================================================
   console.log('');

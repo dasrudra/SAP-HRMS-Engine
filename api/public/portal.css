@@ -4895,3 +4895,129 @@
   }
 
   .obj-book-pick.is-all:hover { background: #05603a; }
+
+  /*
+    -------------------------------------------------------------------
+     EVERYBODY'S UNIQUE ROLES - the third tab, for an admin
+    -------------------------------------------------------------------
+
+    A table and not cards. Thirty-six people with the same six figures
+    each is the one shape a table beats a card list at: the columns line
+    up, so "who is behind" reads off the page without reading any of it.
+
+    The head takes the system's own table heading, defined once in
+    app.css, so this looks like Leave transactions and the Accounts list
+    rather than like a third thing.
+  */
+  .obj-all { padding: 2px 2px 4px; }
+
+  /*
+    NOTHING HERE STYLES THE HEADING, THE ZEBRA OR THE HOVER. All three
+    come from app.css, which is where the system's one table treatment
+    lives - the dark gradient with the warm rule under it that the Annual
+    Leave ledger wears. A table that looks right because this file
+    repeated it would be a table that stops looking right the day the
+    shared rule changes, and deploy-test exists to catch exactly that.
+  */
+  .obj-all-tb {
+    width: 100%; border-collapse: collapse;
+    font-size: 13px;
+  }
+  .obj-all-tb td { vertical-align: middle; }
+
+  /*
+    The employee id under the name, not beside it. Beside it, the column
+    wraps on a long name and the two read as one string.
+  */
+  .obj-all-id {
+    display: block; margin-top: 1px;
+    font-size: 11px; color: var(--ob-faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+
+  .obj-all-pct { white-space: nowrap; min-width: 128px; }
+  .obj-all-pct b { font-size: 12.4px; }
+
+  .obj-all-bar {
+    display: inline-block; vertical-align: middle;
+    width: 74px; height: 7px; margin-right: 8px;
+    background: var(--ob-line); border-radius: 99px; overflow: hidden;
+  }
+  .obj-all-bar i { display: block; height: 100%; border-radius: 99px; }
+  /*
+    Three tones and not a gradient. A gradient says every value is a
+    little different from the next; three say "fine", "slipping" and
+    "needs looking at", which is the only reading anybody acts on.
+  */
+  .obj-all-bar.is-good i { background: #0d9488; }
+  .obj-all-bar.is-mid  i { background: #b45309; }
+  .obj-all-bar.is-low  i { background: #b42318; }
+
+  .obj-all-tb tfoot tr.is-total td {
+    border-top: 2px solid var(--ob-line-2);
+    background: var(--ob-paper);
+    font-weight: 700;
+  }
+  /* The shared marker stripe is for a row you can act on; a total is not. */
+  .obj-all-tb tfoot tr td:first-child::before { content: none; }
+  .obj-all-tb tfoot .obj-all-bar i { background: var(--ob-ink, #334155); }
+
+  .obj-all-note {
+    margin: 12px 2px 2px; font-size: 12px; line-height: 1.6;
+    color: var(--ob-dim);
+  }
+
+  /* The first heading of the preview does not want the usual 18px above. */
+  .obj-book-sec.is-top { margin-top: 4px; }
+
+  @media (max-width: 720px) {
+    /* Squares and Not due are the two a phone can do without. */
+    .obj-all-tb th:nth-child(3), .obj-all-tb tr td:nth-child(3),
+    .obj-all-tb th:nth-child(6), .obj-all-tb tr td:nth-child(6) {
+      display: none;
+    }
+    .obj-all-bar { width: 44px; }
+  }
+
+  /*
+    -------------------------------------------------------------------
+     WHAT THE WORKBOOK SAYS ABOUT A MILESTONE
+    -------------------------------------------------------------------
+
+    A definition list in all but name: a narrow label column and the
+    text beside it, so four unrelated facts read as four facts instead
+    of as a paragraph. It sits under the milestone's own subtitle and
+    above the control, because it is context for the figure you are
+    about to type rather than part of the record.
+  */
+  .obj-says {
+    margin-top: 10px; padding-top: 10px;
+    border-top: 1px dashed var(--ob-line);
+    display: grid; gap: 5px;
+  }
+  .obj-says-r {
+    display: grid; grid-template-columns: 78px 1fr; gap: 10px;
+    font-size: 12.2px; line-height: 1.55;
+  }
+  .obj-says-r b {
+    font-size: 10.4px; font-weight: 700; letter-spacing: .07em;
+    text-transform: uppercase; color: var(--ob-faint);
+    padding-top: 2px;
+  }
+  .obj-says-r span { color: var(--ob-dim); }
+
+  .obj-says-edit {
+    justify-self: start; margin-top: 3px;
+    font: inherit; font-size: 11.6px; font-weight: 600;
+    padding: 4px 10px; cursor: pointer;
+    color: var(--ob-dim); background: var(--ob-paper);
+    border: 1px solid var(--ob-line-2); border-radius: 8px;
+  }
+  .obj-says-edit:hover {
+    color: var(--ob-ink); border-color: var(--ob-faint);
+  }
+
+  @media (max-width: 560px) {
+    .obj-says-r { grid-template-columns: 1fr; gap: 1px; }
+  }

@@ -1118,6 +1118,19 @@
                       id="objTabTask" aria-selected="false"
                       data-sheet="task">Unique Roles
                 <u id="objCountTask"></u></button>
+              <!--
+                THE THIRD TAB IS NOT DRAWN FOR AN ORDINARY ACCOUNT.
+
+                It is everybody's unique roles in one table, which is
+                precisely what the Unique Roles screen keeps private. The
+                server does not send the figures to anybody else either -
+                a tab that is hidden on the page and sent anyway is one
+                devtools tab away from being read.
+              -->
+              <button class="obj-tab" type="button" role="tab"
+                      id="objTabAll" aria-selected="false" hidden
+                      data-sheet="all">Everyone
+                <u id="objCountAll"></u></button>
             </div>
 
             <!--
@@ -1165,7 +1178,8 @@
         <div class="obj-book" id="objBook" hidden>
           <div class="obj-book-head">
             <strong>Workbook</strong>
-            <span>The Objective_Unique Roles sheet becomes the record</span>
+            <span>Both sheets at once &#x2014; the SMART objectives and
+                  the unique roles</span>
           </div>
           <div class="obj-book-body">
             <div class="obj-filebar">
@@ -4592,18 +4606,39 @@
     */
     const bk = document.getElementById('objBook');
     if (bk) {
-      bk.hidden = !(data.me && data.me.admin) || OBJ.sheet !== 'task';
+      /*
+        ON BOTH SHEETS, because one file now carries both of them. It was
+        on Unique Roles alone while it read that sheet alone, and hiding
+        it on the SMART tab would mean switching tabs to upload the file
+        that fills the tab you are looking at.
+      */
+      bk.hidden = !(data.me && data.me.admin) || OBJ.sheet === 'all';
     }
 
 
-    document.getElementById('objTabPlan')
-      .classList.toggle('is-on', OBJ.sheet === 'plan');
-    document.getElementById('objTabTask')
-      .classList.toggle('is-on', OBJ.sheet === 'task');
-    document.getElementById('objTabPlan')
-      .setAttribute('aria-selected', OBJ.sheet === 'plan' ? 'true' : 'false');
-    document.getElementById('objTabTask')
-      .setAttribute('aria-selected', OBJ.sheet === 'task' ? 'true' : 'false');
+    [['objTabPlan', 'plan'], ['objTabTask', 'task'],
+     ['objTabAll', 'all']].forEach(function (pair) {
+      const el = document.getElementById(pair[0]);
+      if (!el) return;
+      el.classList.toggle('is-on', OBJ.sheet === pair[1]);
+      el.setAttribute('aria-selected',
+                      OBJ.sheet === pair[1] ? 'true' : 'false');
+    });
+
+    const tabAll = document.getElementById('objTabAll');
+    if (tabAll) {
+      tabAll.hidden = !data.everyone;
+      const n = document.getElementById('objCountAll');
+      if (n && data.everyone) {
+        n.textContent = String(data.everyone.rows.length);
+      }
+    }
+
+    /*
+      An admin who was on Everyone and has somehow stopped being one must
+      not be left looking at an empty third tab with no way back.
+    */
+    if (OBJ.sheet === 'all' && !data.everyone) OBJ.sheet = 'plan';
 
     renderObjStats(data);
     renderObjHead(data);
@@ -4885,6 +4920,13 @@
     if (!box) return;
 
     /*
+      NO CHIPS ON EVERYONE. They filter the list of objectives, and that
+      tab is a list of people - a module chip there would read as a filter
+      and do nothing, which is worse than not being offered.
+    */
+    if (OBJ.sheet === 'all') { box.innerHTML = ''; return; }
+
+    /*
       ON THE SMART OBJECTIVE SIDE THE CHIPS FILTER BY WEIGHT.
 
       The weight used to be printed on every single card, next to the
@@ -5008,9 +5050,78 @@
   }
 
 
+  /*
+    ---- EVERYBODY'S UNIQUE ROLES, FOR AN ADMIN ----
+
+    One row per person. Sorted by who is furthest behind, because that is
+    the question the tab is opened to answer - alphabetical would make you
+    read all thirty-six to find the one that matters.
+
+    THE TOTAL LINE IS THE CARD ABOVE IT. Both are computed from the same
+    expanded pair list and the same pair-keyed log, so if the table and
+    the department figure ever disagree one of them is wrong and there is
+    no way to tell which. objective-test asserts they agree.
+  */
+  function renderObjEveryone(data) {
+    const all = data.everyone;
+    if (!all) return '';
+    if (!all.rows.length) {
+      return '<div class="obj-empty"><strong>Nobody is named on a ' +
+        'unique role yet</strong><span>Upload the workbook and confirm ' +
+        'the names it proposes, and everybody\'s roles appear here.' +
+        '</span></div>';
+    }
+
+    const t = all.total;
+    /* class "r" is app.css's own right-align; see th.r, td.r there. */
+    const cell = function (n) { return '<td class="r">' + n + '</td>'; };
+
+    const row = function (p, tag) {
+      const bar = p.slots
+        ? Math.max(0, Math.min(100, Math.round((p.done / p.slots) * 100)))
+        : 0;
+      const tone = bar >= 80 ? 'is-good' : bar >= 40 ? 'is-mid' : 'is-low';
+      return '<tr' + (tag ? ' class="' + tag + '"' : '') + '>' +
+        '<td><b>' + escapeHtml(p.name || p.id) + '</b>' +
+        (p.name ? '<span class="obj-all-id">' + escapeHtml(p.id) +
+                  '</span>' : '') + '</td>' +
+        cell(p.roles) + cell(p.slots) + cell(p.done) + cell(p.silent) +
+        cell(p.ahead) +
+        '<td class="obj-all-pct"><span class="obj-all-bar ' + tone + '">' +
+        '<i style="width:' + bar + '%"></i></span>' +
+        '<b>' + bar + '%</b></td></tr>';
+    };
+
+    return '<div class="obj-all">' +
+      '<table class="obj-all-tb"><thead><tr>' +
+      '<th>Person</th><th class="r">Roles</th>' +
+      '<th class="r">Squares</th><th class="r">Done</th>' +
+      '<th class="r">Not said</th><th class="r">Not due</th>' +
+      '<th>Progress</th>' +
+      '</tr></thead><tbody>' +
+      all.rows.map(function (p) { return row(p, ''); }).join('') +
+      '</tbody><tfoot>' +
+      row({ name: t.people + ' people', id: '', roles: t.roles,
+            slots: t.slots, done: t.done, silent: t.silent,
+            ahead: t.ahead, pct: t.pct }, 'is-total') +
+      '</tfoot></table>' +
+      '<p class="obj-all-note"><b>Squares</b> is every monitoring period ' +
+      'of every role this person holds, over the months up to the one on ' +
+      'screen. <b>Done</b> is the ones ticked. <b>Not said</b> came and ' +
+      'went with nobody marking them either way, and <b>Not due</b> have ' +
+      'not arrived yet.</p>' +
+      '</div>';
+  }
+
+
   function renderObjList(data) {
     const box = document.getElementById('objList');
     if (!box) return;
+
+    if (OBJ.sheet === 'all') {
+      box.innerHTML = renderObjEveryone(data);
+      return;
+    }
 
     if (OBJ.sheet === 'plan') {
       if (!data.plan.filled) {
@@ -5258,6 +5369,7 @@
             (m.objective ? escapeHtml(m.objective) + ' &middot; ' : '') +
             'recording <b>' + escapeHtml(objMonthName(data.period)) + '</b>' +
           '</div>' +
+          objPlanSays(m) +
         '</div>' +
         '<button class="obj-up-x" data-obj-close aria-label="Close">&times;</button>' +
       '</div>' +
@@ -5295,6 +5407,127 @@
         objHistory(m) +
       '</div>' +
     '</div>';
+  }
+
+
+  /*
+    WHAT THE WORKBOOK SAYS ABOUT A MILESTONE, as opposed to what this
+    system counts. Three things, each from a column of the file:
+
+      details     the Objective details paragraph - how the objective is
+                  meant to be pursued, which the one-line milestone above
+                  cannot carry.
+      produced    what has to exist for the milestone to be met: "2 RCA
+                  documents per month", "ITSM Report Summary".
+      from        where the evidence comes from: the KPI engine, the
+                  Learnings tab, the SAP user hub, an attachment typed in
+                  by hand.
+
+    The last two are the reason the tracking sheet is worth importing at
+    all. Without them a milestone says what to achieve and nothing about
+    what to bring, and the person recording it has to remember - or ask.
+
+    How it is counted sits beside them, because the arithmetic behind a
+    percentage is a fact about the milestone and the one thing a reader
+    cannot work out from the figure on screen. An admin can correct it
+    from here, which matters because a milestone imported from the
+    workbook had its counting read off its own English.
+  */
+  function objPlanSays(m) {
+    const bits = [];
+    const line = function (label, text) {
+      if (!text) return;
+      bits.push('<div class="obj-says-r"><b>' + label + '</b>' +
+                '<span>' + escapeHtml(text) + '</span></div>');
+    };
+
+    const t = m.countType === 'PERCENT' ? m.target + '%'
+            : m.countType === 'DONE' ? 'done or not done'
+            : m.target;
+    const per = m.per === 'MONTH' ? 'a month'
+              : m.per === 'QUARTER' ? 'a quarter'
+              : 'for the whole period';
+    line('Counted', (m.auto ? 'from the unique roles, ' : '') + t + ' ' + per);
+    line('Produce', m.trackedBy);
+    line('From', m.source);
+    line('Details', m.details);
+
+    const can = OBJ.data && OBJ.data.me && OBJ.data.me.admin;
+    if (can) {
+      bits.push('<button type="button" class="obj-says-edit" ' +
+        'data-obj-counting="' + escapeHtml(m.id) + '">How it is counted' +
+        '</button>');
+    }
+
+    return bits.length ? '<div class="obj-says">' + bits.join('') +
+                         '</div>' : '';
+  }
+
+
+  /**
+   * Correct how one milestone is counted.
+   *
+   * ONLY THE ARITHMETIC. The words of the milestone belong to the
+   * workbook: changing them here would break the text match on the next
+   * upload, and the sheet would quietly put the old wording back and
+   * leave an orphan behind.
+   */
+  async function objCounting(id) {
+    const m = (function () {
+      let found = null;
+      ((OBJ.data && OBJ.data.plan.rows) || []).forEach(function (r) {
+        (r.milestones || []).forEach(function (x) {
+          if (x.id === id) found = x;
+        });
+      });
+      return found;
+    })();
+    if (!m) return;
+
+    const pick = function (name, now, opts) {
+      return '<label class="obj-fl">' + name.label + '</label>' +
+        '<select name="' + name.key + '" class="obj-in">' +
+        opts.map(function (o) {
+          return '<option value="' + o[0] + '"' +
+                 (String(now) === o[0] ? ' selected' : '') + '>' +
+                 o[1] + '</option>';
+        }).join('') + '</select>';
+    };
+
+    const got = await easDialog.form({
+      title: 'How it is counted',
+      subtitle: m.milestone.slice(0, 96),
+      confirmLabel: 'Save',
+      body:
+        pick({ key: 'countType', label: 'Counted as' }, m.countType,
+             [['NUMBER', 'a number of things'],
+              ['PERCENT', 'a percentage'],
+              ['DONE', 'done or not done']]) +
+        '<label class="obj-fl">Target</label>' +
+        '<input name="target" class="obj-in" type="number" step="any" ' +
+          'min="0" value="' + escapeHtml(String(m.target)) + '">' +
+        pick({ key: 'per', label: 'Per' }, m.per,
+             [['MONTH', 'every month'],
+              ['QUARTER', 'every quarter'],
+              ['PERIOD', 'the whole period']]) +
+        '<p class="obj-np-none">Done or not done is always out of one, ' +
+        'and a percentage out of a hundred unless you say otherwise. ' +
+        'Changing this changes what every month of this milestone has ' +
+        'scored, including the ones already recorded.</p>'
+    });
+    if (!got) return;
+
+    try {
+      await api('POST', '/api/objectives/milestone/counting', {
+        id: id, countType: got.countType, target: got.target, per: got.per
+      });
+      await loadObjective();
+    } catch (e) {
+      await easDialog.tell({
+        title: 'It was not changed',
+        body: escapeHtml(e.message || String(e))
+      });
+    }
   }
 
 
@@ -6542,6 +6775,12 @@
     });
 
     list.addEventListener('click', function (e) {
+      const counting = e.target.closest('[data-obj-counting]');
+      if (counting) {
+        objCounting(counting.getAttribute('data-obj-counting'));
+        return;
+      }
+
       const open = e.target.closest('[data-obj-open]');
       if (open) {
         OBJ.openId = open.getAttribute('data-obj-open');
@@ -6659,6 +6898,8 @@
       .addEventListener('click', function () { objShowSheet('plan'); });
     document.getElementById('objTabTask')
       .addEventListener('click', function () { objShowSheet('task'); });
+    document.getElementById('objTabAll')
+      .addEventListener('click', function () { objShowSheet('all'); });
 
     document.getElementById('objPrev').addEventListener('click', function () {
       objStepMonth(-1);
@@ -6785,64 +7026,138 @@
     server looks for. The name is used only to break a tie, which is what
     a name is good for.
   */
-  const OBJ_NEED = ['objectiveid', 'objectivename', 'group', 'frequency'];
+  /*
+    THE THREE SHEETS OF THE OBJECTIVE WORKBOOK, each known by the headings
+    it carries and not by its name or its position. The sheets have been
+    renamed once already and the headings have not moved.
+
+      roles   Objective_Unique Roles - the 96 objectives and who is on them
+      smart   Objective_Oct-26 to Mar-27 - the SMART objectives above them
+      track   the tracking sheet, if it is in the same workbook: what has
+              to be produced for each milestone and where it comes from
+  */
+  const OBJ_SHEETS = {
+    roles: ['objectiveid', 'objectivename', 'group', 'frequency'],
+    smart: ['category', 'objective', 'milestones', 'weightage'],
+    track: ['milestones', 'source']
+  };
+
+  const OBJ_NEED = OBJ_SHEETS.roles;
 
   function objHeadingKey(text) {
     return String(text === null || text === undefined ? '' : text)
       .replace(/\u00A0/g, ' ').toLowerCase().replace(/[^a-z0-9]/g, '');
   }
 
-  function objGridLooksRight(grid) {
+  function objGridHas(grid, need) {
     for (let i = 0; i < Math.min(grid.length, 12); i++) {
       const cols = (grid[i] || []).map(objHeadingKey);
-      const hits = OBJ_NEED.filter(function (n) {
-        return cols.indexOf(n) !== -1;
-      });
-      if (hits.length === OBJ_NEED.length) return true;
+      const hits = need.filter(function (n) { return cols.indexOf(n) !== -1; });
+      if (hits.length === need.length) return true;
     }
     return false;
   }
 
+  function objGridLooksRight(grid) {
+    return objGridHas(grid, OBJ_SHEETS.roles);
+  }
+
+  /*
+    A tab inside a cell would invent a column downstream, and a newline
+    would invent a row - so neither can travel as itself. But the SMART
+    sheet's Milestones cell holds four numbered milestones separated by
+    nothing except Alt+Enter, so throwing the breaks away would turn four
+    milestones into one sentence. They travel as this instead, and the
+    reader turns them back. Code 1 cannot be typed into a spreadsheet.
+  */
+  const OBJ_BREAK = String.fromCharCode(1);
+
   function objGridToText(grid) {
     return grid.map(function (row) {
       return (row || []).map(function (cell) {
-        /* a tab inside a cell would invent a column downstream */
         return String(cell === null || cell === undefined ? '' : cell)
-          .replace(/[\t\r\n]+/g, ' ');
+          .replace(/\t+/g, ' ')
+          .replace(/\r\n|\r|\n/g, OBJ_BREAK);
       }).join('\t');
     }).join('\n');
   }
 
+  /**
+   * Every sheet of the workbook this can use, read in one pass.
+   *
+   *   { roles, smart, track, names }
+   *
+   * ONE FILE, BOTH HALVES. The SMART objectives and the unique roles are
+   * two sheets of the same workbook and are maintained together; asking
+   * for the file twice, once per tab, is two chances to upload last
+   * quarter's copy to one of them and this quarter's to the other.
+   *
+   * EACH SHEET IS FOUND BY ITS HEADINGS. Going by name would break the
+   * day the period in "Objective_Oct-26 to Mar-27" rolls over, which it
+   * does every six months by design.
+   *
+   * A sheet that carries two sets of headings is counted once, for the
+   * most specific: the tracking sheet's two are a subset of the SMART
+   * sheet's four, so a SMART sheet would otherwise be read as both and
+   * every milestone would take its own text as its tracking note.
+   */
   async function objReadBook(file) {
     const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
     const isZip = head[0] === 0x50 && head[1] === 0x4b;      /* "PK" */
-    if (!isZip) return file.text();
+    if (!isZip) {
+      /*
+        A pasted .tsv or .csv is one sheet and could be either. Whichever
+        set of headings it carries is what it is; the roles sheet is tried
+        first because that is what this card was built for.
+      */
+      const text = await file.text();
+      const grid = text.split(/\r\n|\r|\n/).map(function (l) {
+        return l.split('\t');
+      });
+      if (objGridHas(grid, OBJ_SHEETS.roles)) {
+        OBJBOOK.sheets = ['the file'];
+        return { roles: text };
+      }
+      if (objGridHas(grid, OBJ_SHEETS.smart)) {
+        OBJBOOK.sheets = ['the file'];
+        return { smart: objGridToText(grid) };
+      }
+      throw new Error('That file does not have the headings of either ' +
+        'sheet on it.');
+    }
 
     await objLoadSheetReader();
     const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()),
                          { type: 'array' });
 
-    const fits = [];
+    const out = {};
+    const names = [];
     (wb.SheetNames || []).forEach(function (nm) {
       const sheet = wb.Sheets[nm];
       if (!sheet) return;
       const grid = XLSX.utils.sheet_to_json(
         sheet, { header: 1, raw: true, defval: '', blankrows: false });
-      if (objGridLooksRight(grid)) fits.push({ name: nm, grid: grid });
+
+      let kind = '';
+      if (objGridHas(grid, OBJ_SHEETS.roles)) kind = 'roles';
+      else if (objGridHas(grid, OBJ_SHEETS.smart)) kind = 'smart';
+      else if (objGridHas(grid, OBJ_SHEETS.track)) kind = 'track';
+      if (!kind || out[kind]) return;        /* the first of each kind wins */
+
+      out[kind] = objGridToText(grid);
+      names.push(nm);
     });
 
-    if (!fits.length) {
-      throw new Error('No sheet in that workbook has the unique roles ' +
-        'headings on it. It needs a sheet with Objective ID, Objective ' +
-        'name, Group and Frequency - normally "Objective_Unique Roles".');
+    if (!out.roles && !out.smart) {
+      throw new Error('No sheet in that workbook has objectives on it. ' +
+        'It needs the Unique Roles sheet - Objective ID, Objective name, ' +
+        'Group, Frequency - or the SMART sheet - Category, Objective, ' +
+        'Milestones, Weightage.');
     }
 
-    const named = fits.filter(function (f) {
-      return /unique\s*_?\s*role/i.test(f.name);
-    });
-    const use = named.length ? named[0] : fits[0];
-    OBJBOOK.sheet = use.name;
-    return objGridToText(use.grid);
+    OBJBOOK.sheets = names;
+    OBJBOOK.sheet = names.join(', ');
+    return out;
   }
 
 
@@ -6862,10 +7177,11 @@
                              '&#x2026;</p>';
 
     try {
-      const text = await objReadBook(file);
-      const look = await api('POST', '/api/objectives/book/look',
-                             { text: text });
-      OBJBOOK.text = text;
+      const got = await objReadBook(file);
+      const body = { text: got.roles || '', smart: got.smart || '',
+                     track: got.track || '' };
+      const look = await api('POST', '/api/objectives/book/look', body);
+      OBJBOOK.text = body;
       OBJBOOK.look = look;
       renderObjBookOut();
     } catch (e) {
@@ -6890,14 +7206,23 @@
     if (out) out.innerHTML = '<p class="obj-book-wait">Writing it' +
                              '&#x2026;</p>';
     try {
+      const sent = OBJBOOK.text || {};
+      const expect = {};
+      if (look.counts) {
+        expect.added = look.counts.added;
+        expect.changed = look.counts.changed;
+        expect.removed = look.counts.removed;
+        /* which ones, not only how many - see adopt() */
+        expect.removedIds = (look.removed || []).map(function (r) {
+          return r.id; });
+      }
+      if (look.smart && look.smart.ok) {
+        expect.smart = { added: look.smart.counts.added,
+                         changed: look.smart.counts.changed };
+      }
       const done = await api('POST', '/api/objectives/book/adopt', {
-        text: OBJBOOK.text,
-        expect: { added: look.counts.added,
-                  changed: look.counts.changed,
-                  removed: look.counts.removed,
-                  /* which ones, not only how many - see adopt() */
-                  removedIds: (look.removed || []).map(function (r) {
-                    return r.id; }) }
+        text: sent.text || '', smart: sent.smart || '',
+        track: sent.track || '', expect: expect
       });
       OBJBOOK.busy = false;
       OBJBOOK.text = '';
@@ -6907,12 +7232,22 @@
       const nm = document.getElementById('objFileName');
       if (nm) nm.textContent = 'No file chosen';
       if (out) {
-        out.innerHTML =
-          '<p class="obj-book-done">Adopted. ' +
-          escapeHtml(String(done.written)) + ' objectives on record, ' +
-          escapeHtml(String(done.counts.removed)) + ' removed, and ' +
-          escapeHtml(String(done.owners.written)) +
-          ' people named on them.</p>';
+        const said = [];
+        if (done.counts) {
+          said.push(escapeHtml(String(done.written)) +
+            ' objectives on record, ' +
+            escapeHtml(String(done.counts.removed)) + ' removed, and ' +
+            escapeHtml(String((done.owners || {}).written || 0)) +
+            ' people named on them');
+        }
+        if (done.smart && done.smart.ok) {
+          const sc = done.smart.counts;
+          said.push(escapeHtml(String(sc.added)) +
+            ' SMART milestones added and ' +
+            escapeHtml(String(sc.changed)) + ' corrected');
+        }
+        out.innerHTML = '<p class="obj-book-done">Adopted. ' +
+          said.join('. ') + '.</p>';
       }
       await loadObjective();
     } catch (e) {
@@ -6988,27 +7323,162 @@
   }
 
 
-  function renderObjBookOut() {
-    const out = document.getElementById('objBookOut');
-    const look = OBJBOOK.look;
-    if (!out || !look) return;
+  /*
+    ---- THE SMART HALF OF THE PREVIEW ----
 
-    const c = look.counts;
+    Drawn above the unique roles, in the order the workbook has them, and
+    it says three things the roles half does not have to:
+
+      what it will count.  A milestone new to the system has no count
+      type, target or per in the sheet, because the sheet has no column
+      for any of them - they are read off the milestone's own English and
+      shown here for checking, because a wrong one is a wrong percentage
+      on the dashboard for six months.
+
+      what is NOT being touched.  Twelve of the milestones on record do
+      not appear in v3.4 at all. The roles half would remove them; this
+      half never does, and says so where it would otherwise look like
+      something had been missed.
+
+      where the evidence comes from.  From the tracking sheet, where the
+      workbook carries one, and what it could not place.
+  */
+  function renderObjSmart(sm) {
+    if (!sm) return '';
+    if (!sm.ok) {
+      return '<p class="obj-book-bad">' + escapeHtml(sm.error) + '</p>';
+    }
+
+    const c = sm.counts;
     const bits = [];
 
+    bits.push('<div class="obj-book-sec is-top">SMART objectives</div>');
     bits.push('<div class="obj-book-sum">' +
-      '<b>' + escapeHtml(String(look.read)) + '</b> objectives read' +
-      (OBJBOOK.sheet
-        ? ' from <i>' + escapeHtml(OBJBOOK.sheet) + '</i>' : '') +
+      '<b>' + escapeHtml(String(sm.read)) + '</b> milestones read' +
       '</div>');
 
     bits.push('<ul class="obj-book-counts">' +
       '<li><b>' + c.added + '</b> to add</li>' +
       '<li><b>' + c.changed + '</b> to correct</li>' +
-      '<li class="' + (c.removed ? 'is-gone' : '') + '"><b>' +
-        c.removed + '</b> to remove</li>' +
       '<li><b>' + c.same + '</b> unchanged</li>' +
+      '<li><b>' + c.kept + '</b> left alone</li>' +
       '</ul>');
+
+    const how = function (r) {
+      const t = r.countType === 'PERCENT' ? r.target + '%'
+              : r.countType === 'DONE' ? 'done or not'
+              : r.target;
+      const per = r.per === 'MONTH' ? 'a month'
+                : r.per === 'QUARTER' ? 'a quarter'
+                : 'for the period';
+      return (r.auto ? 'counted from the unique roles, ' : '') + t + ' ' + per;
+    };
+
+    if (c.added) {
+      bits.push('<div class="obj-book-sec">New milestones, and what each ' +
+        'one would count</div>');
+      bits.push('<ul class="obj-book-rows">' + sm.added.map(function (r) {
+        return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+          escapeHtml(r.text) +
+          '<br><span class="obj-book-dif">' +
+          escapeHtml(r.category) + ' &#xb7; weight ' +
+          escapeHtml(String(r.weight)) + ' &#xb7; ' + escapeHtml(how(r)) +
+          (r.source ? ' &#xb7; from ' + escapeHtml(r.source) : '') +
+          '</span></li>';
+      }).join('') + '</ul>');
+      bits.push('<p class="obj-book-note">What a milestone counts is read ' +
+        'off its own words, because the sheet has no column for it. Put ' +
+        'any of them right afterwards with <b>How it is counted</b> on ' +
+        'the milestone itself.</p>');
+    }
+
+    if (c.changed) {
+      bits.push('<div class="obj-book-sec">Corrected</div>');
+      bits.push('<ul class="obj-book-rows">' + sm.changed.map(function (r) {
+        return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+          escapeHtml(r.text) + '<br><span class="obj-book-dif">' +
+          r.fields.map(function (f) {
+            return escapeHtml(f.field) + ': ' +
+              escapeHtml(f.from || '(blank)') + ' &rarr; ' +
+              escapeHtml(f.to || '(blank)');
+          }).join('<br>') + '</span></li>';
+      }).join('') + '</ul>');
+      bits.push('<p class="obj-book-note">How each one is counted is not ' +
+        'in this list and is not changed by the file: the sheet has no ' +
+        'column for it, so there is nothing for it to disagree with.</p>');
+    }
+
+    if (c.kept) {
+      bits.push('<div class="obj-book-sec">On record and not in this ' +
+        'file &#x2014; left exactly as they are</div>');
+      bits.push('<ul class="obj-book-rows">' + sm.kept.map(function (r) {
+        return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+               escapeHtml(r.text) + '</li>';
+      }).join('') + '</ul>');
+      bits.push('<p class="obj-book-note">A SMART milestone is matched on ' +
+        'its own words, so a reworded one looks exactly like a deleted ' +
+        'one. Nothing here is ever removed by a file.</p>');
+    }
+
+    if (sm.problems && sm.problems.length) {
+      bits.push('<div class="obj-book-sec is-gone">Lines skipped</div>');
+      bits.push('<ul class="obj-book-rows is-gone">' +
+        sm.problems.map(function (p) {
+          return '<li>line ' + escapeHtml(String(p.line)) + ' &#x2014; ' +
+                 escapeHtml(p.why) + '</li>';
+        }).join('') + '</ul>');
+    }
+
+    const un = (sm.track && sm.track.unplaced) || [];
+    if (sm.track && sm.track.placed) {
+      bits.push('<p class="obj-book-note">' +
+        escapeHtml(String(sm.track.placed)) + ' tracking note' +
+        (sm.track.placed === 1 ? '' : 's') + ' placed from the tracking ' +
+        'sheet.</p>');
+    }
+    if (un.length) {
+      bits.push('<div class="obj-book-sec is-gone">Tracking notes that ' +
+        'match no milestone &#x2014; not used</div>');
+      bits.push('<ul class="obj-book-rows is-gone">' + un.map(function (u) {
+        return '<li>' + escapeHtml(u.text) +
+               (u.source ? ' &#x2014; ' + escapeHtml(u.source) : '') +
+               '</li>';
+      }).join('') + '</ul>');
+    }
+
+    return bits.join('');
+  }
+
+
+  function renderObjBookOut() {
+    const out = document.getElementById('objBookOut');
+    const look = OBJBOOK.look;
+    if (!out || !look) return;
+
+    const bits = [];
+
+    if (OBJBOOK.sheet) {
+      bits.push('<div class="obj-book-sum">Read from <i>' +
+        escapeHtml(OBJBOOK.sheet) + '</i></div>');
+    }
+
+    bits.push(renderObjSmart(look.smart));
+
+    const c = look.counts;
+    if (c) {
+      bits.push('<div class="obj-book-sec is-top">Unique roles</div>');
+      bits.push('<div class="obj-book-sum">' +
+        '<b>' + escapeHtml(String(look.read)) + '</b> objectives read' +
+        '</div>');
+
+      bits.push('<ul class="obj-book-counts">' +
+        '<li><b>' + c.added + '</b> to add</li>' +
+        '<li><b>' + c.changed + '</b> to correct</li>' +
+        '<li class="' + (c.removed ? 'is-gone' : '') + '"><b>' +
+          c.removed + '</b> to remove</li>' +
+        '<li><b>' + c.same + '</b> unchanged</li>' +
+        '</ul>');
+    }
 
     const show = function (title, rows, each) {
       if (!rows || !rows.length) return;
@@ -7110,7 +7580,9 @@
       }).join('') + '</ul>');
     }
 
-    const nothing = !c.added && !c.changed && !c.removed;
+    const sm = look.smart;
+    const nothing = (!c || (!c.added && !c.changed && !c.removed)) &&
+      (!sm || !sm.ok || (!sm.counts.added && !sm.counts.changed));
     bits.push(nothing
       ? '<p class="obj-book-done">Everything in that file is already on ' +
         'record. Nothing to do.</p>'
@@ -7134,7 +7606,7 @@
 
 
   function objShowSheet(which) {
-    OBJ.sheet = (which === 'task') ? 'task' : 'plan';
+    OBJ.sheet = (which === 'task' || which === 'all') ? which : 'plan';
     OBJ.openId = '';
     OBJ.draft = null;
     OBJ.note = null;
@@ -9015,6 +9487,13 @@
     objSheetNote: objSheetNote,
     objCreate: objCreate,
     objShowSheet: objShowSheet,
+    /*
+      The grid-to-text conversion, for the suite. It is where a cell's own
+      line break survives or dies, and a grid of arrays is exactly what the
+      spreadsheet reader hands over - so driving this is driving the real
+      chain, minus a library the test machine may not have.
+    */
+    objGridToText: objGridToText,
     objStepMonth: objStepMonth,
     objMonthName: objMonthName,
     objMonthLetter: objMonthLetter,

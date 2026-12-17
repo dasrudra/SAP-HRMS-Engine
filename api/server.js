@@ -78,6 +78,7 @@ const obj = require('./objectives');
 const objRead = require('./objectives-read');
 const objBook = require('./objective-adopt');
 const objWrite = require('./objectives-write');
+const objAll = require('./objective-everyone');
 const msgRead = require('./messenger-read');
 const msgWrite = require('./messenger-write');
 const content = require('./content');
@@ -1111,6 +1112,23 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       : obj.objProgressAll(plan, visible, log, periods, want, now, autoAll);
 
     /*
+      ---- and the third screen, which only an admin is sent ----
+
+      One row per person with how many roles they hold and how many of
+      their squares are ticked, from the same expanded list and the same
+      pair-keyed log the department card above is computed from. Totalling
+      the table has to give the card.
+    */
+    let everyone = null;
+    if (canSeeAll) {
+      const roster = await db.query(
+        'SELECT employee_id, full_name FROM team');
+      const rows = objAll.named(
+        objAll.tally(deptTasks, deptLog.byKey, periods, now), roster);
+      everyone = { rows: rows, total: objAll.total(rows) };
+    }
+
+    /*
       THREE FIGURES THE READER DOES NOT RETURN, worked out here.
 
       readObjPlan in Objective.gs hands back { plan, rows, weight, filled };
@@ -1182,6 +1200,15 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
             objective: m.objective, milestone: m.milestone,
             countType: m.countType, target: s.target, per: m.per,
             auto: m.auto,
+            /*
+              What the workbook says about this milestone, for the screen:
+              the Objective details paragraph, what has to be produced for
+              it, and where the evidence comes from. None of it is read by
+              anything that counts.
+            */
+            details: m.details || '',
+            trackedBy: m.trackedBy || '',
+            source: m.source || '',
             value: s.value, fraction: s.fraction,
             // Whether a figure has been typed for the month on screen,
             // which is a different question from whether it was marked.
@@ -1351,6 +1378,18 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       */
       score: obj.objScore({ rows: plan.rows, weight: planWeight },
                           log, want, { auto: autoAll[want] || {} }),
+
+      /*
+        ---- everybody's unique roles, for an admin and nobody else ----
+
+        Not filtered on the page. An ordinary account never receives it,
+        because a list of who is behind on what is exactly the thing the
+        Unique Roles screen keeps private - and a page that is handed it
+        and chooses not to draw it is one devtools tab away from handing
+        it over anyway. See the leave ledger, which had the same fault.
+      */
+      everyone: everyone,
+
       me: { id: me.id, name: me.name, admin: me.admin, planner: me.planner,
             groups: me.groups, all: me.all, reason: me.reason }
     });
@@ -1403,12 +1442,17 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
 app.post('/api/objectives/book/look', requireAuth, requireAdmin,
   async function (req, res) {
     try {
-      const text = String((req.body || {}).text || '');
-      if (!text.trim()) {
+      const body = req.body || {};
+      const sheets = {
+        roles: String(body.text || ''),
+        smart: String(body.smart || ''),
+        track: String(body.track || '')
+      };
+      if (!sheets.roles.trim() && !sheets.smart.trim()) {
         return res.status(400).json({ ok: false,
           error: 'That file came through empty.' });
       }
-      const out = await objBook.look(text);
+      const out = await objBook.look(sheets);
       if (!out.ok) return res.status(400).json(out);
       res.json(out);
     } catch (e) {
@@ -1422,12 +1466,16 @@ app.post('/api/objectives/book/adopt', requireAuth, requireAdmin,
   async function (req, res) {
     try {
       const body = req.body || {};
-      const text = String(body.text || '');
-      if (!text.trim()) {
+      const sheets = {
+        roles: String(body.text || ''),
+        smart: String(body.smart || ''),
+        track: String(body.track || '')
+      };
+      if (!sheets.roles.trim() && !sheets.smart.trim()) {
         return res.status(400).json({ ok: false,
           error: 'That file came through empty.' });
       }
-      const out = await objBook.adopt(text,
+      const out = await objBook.adopt(sheets,
         { id: req.user.employeeId },
         body.expect);
       /*
@@ -1505,6 +1553,77 @@ app.get('/api/objectives/book/names', requireAuth, requireAdmin,
     }
   });
 
+
+/*
+  HOW A MILESTONE IS COUNTED - correcting it, not setting it afresh.
+
+  The workbook has no column for count type, target or per, so a milestone
+  imported from it has those read off its own English. "achieve at least
+  90% closure" is a percentage of ninety and "Complete at least 2 RCA
+  every month" is two a month, and both of those readings are right - but
+  the next sentence somebody writes will not be, and until this route
+  existed a wrong one could only be put right in the database by hand.
+
+  ONLY THE ARITHMETIC. The words of the milestone are the workbook's to
+  say and are left alone here; changing them would break the match on the
+  next upload and the sheet would put the old wording straight back.
+*/
+app.post('/api/objectives/milestone/counting', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const id = String(body.id || '').trim();
+      if (!id) {
+        return res.status(400).json({ ok: false,
+          error: 'Which milestone?' });
+      }
+
+      const countType = String(body.countType || '').trim().toUpperCase();
+      if (['NUMBER', 'PERCENT', 'DONE'].indexOf(countType) === -1) {
+        return res.status(400).json({ ok: false,
+          error: 'Say whether it is counted as a number, a percentage, ' +
+                 'or done and not done.' });
+      }
+
+      const per = String(body.per || '').trim().toUpperCase();
+      if (['MONTH', 'PERIOD', 'QUARTER'].indexOf(per) === -1) {
+        return res.status(400).json({ ok: false,
+          error: 'Say whether the target is per month, per quarter, or ' +
+                 'for the whole period.' });
+      }
+
+      /* The same two rules the add form is held to, for the same reason. */
+      let target = Number(body.target);
+      if (countType === 'DONE') target = 1;
+      if (countType === 'PERCENT' && !target) target = 100;
+      if (!(target > 0)) {
+        return res.status(400).json({ ok: false,
+          error: 'That target is not a number.' });
+      }
+
+      const was = await db.query(
+        'SELECT count_type, target, per FROM obj_plan WHERE milestone_id = $1',
+        [id]);
+      if (!was.length) {
+        return res.status(404).json({ ok: false,
+          error: 'There is no milestone with the id ' + id + '.' });
+      }
+
+      await db.query(
+        'UPDATE obj_plan SET count_type = $2, target = $3, per = $4 ' +
+        'WHERE milestone_id = $1',
+        [id, countType, target, per]);
+
+      res.json({ ok: true, id: id,
+                 was: { countType: was[0].count_type,
+                        target: Number(was[0].target),
+                        per: was[0].per },
+                 now: { countType: countType, target: target, per: per } });
+
+    } catch (err) {
+      fail(res, err, 'could not change how that milestone is counted');
+    }
+  });
 
 app.post('/api/objectives/milestone', requireAuth, requireAdmin,
   async function (req, res) {

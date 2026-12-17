@@ -341,7 +341,10 @@ async function checkDatabase() {
     'account.leave_manage': 'db\\29-leave-manage.sql',
     'knowledge_file.preview_bytes': 'db\\30-knowledge-preview.sql',
     'obj_task.owner_mg': 'db\\31-objective-roles.sql',
-    'obj_log.owner_id': 'db\\31-objective-roles.sql'
+    'obj_log.owner_id': 'db\\31-objective-roles.sql',
+    'obj_plan.tracked_by': 'db\\32-objective-track.sql',
+    'obj_plan.source_note': 'db\\32-objective-track.sql',
+    'obj_plan.details': 'db\\32-objective-track.sql'
   };
   const have = (await db.query(
     `SELECT table_name FROM information_schema.tables

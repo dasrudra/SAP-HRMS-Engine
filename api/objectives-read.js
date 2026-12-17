@@ -28,7 +28,8 @@ const db = require('./db');
 async function readObjPlan() {
   const rows = await db.query(`
     SELECT milestone_id, row_id, category, weight, objective, milestone,
-           expected_outcome, count_type, target, per, owner, auto_source
+           expected_outcome, count_type, target, per, owner, auto_source,
+           details, tracked_by, source_note
       FROM obj_plan
      ORDER BY milestone_id`);
 
@@ -70,6 +71,16 @@ async function readObjPlan() {
       objective: r.objective || '',
       milestone: r.milestone || '',
       outcome: r.expected_outcome || '',
+      /*
+        What the workbook says about the milestone, as opposed to what the
+        scorer does with it. `details` is the Objective details column;
+        trackedBy and source are the tracking sheet's two columns - what
+        has to be produced, and where the evidence comes from. Shown on the
+        screen; read by nothing that counts.
+      */
+      details: r.details || '',
+      trackedBy: r.tracked_by || '',
+      source: r.source_note || '',
       // countType, per and auto are read by objMilestoneScore and
       // objPlanMonthState under exactly these names.
       countType: r.count_type || '',

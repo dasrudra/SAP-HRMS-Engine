@@ -1,0 +1,154 @@
+/**
+ * objective-everyone.js - everybody's unique roles, person by person.
+ * ===========================================================================
+ *
+ * The Unique Roles screen shows one person their own roles, and nobody
+ * else's. That is the point of it. But somebody has to be able to see
+ * whether the department is keeping up, and that is this: one row per
+ * person, with how many roles they hold and how many of their squares are
+ * ticked. Admins and the master account only.
+ *
+ * IT COUNTS THE SAME THING THE DEPARTMENT CARD COUNTS, FROM THE SAME ROWS.
+ *
+ * Both are handed the expanded pair list and the pair-keyed log, and both
+ * score each pair with objTaskState - the function proved line for line
+ * against src/Objective.gs. Totalling this table has to give the figure on
+ * the card above it, or one of the two is lying and there is no way to
+ * tell which. The test asserts exactly that.
+ *
+ * WHY IT TAKES A LOG RATHER THAN READING ONE. readObjLog answers as the
+ * person who asked, laying their own squares over the shared keys. This
+ * must not be answered as anybody: it is about everybody. So the caller
+ * passes the pair keying, which belongs to nobody, and this reads that.
+ */
+
+const obj = require('./objectives');
+
+
+/**
+ * One row per person named on a unique role.
+ *
+ *   tasks   the expanded pair list - expandByOwner(tasks, owners)
+ *   byKey   the pair keying - readObjLog().pairByKey
+ *   periods every month of the objective period
+ *   now     today, which decides how much of the period has happened
+ *
+ * Returns rows sorted by who is furthest behind, because that is the
+ * question the table is opened to answer. A person with no roles is not
+ * in it at all - they are not behind, they are not involved.
+ */
+function tally(tasks, byKey, periods, now) {
+  /*
+    EVERY MONTH UP TO THIS ONE, AND NOT UP TO THE MONTH ON SCREEN.
+
+    objProgressAll computes the card above this table over exactly this
+    span - `periods.filter(p <= current)` - and the two have to agree or
+    there is no way to tell from the screen which of them is wrong. An
+    earlier version of this counted up to the month being looked at, so
+    paging back to October to record something made every figure in the
+    table shrink while the card above it stayed put.
+
+    It is also the honest reading on its own terms: who is behind is a
+    question about now, not about whichever month somebody is typing into.
+  */
+  const current = obj.objPeriodOf(obj.objDate(now) || new Date());
+  const months = (periods || []).filter(function (p) { return p <= current; });
+
+  const by = {};
+  const order = [];
+
+  (tasks || []).forEach(function (t) {
+    /*
+      THE FOUR KPI OBJECTIVES ARE NOT ANYBODY'S UNIQUE ROLE. The KPI
+      engine scores them and nobody ticks them, so a person named on one
+      would show as permanently behind on work they cannot do.
+    */
+    if (t.kpi) return;
+
+    const who = t.ownerId || '';
+    if (!who) return;          /* nobody named on it: not one person's work */
+
+    if (!by[who]) {
+      by[who] = { id: who, name: '', roles: 0, slots: 0, done: 0,
+                  due: 0, onTime: 0, missed: 0, late: 0 };
+      order.push(who);
+    }
+    const p = by[who];
+    p.roles++;
+
+    months.forEach(function (period) {
+      const e = byKey[obj.objLogKey(period, obj.OBJ_KIND_TASK, t.id)];
+      const st = obj.objTaskState(t, e ? e.marks : '', period, now,
+                                  e ? e.markedAt : {});
+      p.slots += st.slots;
+      p.due += st.elapsed;
+      /*
+        marked, NOT done. A monthly objective has one square and it is not
+        elapsed until the month is over, so `done` reads zero all month
+        over a square that is plainly ticked. `done` is kept separately as
+        onTime, which is the question "was it ticked before its month ran
+        out" and the only one `due` is a fair denominator for.
+      */
+      p.done += st.marked;
+      p.onTime += st.done;
+      p.missed += st.missed;
+      p.late += st.late;
+    });
+  });
+
+  const rows = order.map(function (id) {
+    const p = by[id];
+    p.pct = p.slots ? Math.round((p.done / p.slots) * 100) : 0;
+    /* Squares whose month has not arrived yet - nobody is late for these. */
+    p.ahead = Math.max(0, p.slots - p.due);
+    /* Elapsed, and nobody said either way. */
+    p.silent = Math.max(0, p.due - p.onTime - p.missed);
+    return p;
+  });
+
+  rows.sort(function (a, b) {
+    if (a.pct !== b.pct) return a.pct - b.pct;
+    if (a.roles !== b.roles) return b.roles - a.roles;
+    return a.id < b.id ? -1 : 1;
+  });
+
+  return rows;
+}
+
+
+/**
+ * The same figures for the department as a whole.
+ *
+ * Added up from the rows rather than computed again, so the total and the
+ * table cannot disagree. A second walk over the same tasks would be a
+ * second chance to filter them differently.
+ */
+function total(rows) {
+  const sum = { people: (rows || []).length, roles: 0, slots: 0, done: 0,
+                due: 0, onTime: 0, missed: 0, late: 0, ahead: 0, silent: 0 };
+  (rows || []).forEach(function (p) {
+    ['roles', 'slots', 'done', 'due', 'onTime', 'missed', 'late', 'ahead',
+     'silent'].forEach(function (k) { sum[k] += p[k]; });
+  });
+  sum.pct = sum.slots ? Math.round((sum.done / sum.slots) * 100) : 0;
+  return sum;
+}
+
+
+/**
+ * Put the directory's names on the rows.
+ *
+ * A row whose id is not in the directory keeps an empty name and is still
+ * returned. Somebody who has left still holds the roles nobody has taken
+ * over, and dropping them would make that invisible - which is the one
+ * thing this table exists to prevent.
+ */
+function named(rows, roster) {
+  const name = {};
+  (roster || []).forEach(function (r) { name[r.employee_id] = r.full_name; });
+  (rows || []).forEach(function (p) { p.name = name[p.id] || ''; });
+  return rows;
+}
+
+
+module.exports = { tally, total, named };

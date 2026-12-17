@@ -112,10 +112,181 @@ function settle(p, notPeople) {
 }
 
 
+/*
+  Every column of obj_plan the SMART sheet has anything to say about.
+  count_type, target, per, auto_source and owner are NOT here: see below.
+*/
+const PLAN_COLUMNS =
+  'milestone_id, row_id, category, weight, objective, milestone, ' +
+  'expected_outcome, count_type, target, per, owner, auto_source, ' +
+  'details, tracked_by, source_note';
+
+
+/**
+ * How a milestone new to the system should be counted, read off its words.
+ *
+ * ONLY EVER APPLIED TO A MILESTONE BEING ADDED. One already on record
+ * keeps the count type, target and per it has, whatever the sheet says,
+ * because the sheet has no column for any of them - there is nothing to
+ * disagree with, and overwriting them from prose would quietly change
+ * every percentage on the dashboard.
+ *
+ * It is a reading of English, so it is shown on screen for every new
+ * milestone before anything is written, and it can be corrected afterwards.
+ */
+function score(text, source) {
+  const t = String(text || '');
+  const src = String(source || '');
+
+  let countType = 'NUMBER';
+  let target = 1;
+  let auto = '';
+
+  /*
+    A SOURCE THAT NAMES A NUMBER OF OBJECTIVES IS THE ONE THING HERE THAT
+    IS NOT A GUESS. "96 Objective" against the first Operation milestone
+    says in as many words that it is counted off the Unique Roles sheet,
+    which is what auto_source UNIQUE_ROLES does and the only auto source
+    the scorer has.
+
+    "Selected Unique role" deliberately does NOT match. UNIQUE_ROLES counts
+    every objective on the sheet; that milestone is about a chosen few, and
+    scoring it off all ninety-six would read as done when it is not.
+  */
+  const objs = src.match(/\b(\d+)\s+objectives?\b/i);
+  if (objs) {
+    auto = 'UNIQUE_ROLES';
+    target = Number(objs[1]);
+  } else {
+    /*
+      A PERCENTAGE ANYWHERE IN THE SENTENCE, not only 100. "achieve at
+      least 90% closure of inter-departmental action items" read as a
+      count gives a target of ninety separate things to do, which is not
+      the milestone and is not reachable.
+    */
+    const pc = t.match(/(\d+(?:\.\d+)?)\s*%/);
+    if (pc) {
+      countType = 'PERCENT';
+      target = Number(pc[1]);
+    } else {
+      const m = t.match(/\bat least\s+(\d+)\b/i) ||
+                t.match(/\b(?:conduct|complete|achieve|deliver|hold)\s+(\d+)\b/i) ||
+                t.match(/\b(\d+)\s+(?:rca|document|session|meeting|review|initiative|report)/i);
+      if (m) target = Number(m[1]);
+    }
+  }
+
+  /*
+    MONTHLY WINS OVER THE DATE RANGE WHERE BOTH ARE PRESENT. "Complete one
+    team initiative each month from October 2026 to March 2027" names the
+    period it runs over and is still one a month; reading it as one for the
+    whole six months would score six times too generously.
+  */
+  let per = 'MONTH';
+  if (/\b(?:every|each|per)\s+month\b|\bmonthly\b/i.test(t)) per = 'MONTH';
+  else if (/\bquarter|\b(?:every|per|\/)\s*3\s*month/i.test(t)) per = 'QUARTER';
+  else if (/\b\d\s*month\b|\boct-?\s*26\b|\bto\s+march\s+2027\b|\bperiod\b/i
+             .test(t)) per = 'PERIOD';
+
+  return { countType: countType, target: target, per: per, auto: auto };
+}
+
+
+/**
+ * The next milestone id, and the row a category is filed under.
+ *
+ * The ids are OBJ-001 upward, which is what the Add milestone form mints,
+ * so the two ways of adding one cannot collide.
+ */
+function nextIds(stored, added, lineRow) {
+  let high = 0;
+  let rowHigh = 0;
+  (stored || []).forEach(function (s) {
+    const n = Number(String(s.milestone_id).replace(/\D+/g, ''));
+    if (n > high) high = n;
+    const r = Number(String(s.row_id || '').replace(/\D+/g, ''));
+    if (r > rowHigh) rowHigh = r;
+  });
+
+  const pad = function (n, w) {
+    let out = String(n);
+    while (out.length < w) out = '0' + out;
+    return out;
+  };
+
+  /*
+    ONE ROW OF THE SHEET IS ONE ROW OF THE PLAN, keyed on the line it came
+    from and not on its category - see compareSmart for why that
+    distinction is the difference between a plan that adds up to a hundred
+    and one that adds up to eighty-five.
+
+    A line with a milestone already on record joins that row. A line that
+    is new throughout gets a new row, once, however many milestones are
+    on it.
+  */
+  const rowOf = Object.assign({}, lineRow || {});
+
+  return (added || []).map(function (a) {
+    const line = String(a.line);
+    if (!rowOf[line]) { rowHigh++; rowOf[line] = 'OBJ-R' + pad(rowHigh, 2); }
+    high++;
+    return Object.assign({}, a, score(a.text, a.source),
+      { id: 'OBJ-' + pad(high, 3), rowId: rowOf[line] });
+  });
+}
+
+
+/**
+ * What the SMART half of the workbook would change. Writes nothing.
+ * Returns null when the workbook has no SMART sheet in it.
+ */
+async function smartLook(smartText, trackText) {
+  if (!smartText) return null;
+
+  const parsed = book.parseSmart(smartText);
+  if (!parsed.ok) return { ok: false, error: parsed.error };
+
+  let track = { placed: {}, unplaced: [] };
+  if (trackText) {
+    const t = book.parseTrack(trackText);
+    if (t.ok) track = book.trackOver(t, parsed);
+  }
+
+  const stored = await db.query(
+    'SELECT ' + PLAN_COLUMNS + ' FROM obj_plan ORDER BY milestone_id');
+  const diff = book.compareSmart(parsed, stored, track.placed);
+
+  return {
+    ok: true,
+    read: parsed.rows.length,
+    problems: parsed.problems,
+    counts: { added: diff.added.length, changed: diff.changed.length,
+              kept: diff.kept.length, same: diff.same },
+    added: nextIds(stored, diff.added, diff.lineRow),
+    changed: diff.changed,
+    kept: diff.kept,
+    track: { placed: Object.keys(track.placed).length,
+             unplaced: track.unplaced }
+  };
+}
+
+
 /**
  * What this workbook would change. Writes nothing.
+ *
+ * `sheets` is { roles, smart, track }; a bare string is the roles sheet,
+ * which is what the page sent before the SMART sheet was read as well.
  */
-async function look(text) {
+async function look(sheets) {
+  const given = typeof sheets === 'string' ? { roles: sheets } : (sheets || {});
+  const text = given.roles;
+  const smart = await smartLook(given.smart, given.track);
+  if (!text) {
+    if (smart && smart.ok) return { ok: true, rolesOnly: false, smart: smart };
+    if (smart) return smart;
+    return { ok: false,
+      error: 'There is no sheet in that workbook this can read.' };
+  }
   const parsed = book.parseRoles(text);
   if (!parsed.ok) return { ok: false, error: parsed.error };
 
@@ -139,7 +310,8 @@ async function look(text) {
     added: diff.added,
     changed: diff.changed,
     removed: diff.removed,
-    names: names
+    names: names,
+    smart: smart
   };
 }
 
@@ -164,14 +336,29 @@ async function look(text) {
  * accidental upload unrecoverable, which is the one outcome worth ruling
  * out completely.
  */
-async function adopt(text, who, expect) {
-  const now = await look(text);
+async function adopt(sheets, who, expect) {
+  const given = typeof sheets === 'string' ? { roles: sheets } : (sheets || {});
+  const now = await look(given);
   if (!now.ok) return now;
 
   const want = expect || {};
-  const same = ['added', 'changed', 'removed'].every(function (k) {
-    return want[k] === undefined || Number(want[k]) === now.counts[k];
-  });
+  const same = now.counts === undefined ||
+    ['added', 'changed', 'removed'].every(function (k) {
+      return want[k] === undefined || Number(want[k]) === now.counts[k];
+    });
+
+  /*
+    AND THE SMART HALF IS CHECKED THE SAME WAY, for the same reason: the
+    page may have been open since yesterday. A milestone added by hand in
+    between would change what "4 new" means, and nothing on screen would
+    say so.
+  */
+  const wantSmart = want.smart || {};
+  const haveSmart = (now.smart && now.smart.ok) ? now.smart.counts : null;
+  const sameSmart = !haveSmart ||
+    ['added', 'changed'].every(function (k) {
+      return wantSmart[k] === undefined || Number(wantSmart[k]) === haveSmart[k];
+    });
 
   /*
     AND WHICH ONES GO, NOT ONLY HOW MANY.
@@ -192,7 +379,7 @@ async function adopt(text, who, expect) {
      want.removedIds.slice().sort().join(',') ===
        now.removed.map(function (r) { return r.id; }).sort().join(','));
 
-  if (!same || !sameOnes) {
+  if (!same || !sameOnes || !sameSmart) {
     return { ok: false, stale: true,
       error: 'The objectives have changed since you looked at that file. ' +
              'Nothing was written. Choose the file again to see what it ' +
@@ -201,11 +388,28 @@ async function adopt(text, who, expect) {
       removed: now.removed };
   }
 
-  const parsed = book.parseRoles(text);
+  const text = given.roles;
+  const parsed = text ? book.parseRoles(text) : { rows: [] };
   const rows = parsed.rows;
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
+
+    await writeSmart(client, now.smart);
+
+    /*
+      A workbook with a SMART sheet and no Unique Roles sheet in it is a
+      legitimate thing to upload, and there is nothing after this for it
+      to do. `finally` releases the client; releasing it here as well
+      throws on the second call and loses the reply to a write that has
+      already been committed.
+    */
+    if (!rows.length) {
+      await client.query('COMMIT');
+      return { ok: true, counts: now.counts, written: 0, removed: [],
+               owners: 0, problems: now.problems, names: now.names,
+               smart: now.smart, by: who && who.id ? who.id : '' };
+    }
 
     /*
       ONE STATEMENT FOR ALL OF THEM, added AND changed TOGETHER.
@@ -273,7 +477,59 @@ async function adopt(text, who, expect) {
   return { ok: true, counts: now.counts, written: rows.length,
            removed: now.removed, owners: built,
            problems: now.problems, names: now.names,
+           smart: now.smart,
            by: who && who.id ? who.id : '' };
+}
+
+
+/**
+ * The SMART half, inside the caller's transaction.
+ *
+ * TWO STATEMENTS, NOT ONE, BECAUSE THE TWO HALVES ARE NOT THE SAME WRITE.
+ *
+ * An added milestone is a whole row, scoring and all. A changed one is a
+ * correction to the five or seven things the sheet knows about - and
+ * nothing else, which is the whole point. Doing both with one upsert
+ * would mean naming count_type, target and per in the UPDATE, and the
+ * value named would be the one derived from prose. Every percentage on
+ * the dashboard would then move, every upload, without being mentioned.
+ */
+async function writeSmart(client, smart) {
+  if (!smart || !smart.ok) return;
+
+  for (let i = 0; i < smart.added.length; i++) {
+    const a = smart.added[i];
+    await client.query(
+      'INSERT INTO obj_plan (milestone_id, row_id, category, weight, ' +
+      'objective, milestone, expected_outcome, count_type, target, per, ' +
+      'owner, auto_source, details, tracked_by, source_note) ' +
+      'VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ' +
+      'ON CONFLICT (milestone_id) DO NOTHING',
+      [a.id, a.rowId, a.category, a.weight === '' ? null : Number(a.weight),
+       a.objective || '', a.text, a.outcome || '',
+       a.countType, a.target, a.per, '', a.auto || '',
+       a.details || '', a.trackedBy || '', a.source || '']);
+  }
+
+  for (let i = 0; i < smart.changed.length; i++) {
+    const c = smart.changed[i];
+    const col = { category: 'category', objective: 'objective',
+                  details: 'details', weight: 'weight',
+                  outcome: 'expected_outcome', trackedBy: 'tracked_by',
+                  source: 'source_note' };
+    const sets = [];
+    const vals = [c.id];
+    c.fields.forEach(function (f) {
+      if (!col[f.field]) return;
+      vals.push(f.field === 'weight' ? (f.to === '' ? null : Number(f.to))
+                                     : f.to);
+      sets.push(col[f.field] + ' = $' + vals.length);
+    });
+    if (!sets.length) continue;
+    await client.query(
+      'UPDATE obj_plan SET ' + sets.join(', ') + ' WHERE milestone_id = $1',
+      vals);
+  }
 }
 
 
@@ -387,5 +643,7 @@ async function nameList() {
 }
 
 
-module.exports = { COLUMNS, values, namesInSheet, confirmedNames, settle,
+module.exports = { COLUMNS, PLAN_COLUMNS, score, nextIds, smartLook,
+                   writeSmart,
+                   values, namesInSheet, confirmedNames, settle,
                    look, adopt, nameIs, confirmMany, nameList };
