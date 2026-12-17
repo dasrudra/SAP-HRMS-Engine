@@ -3739,6 +3739,40 @@ async function main() {
         guessed.length === 1 && guessed[0].employee_id === NM[2],
         JSON.stringify(guessed));
 
+  /*
+    AND NAMING SOMEBODY LEAVES THE SHEET ON THE CARD.
+
+    Placing a name re-asks the server to look, and that round trip is
+    where the body was being wrapped a second time. The write itself
+    succeeds, so "pressing it places them" passes either way - what
+    breaks is the card, which answers with the headings error instead of
+    redrawing. The mutation WAS caught, by two assertions further down
+    tripping over a card that was no longer there and by the network
+    guard; nothing said what had actually happened. This does.
+  */
+  const afterName = await p.evaluate(function () {
+    const out = document.getElementById('objBookOut');
+    return (out ? out.textContent : '').replace(/\s+/g, ' ').trim();
+  });
+  check('  and the card still shows the sheet afterwards',
+        /objectives read/.test(afterName) &&
+        !/Unique Roles headings/.test(afterName),
+        afterName.slice(0, 160) || '(empty)');
+
+  /*
+    AND NOTHING HERE TOUCHED THE RECORD.
+
+    This block's sheet has three rows, so the preview honestly reports
+    ninety-odd objectives to remove - which is right, and harmless while
+    nothing presses Adopt. It is one careless edit from being very far
+    from harmless, so the count is checked rather than assumed.
+  */
+  const tasksAfterNames = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_task'))[0].n;
+  check('  and the record still has every objective it started with',
+        tasksAfterNames === prtKept,
+        prtKept + ' before, ' + tasksAfterNames + ' now');
+
   await wipeNames();
   const namesLeft = (await db.query(
     'SELECT count(*)::int AS n FROM obj_person WHERE short_name = ANY($1)',

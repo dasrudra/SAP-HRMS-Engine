@@ -824,7 +824,46 @@ chk('  a changed row is not also counted as unchanged',
   const screen = async function (id, role) {
     const r = await fetch(B + '/api/objectives?period=' + PERIOD,
                           { headers: asMe(id, role) });
-    return r.json();
+    let body = null;
+    try { body = await r.json(); } catch (e) { body = null; }
+    /*
+      SAY WHAT THE SERVER SAID.
+
+      Read straight through, a refusal reaches the first assertion below
+      as `page.tasks` undefined, and the whole run ends with
+
+          TypeError: Cannot read properties of undefined (reading 'list')
+          at shown (objective-test.js:839:24)
+
+      which is a sentence about THIS file, pointing at a line that is
+      doing nothing wrong, with no count and no clue. The thing that
+      actually went wrong is in the server's log, and nobody reading
+      that stack would know to look there.
+
+      It cost a round the first time it happened and another the second,
+      both chasing the wrong file. The door says it out loud now: the
+      status, the account, the server's own words, and - when the
+      server knows which migration is missing - the file to run.
+    */
+    if (!body || !body.tasks) {
+      const said = body
+        ? (body.error || JSON.stringify(body).slice(0, 300))
+        : '(the reply was not JSON at all)';
+      throw new Error(
+        '\n\n  /api/objectives answered ' + r.status + ' for ' + id +
+        ', with no objectives in it.\n' +
+        '  The server said: ' + said + '\n' +
+        /*
+          server.js folds the set-up sentence into `error` already, so
+          printing `setup` as well says the same thing twice. Only added
+          when it is not there, for a route that answers without it.
+        */
+        (body && body.setup && said.indexOf(body.setup) === -1
+          ? '  ' + body.setup + '\n' : '') +
+        '  Nothing below this can run. The stack behind it is in the\n' +
+        "  server's own log:   Get-Content eas.log -Tail 40\n");
+    }
+    return body;
   };
   const tick = async function (id, objective, slot, role) {
     const r = await fetch(B + '/api/objectives/tick-task', {
