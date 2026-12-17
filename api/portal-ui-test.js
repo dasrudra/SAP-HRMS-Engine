@@ -3430,6 +3430,71 @@ async function main() {
         afterGrid === 0, afterGrid + ' row(s)');
 
   /*
+    A SHORTER ROLES SHEET, AND THE MILESTONE STILL COUNTING THE OLD
+    NUMBER.
+
+    One SMART milestone is scored by how many unique roles there are.
+    Shorten the sheet and it keeps asking for the old figure, so a
+    department that has finished all of them reads as short of target -
+    on a dashboard, with nothing saying why.
+
+    SAFE TO DRIVE WITH A NEARLY EMPTY SHEET because this is a look: it
+    writes nothing, and the assertion below checks that it wrote nothing.
+  */
+  await p.evaluate(function () {
+    const head = ['Objective ID', 'Closing Objectives', 'Objective name',
+                  'Group', 'Area', 'KPI', 'Frequency', 'Responsible Person',
+                  'Responsible Person [MG]'].join('\t');
+    const row = ['PRT-001', '', 'Prt shortened role', 'FI', 'RMG', 'No',
+                 'Monthly', 'Utpal Biswas', ''].join('\t');
+    const file = new File([head + '\n' + row], 'roles.tsv',
+                          { type: 'text/tab-separated-values' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById('objFile');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await p.waitForTimeout(1800);
+
+  const warn = await p.evaluate(function () {
+    const n = document.querySelector('#objBookOut .obj-book-warn');
+    return n ? n.textContent.replace(/\s+/g, ' ').trim() : '';
+  });
+  check('A SHORTER SHEET WARNS THAT A MILESTONE COUNTS THE OLD NUMBER',
+        /counted by how many unique roles/.test(warn) &&
+        /\b1\b/.test(warn), warn.slice(0, 200) || '(no warning)');
+  check('  and it says which milestone, and what to press',
+        /OBJ-\d+/.test(warn) && /How it is counted/.test(warn),
+        warn.slice(0, 200) || '(no warning)');
+
+  /*
+    AND IT IS AMBER, NOT RED. Nothing has gone wrong and nothing is being
+    refused - it is a consequence of what is about to happen. A red box
+    on a preview reads as a refusal and stops people adopting a sheet
+    that is perfectly fine.
+  */
+  const warnColour = await p.evaluate(function () {
+    const n = document.querySelector('#objBookOut .obj-book-warn');
+    if (!n) return '';
+    return getComputedStyle(n).backgroundColor;
+  });
+  const wc = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(warnColour);
+  check('  and it is amber rather than red',
+        Boolean(wc) && Number(wc[1]) > 240 && Number(wc[2]) > 230 &&
+        Number(wc[3]) < 240 && Number(wc[1]) - Number(wc[3]) > 8,
+        warnColour || '(no box)');
+
+  const prtAdded = (await db.query(
+    "SELECT count(*)::int AS n FROM obj_task WHERE objective_id = " +
+    "'PRT-001'"))[0].n;
+  const prtKept = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_task'))[0].n;
+  check('  and the sheet that triggered it wrote nothing and removed nothing',
+        prtAdded === 0 && prtKept > 1,
+        prtAdded + ' added, ' + prtKept + ' objectives still on record');
+
+  /*
     AND NOTHING ON RECORD IS PROPOSED FOR REMOVAL. A SMART sheet has no
     id column, so a reworded milestone looks exactly like a deleted one -
     the card has to say "left alone" where the roles half says "removed".

@@ -47,6 +47,7 @@ const preview = require('./preview');
 const { execFileSync } = require('child_process');
 
 const db = require('./db');
+const migrations = require('./migrations');
 const backup = require('./backup');
 const vendor = require('./vendor');
 
@@ -315,37 +316,16 @@ async function checkDatabase() {
     Everything from 21 onwards is here now, and anything added after
     this belongs here on the same day it is written.
   */
-  const needed = {
-    'chat_image': 'db\\21-chat-image.sql',
-    'app_setting': 'db\\22-settings.sql',
-    'team_photo': 'db\\23-team-photo.sql',
-    'leave_tx': 'db\\25-leave.sql',
-    'knowledge_file': 'db\\26-knowledge-file.sql',
-    'leave_file': 'db\\27-leave-file.sql',
-    'obj_person': 'db\\31-objective-roles.sql',
-    'obj_task_owner': 'db\\31-objective-roles.sql'
-  };
-
   /*
-    AND THE COLUMNS THAT ARRIVED WITHOUT A TABLE OF THEIR OWN, which a
-    table check cannot see at all. 24, 28 and 29 add columns to tables
-    that already existed, so skipping one of those files leaves a
-    database that looks complete and fails at the one feature it
-    carries.
+    WHAT THE DATABASE MUST HOLD, from migrations.js - the same list the
+    server reads at startup and the same one fail() blames when a screen
+    will not load. It used to be written out twice, which is exactly how
+    32-objective-track.sql came to be missing from this copy: a list
+    nobody else reads is a list nobody notices is stale.
   */
-  const neededColumns = {
-    'learn.added_by': 'db\\24-learn-added.sql',
-    'account.leave_access': 'db\\25-leave.sql',
-    'leave_tx.file_id': 'db\\27-leave-file.sql',
-    'leave_tx.undone_at': 'db\\28-leave-undo.sql',
-    'account.leave_manage': 'db\\29-leave-manage.sql',
-    'knowledge_file.preview_bytes': 'db\\30-knowledge-preview.sql',
-    'obj_task.owner_mg': 'db\\31-objective-roles.sql',
-    'obj_log.owner_id': 'db\\31-objective-roles.sql',
-    'obj_plan.tracked_by': 'db\\32-objective-track.sql',
-    'obj_plan.source_note': 'db\\32-objective-track.sql',
-    'obj_plan.details': 'db\\32-objective-track.sql'
-  };
+  const needed = migrations.needed;
+  const neededColumns = migrations.neededColumns;
+
   const have = (await db.query(
     `SELECT table_name FROM information_schema.tables
       WHERE table_schema = 'public'`)).map(function (r) { return r.table_name; });

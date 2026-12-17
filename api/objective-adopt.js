@@ -301,6 +301,32 @@ async function look(sheets) {
     roles.propose(namesInSheet(parsed.rows), roster, known.rows),
     known.notPeople);
 
+  /*
+    AND WHETHER A MILESTONE IS STILL COUNTING TO THE OLD NUMBER.
+
+    One SMART milestone is scored UNIQUE_ROLES: its target is how many
+    unique roles the department has, and it was read off the tracking
+    sheet's "96 objectives" when the milestone was first added. Shorten
+    the roles sheet to sixty and that milestone keeps asking for
+    ninety-six - so a department that has done all sixty reads 62%, on a
+    dashboard, with nothing anywhere saying why.
+
+    IT IS NOT CHANGED HERE. An upload never touches how a milestone
+    already on record is counted - that rule is what makes it safe to
+    upload a corrected sheet at all. It is reported, and the card's own
+    "How it is counted" button changes it in one press.
+  */
+  const after = stored.length + diff.added.length - diff.removed.length;
+  const auto = await db.query(
+    "SELECT milestone_id, target, milestone FROM obj_plan " +
+    "WHERE auto_source = 'UNIQUE_ROLES' ORDER BY milestone_id");
+  const retarget = auto
+    .filter(function (m) { return Number(m.target) !== after; })
+    .map(function (m) {
+      return { id: m.milestone_id, was: Number(m.target), now: after,
+               text: m.milestone };
+    });
+
   return {
     ok: true,
     read: parsed.rows.length,
@@ -311,6 +337,7 @@ async function look(sheets) {
     changed: diff.changed,
     removed: diff.removed,
     names: names,
+    retarget: retarget,
     smart: smart
   };
 }

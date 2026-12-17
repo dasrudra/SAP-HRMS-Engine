@@ -756,11 +756,17 @@ async function main() {
     a migration that backfills rows or rewrites a view has nothing for a
     schema check to look for.
   */
+  const listSrc = fs.readFileSync(
+    path.join(__dirname, 'migrations.js'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n').filter(function (l) { return !/^\s*\/\//.test(l); })
+    .join('\n');
+
   const unmentioned = migrations.filter(function (f) {
     const sql = fs.readFileSync(path.join(dbDir, f), 'utf8');
     const makes = /CREATE TABLE/i.test(sql) || /ADD COLUMN/i.test(sql);
     if (!makes) return false;
-    return checkSrc.indexOf(f) === -1;
+    return listSrc.indexOf(f) === -1;
   });
 
   /*
@@ -861,12 +867,118 @@ async function main() {
         absent.length ? absent.slice(0, 5).join('   ')
                       : Object.keys(required).length + ' module(s) checked');
 
-  check('EVERY MIGRATION THAT ADDS SOMETHING IS NAMED IN deploy-check.js',
+  /*
+    ---------------------------------------------------------------------
+     A MIGRATION NOBODY RAN HAS TO SAY SO ITSELF
+    ---------------------------------------------------------------------
+
+    The database connects, answers, and looks entirely healthy; then one
+    screen says "could not read the objectives", which is true, useless,
+    and reads exactly like a bug in the code. The reason - `column
+    "details" does not exist` - goes to eas.log, where nobody is looking.
+
+    That has cost this project two long hunts. These are the three places
+    that now have to name the file instead.
+  */
+  const mig = require('./migrations');
+
+  const noCol = { code: '42703',
+                  message: 'column "details" does not exist' };
+  const noTab = { code: '42P01',
+                  message: 'relation "knowledge_file" does not exist' };
+
+  check('A MISSING COLUMN IS BLAMED ON THE FILE THAT WOULD HAVE MADE IT',
+        mig.fileFor(noCol) === 'db\\32-objective-track.sql',
+        mig.fileFor(noCol) || '(nothing)');
+  check('  and a missing table likewise',
+        mig.fileFor(noTab) === 'db\\26-knowledge-file.sql',
+        mig.fileFor(noTab) || '(nothing)');
+
+  /*
+    AND THE SENTENCE IS FOR THE PERSON READING IT. "column does not
+    exist" sends somebody looking for a bug in the code; the file and
+    the steps send them to pgAdmin, which is where the fix is.
+  */
+  const migSaid = mig.sentenceFor(noCol);
+  check('  and the sentence names pgAdmin and the file, not the column',
+        /pgAdmin/.test(migSaid) && /32-objective-track\.sql/.test(migSaid) &&
+        !/column/i.test(migSaid), migSaid || '(nothing)');
+
+  /*
+    AND NOTHING ELSE IS BLAMED ON A MIGRATION. An ordinary fault wearing
+    "run this SQL" is worse than the vague sentence it replaced: it sends
+    somebody to run a file that was never the problem.
+  */
+  const innocent = [
+    { code: '23505', message: 'duplicate key value violates unique ' +
+                              'constraint "obj_plan_pkey"' },
+    { code: '42703', message: 'column "no_such_thing" does not exist' },
+    { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED 127.0.0.1:5433' },
+    { message: 'Cannot read properties of undefined' },
+    /*
+      A KNOWN NAME UNDER A CODE THAT MEANS SOMETHING ELSE ENTIRELY.
+
+      This one is the reason the code is checked and not just the words.
+      "already exists" is the opposite problem, and answering it with
+      "run db\\26-knowledge-file.sql" sends somebody to run the very file
+      that made the thing - the worst possible advice, delivered
+      confidently. The quoted name alone cannot tell the two apart.
+    */
+    { code: '42P07', message: 'relation "knowledge_file" already exists' },
+    { code: '23503', message: 'insert or update on table "leave_tx" ' +
+                              'violates foreign key constraint' }
+  ];
+  const wrongly = innocent.filter(function (e) { return mig.fileFor(e); });
+  check('  and an error that is not a missing migration blames nothing',
+        wrongly.length === 0,
+        wrongly.length ? JSON.stringify(wrongly[0]) : '6 checked');
+
+  /*
+    AND A COLUMN IS MATCHED BY ITS WHOLE NAME, NOT BY A PIECE OF ONE.
+
+    Postgres says `column "owner" does not exist` and never says which
+    table it was reading, so the lookup has only the bare name to go on.
+    Matched loosely, "owner" finds owner_mg and owner_id - both from
+    migration 31, so one file comes back and the sentence tells somebody
+    to run a file that was never the problem. obj_plan really does have
+    an `owner` column, so this is an error that can actually happen.
+
+    Nothing is the right answer here. A vague sentence costs a question;
+    a confident wrong one costs an afternoon.
+  */
+  check('  and a column is matched whole, not by a piece of its name',
+        mig.fileFor({ code: '42703',
+                      message: 'column "owner" does not exist' }) === '',
+        mig.fileFor({ code: '42703',
+                      message: 'column "owner" does not exist' }) ||
+        '(nothing, which is right)');
+
+  /*
+    THE THREE READERS. A list only one file reads is a list nobody
+    notices is stale - which is exactly how 32-objective-track.sql came
+    to be missing from deploy-check's own copy of it.
+  */
+  const serverHas = /migrations\.sentenceFor\s*\(/.test(serverSrc);
+  check('server.js PUTS THAT SENTENCE ON THE SCREEN', serverHas,
+        serverHas ? 'fail() blames the file' : 'fail() does not use it');
+
+  const bootHas = /MISSING PART OF ITS SET-UP/.test(serverSrc) &&
+                  /migrations\.neededColumns/.test(serverSrc);
+  check('  and names it at startup too', bootHas,
+        bootHas ? 'the window says which file to run' : 'no startup check');
+
+  const checkReads = /require\('\.\/migrations'\)/.test(checkSrc) &&
+                     !/'learn\.added_by'/.test(checkSrc);
+  check('  and deploy-check reads the same list rather than its own copy',
+        checkReads,
+        checkReads ? 'one list' : 'deploy-check still has its own copy');
+
+  check('EVERY MIGRATION THAT ADDS SOMETHING IS NAMED IN migrations.js',
         unmentioned.length === 0,
         unmentioned.length
           ? 'not mentioned: ' + unmentioned.join(', ') +
             ' - add the table or column each one creates to `needed` or ' +
-            '`neededColumns` there'
+            '`neededColumns` in migrations.js'
           : migrations.length + ' migration(s) from 21 on, all named');
 
   /*

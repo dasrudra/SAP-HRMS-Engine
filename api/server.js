@@ -79,6 +79,7 @@ const objRead = require('./objectives-read');
 const objBook = require('./objective-adopt');
 const objWrite = require('./objectives-write');
 const objAll = require('./objective-everyone');
+const migrations = require('./migrations');
 const msgRead = require('./messenger-read');
 const msgWrite = require('./messenger-write');
 const content = require('./content');
@@ -5120,7 +5121,23 @@ function fail(res, err, sentence) {
     return res.status(400).json({ ok: false, error: err.message });
   }
   console.error('[api] ' + sentence + ':', err.message);
-  res.status(500).json({ ok: false, error: sentence });
+
+  /*
+    AND IF THE DATABASE IS SIMPLY NOT SET UP, SAY SO ON THE SCREEN.
+
+    A migration nobody ran fails here like any other error, and the
+    sentence the route passes in - "could not read the objectives" - is
+    true, useless, and reads exactly like a bug in the code. The reason
+    goes to eas.log, which nobody is looking at, in a sentence that names
+    a column and not a file.
+
+    That has cost two long hunts on this project. The screen says which
+    file to run now. See migrations.js.
+  */
+  const setup = migrations.sentenceFor(err);
+  res.status(500).json({ ok: false,
+                         error: setup ? sentence + '. ' + setup : sentence,
+                         setup: setup || undefined });
 }
 
 
@@ -5282,6 +5299,61 @@ const HOST = process.env.HOST || '0.0.0.0';
     console.error('  may not be the one that was edited.');
     console.error('');
   }
+})();
+
+
+/*
+  AND WHETHER THE DATABASE HAS EVERYTHING THE CODE EXPECTS.
+
+  Same idea as the wiring check above, one layer down. A migration nobody
+  ran leaves a database that connects, answers, and looks entirely
+  healthy - until one screen fails with a sentence that explains nothing.
+  The window that started the server is the right place to say so,
+  because that is where somebody is standing when they start it.
+
+  It does not stop the server. Every other screen works, and refusing to
+  start would take a working system away over one file. See migrations.js
+  for the list, which deploy-check.js reads too.
+*/
+(async function () {
+  let have, cols;
+  try {
+    have = (await db.query(
+      "SELECT table_name FROM information_schema.tables " +
+      "WHERE table_schema = 'public'")).map(function (r) {
+        return r.table_name; });
+    cols = (await db.query(
+      "SELECT table_name || '.' || column_name AS c " +
+      "FROM information_schema.columns WHERE table_schema = 'public'"))
+      .map(function (r) { return r.c; });
+  } catch (e) {
+    // No database to ask. That has its own, louder failure elsewhere.
+    return;
+  }
+
+  const files = [];
+  const add = function (f) { if (files.indexOf(f) === -1) files.push(f); };
+  Object.keys(migrations.needed).forEach(function (t) {
+    if (have.indexOf(t) === -1) add(migrations.needed[t]);
+  });
+  Object.keys(migrations.neededColumns).forEach(function (c) {
+    if (cols.indexOf(c) === -1) add(migrations.neededColumns[c]);
+  });
+  if (!files.length) return;
+
+  console.error('');
+  console.error('  ========================================================');
+  console.error('   THE DATABASE IS MISSING PART OF ITS SET-UP');
+  console.error('  ========================================================');
+  console.error('');
+  console.error('  Some screens will say they could not load until these');
+  console.error('  have been run. In pgAdmin, signed in as postgres:');
+  console.error('  Query Tool, Open File, pick each one, F5 after each.');
+  console.error('');
+  files.sort().forEach(function (f) { console.error('      ' + f); });
+  console.error('');
+  console.error('  node deploy-check.js says the same, with more detail.');
+  console.error('');
 })();
 
 app.listen(PORT, HOST, function () {

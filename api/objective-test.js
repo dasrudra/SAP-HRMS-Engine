@@ -1301,6 +1301,91 @@ chk('  a changed row is not also counted as unchanged',
       lookA.counts.removed === 0 && noneYet[0].n === 0,
       JSON.stringify({ counts: lookA.counts, rows: noneYet[0].n }));
 
+  /*
+    ---------------------------------------------------------------------
+     A SHORTER SHEET AND THE MILESTONE STILL COUNTING THE OLD NUMBER
+    ---------------------------------------------------------------------
+
+    One SMART milestone is scored UNIQUE_ROLES: its target is how many
+    unique roles the department has, read off the tracking sheet when it
+    was first added. Shorten the roles sheet and the milestone keeps
+    asking for the old figure - so a department that has finished every
+    one of its roles reads as short of target, on a dashboard, with
+    nothing anywhere saying why.
+
+    IT IS NOT CORRECTED BY THE UPLOAD. An upload never changes how a
+    milestone already on record is counted, which is the rule that makes
+    a corrected sheet safe to upload at all. It is reported.
+  */
+  const zzPlanWas = await db.query(
+    "SELECT milestone_id, target FROM obj_plan WHERE auto_source = " +
+    "'UNIQUE_ROLES'");
+  const taskNow = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_task'))[0].n;
+  await db.query(
+    "INSERT INTO obj_plan (milestone_id, row_id, category, weight, " +
+    "objective, milestone, expected_outcome, count_type, target, per, " +
+    "owner, auto_source) VALUES ($1,'ZZR-R01','Zed',10,'Zed objective'," +
+    "'Zed every unique role','', 'NUMBER', $2, 'MONTH','','UNIQUE_ROLES')",
+    ['ZZR-900', taskNow]);
+
+  const shorter = await adopt.look(sheetA);
+  const zzOne = (shorter.retarget || []).filter(function (r) {
+    return r.id === 'ZZR-900'; })[0];
+
+  /*
+    sheetA adds four and removes none, so the department ends with four
+    more roles than the milestone was set to - which is the whole point:
+    the figure moves whether the sheet grows or shrinks, and a target
+    frozen at the old count is wrong either way.
+  */
+  chk('A MILESTONE COUNTING THE UNIQUE ROLES IS REPORTED WHEN THE ' +
+      'NUMBER MOVES',
+      Boolean(zzOne) && zzOne.was === taskNow &&
+      zzOne.now === taskNow + 4,
+      JSON.stringify(zzOne || (shorter.retarget || []).slice(0, 2)));
+
+  chk('  and looking changed none of them',
+      JSON.stringify(await db.query(
+        "SELECT milestone_id, target FROM obj_plan WHERE auto_source = " +
+        "'UNIQUE_ROLES' AND milestone_id <> 'ZZR-900'")) ===
+      JSON.stringify(zzPlanWas),
+      JSON.stringify(zzPlanWas));
+
+  /*
+    AND THE FIGURE COUNTS WHAT THE SHEET DROPS, NOT ONLY WHAT IT ADDS.
+
+    THE ONE THAT MATTERS, AND THE ONE THAT WAS NOT TESTED. A shortened
+    workbook is the whole reason this exists, and sheetA above only ever
+    grows - so taking the removals out of the arithmetic altogether
+    changed nothing it looked at and passed. A sheet with rows missing
+    is the case, so it is the case that has to be driven.
+  */
+  const trimmed = [HEAD].concat(KEEP.slice(0, Math.max(1, KEEP.length - 3)))
+    .join('\n');
+  const short = await adopt.look(trimmed);
+  const zzShort = (short.retarget || []).filter(function (r) {
+    return r.id === 'ZZR-900'; })[0];
+  chk('  and the figure counts what the sheet drops, not only what it adds',
+      Boolean(zzShort) && short.counts.removed === 3 &&
+      zzShort.now === taskNow - 3,
+      JSON.stringify({ removed: short.counts.removed,
+                       says: zzShort || null, was: taskNow }));
+
+  /*
+    AND A MILESTONE THAT STILL AGREES IS NOT MENTIONED. A preview that
+    warns about a number which is already right is a preview people stop
+    reading - and then it is no use on the day the number is wrong.
+  */
+  await db.query("UPDATE obj_plan SET target = $1 WHERE milestone_id = " +
+                 "'ZZR-900'", [taskNow + 4]);
+  const settled = await adopt.look(sheetA);
+  chk('  and one that already agrees is not mentioned at all',
+      (settled.retarget || []).filter(function (r) {
+        return r.id === 'ZZR-900'; }).length === 0,
+      JSON.stringify(settled.retarget || []));
+  await db.query("DELETE FROM obj_plan WHERE milestone_id = 'ZZR-900'");
+
   const zeb = function (list) {
     return (list || []).map(function (x) { return x.shortName; })
       .filter(function (n) { return n.indexOf('Zeb') === 0 ||

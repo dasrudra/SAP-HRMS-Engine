@@ -4803,6 +4803,21 @@
   .obj-book-bad  { color: #b42318; font-weight: 600; }
   .obj-book-note { color: var(--ob-dim); }
 
+  /*
+    A NUMBER THAT WILL READ WRONG UNLESS SOMETHING IS DONE.
+
+    Amber, not red: nothing has gone wrong and nothing is being refused.
+    It sits in the flow of the preview rather than above it, because it
+    is a consequence of what is about to happen, not a reason to stop.
+  */
+  .obj-book-warn {
+    margin-top: 12px; padding: 10px 12px; border-radius: 8px;
+    background: #fffaeb; border: 1px solid #fedf89;
+    color: #93370d; font-size: 12.5px; line-height: 1.55;
+  }
+  .obj-book-warn b { font-weight: 700; }
+  .obj-book-warn i { font-style: normal; font-weight: 650; }
+
   .obj-book-sum {
     margin-top: 16px; font-size: 13px; color: var(--ob-mid);
   }

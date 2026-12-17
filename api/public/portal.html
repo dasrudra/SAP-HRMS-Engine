@@ -7478,6 +7478,29 @@
           c.removed + '</b> to remove</li>' +
         '<li><b>' + c.same + '</b> unchanged</li>' +
         '</ul>');
+
+      /*
+        AND A MILESTONE STILL COUNTING TO THE OLD NUMBER.
+
+        One SMART milestone is scored by how many unique roles there are.
+        Shorten the sheet and it keeps asking for the old figure, so a
+        department that has done all of them reads as short of target -
+        on a dashboard, with nothing saying why.
+
+        Said here because this is the screen where the number changes.
+        An upload never alters how a milestone on record is counted, so
+        this is a sentence and not an action; the card's own "How it is
+        counted" button is one press away.
+      */
+      (look.retarget || []).forEach(function (r) {
+        bits.push('<div class="obj-book-warn">' +
+          escapeHtml(r.id) + ' is counted by how many unique roles there ' +
+          'are, and still asks for <b>' + escapeHtml(String(r.was)) +
+          '</b>. After this it would be <b>' + escapeHtml(String(r.now)) +
+          '</b>, so it would read as short of target until the number is ' +
+          'corrected with <i>How it is counted</i> on that milestone.' +
+          '</div>');
+      });
     }
 
     const show = function (title, rows, each) {
