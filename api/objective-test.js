@@ -2409,9 +2409,23 @@ chk('  a changed row is not also counted as unchanged',
       ZZE-001  Evaline and Evander, both named - two pieces of work
       ZZE-002  Evaline alone
       ZZE-003  a KPI objective, with Everly named on it
+      ZZE-004  nobody named on it at all, and ticked
 
     Everly therefore holds no unique role at all, which is the case the
     table has to leave out: she is not behind, she is not involved.
+
+    AND ZZE-004 IS HERE BECAUSE ITS ABSENCE HID A FAULT. On a database
+    where every objective has a resolved owner, the card's tick count
+    and the table's are equal whatever the code does - so the assertion
+    that they agree passed without ever being tested. On the machine
+    that keeps the record, where names are confirmed a few at a time,
+    most objectives have nobody against them, and one of them had been
+    ticked: card 2, table 1, on a system behaving exactly as it should.
+
+    A tick on work nobody is named on is real and has to be counted by
+    the department card. It cannot appear in a table of people. The two
+    differ by exactly that, and now they differ by it HERE too, on
+    every machine, instead of only on his.
   */
   await db.query(
     `INSERT INTO obj_task
@@ -2421,7 +2435,9 @@ chk('  a changed row is not also counted as unchanged',
             ('ZZE-002', 'Ev alone',      'FI', 'RMG', false, 'Monthly',
              'Evaline', ''),
             ('ZZE-003', 'Ev the KPI',    'FI', 'RMG', true,  'Monthly',
-             'Everly', '')`);
+             'Everly', ''),
+            ('ZZE-004', 'Ev nobody',     'FI', 'RMG', false, 'Monthly',
+             '', '')`);
   await db.query(
     `INSERT INTO obj_person (short_name, employee_id, confirmed_by, confirmed_at)
      VALUES ('Evaline', $1, 'objective-test', now()),
@@ -2431,6 +2447,39 @@ chk('  a changed row is not also counted as unchanged',
 
   /* Evaline ticks one of her two; Evander ticks nothing. */
   await tick(EV[0], 'ZZE-001', 0);
+
+  /*
+    AND SOMEBODY TICKS THE ONE NOBODY IS NAMED ON. Written straight in,
+    because the route refuses a tick on an objective that is not yours -
+    which is right, and is also how this state arises on a real machine:
+    the tick was made when the name was still resolved, and the roles
+    were rebuilt afterwards from a workbook that had not been confirmed.
+  */
+  await db.query(
+    "INSERT INTO obj_log (period, kind, ref_id, marks, by_name, by_id, " +
+    "at, owner_id) VALUES ($1, 'TASK', 'ZZE-004', 'Y', 'objective-test', " +
+    "$2, now(), '')",
+    [obj.objPeriodOf(new Date()), EV[0]]);
+
+  /*
+    AND A STALE SQUARE OF EVERLY'S ON THE SAME OBJECTIVE, UNTICKED.
+
+    This is how the state actually arises. Everly was named on ZZE-004
+    and ticked her own square; the workbook was imported again with her
+    name unresolved, so the objective now has nobody against it - but
+    her row is still there, carrying her employee id.
+
+    The department does not read it. An objective nobody is named on has
+    no per-person squares to show, so the screen counts only the row
+    written with no owner against it. Counting every row for that
+    objective instead read 46 ticks against a card showing 2, which is
+    how the first attempt at this went wrong.
+  */
+  await db.query(
+    "INSERT INTO obj_log (period, kind, ref_id, marks, by_name, by_id, " +
+    "at, owner_id) VALUES ($1, 'TASK', 'ZZE-004', '.', 'objective-test', " +
+    "$2, now(), $2)",
+    [obj.objPeriodOf(new Date()), EV[2]]);
 
   const evBoss = await screen(EV[0], 'MASTER');
   const evPlain = await screen(EV[1]);
@@ -2482,37 +2531,98 @@ chk('  a changed row is not also counted as unchanged',
   const evCard = evBoss.progress.tasks.overall;
 
   /*
-    EVERY TICK THE CARD COUNTS IS AGAINST SOMEBODY IN THE TABLE. Exactly,
-    with nothing to explain: a tick nobody could be shown for would be a
-    tick the table silently loses, and the figure under it would be lower
-    than the card above it for no reason a reader could see.
-  */
-  chk('EVERY TICK THE CARD COUNTS IS AGAINST SOMEBODY IN THE TABLE',
-      evT.done === evCard.ticked,
-      evT.done + ' vs ' + evCard.ticked);
-
-  /*
-    AND EVERY SQUARE, BAR THE ONES BELONGING TO NOBODY.
+    THE TABLE ADDS UP TO THE CARD, BAR WHAT BELONGS TO NOBODY.
 
     The card counts an objective nobody is named on as one piece of work;
-    the table cannot, because there is no person to put it against. So the
-    two differ by exactly those, and that is worked out here from the
-    tables themselves rather than assumed to be nil - it was nil in the
-    sandbox when this was written, which would have made an assertion of
-    plain equality pass for the wrong reason.
+    the table cannot, because there is no person to put it against. So
+    the two differ by exactly those - their squares AND their ticks - and
+    both are worked out here from the tables themselves.
+
+    THE TICK HALF OF THAT WAS ASSERTED AS PLAIN EQUALITY AND PASSED FOR
+    THE WRONG REASON. The comment on the square half already said why
+    that is a trap - "it was nil in the sandbox when this was written" -
+    and the same reasoning was not applied one assertion earlier. On a
+    machine where every objective has a resolved owner the two figures
+    are equal whatever the code does; on the machine that keeps the
+    record, where names are confirmed a few at a time and most
+    objectives have nobody against them yet, the card counted two ticks
+    and the table one, and the suite failed on a system behaving exactly
+    as it should.
   */
   const loose = await db.query(
-    'SELECT t.frequency FROM obj_task t ' +
+    'SELECT t.objective_id, t.frequency FROM obj_task t ' +
     ' LEFT JOIN obj_task_owner o ON o.objective_id = t.objective_id ' +
     ' WHERE t.kpi = false AND o.objective_id IS NULL');
   const upto = (evBoss.periods || []).filter(function (p) {
     return p <= obj.objPeriodOf(new Date()); });
+
+  /*
+    AND ONLY ITS SHARED ROW.
+
+    A log row carries the owner it was recorded for. An objective nobody
+    is named on has no per-person rows to read, so the department sees
+    only the one written with no owner against it - which is what the
+    screen shows for it, and therefore what has to be counted here.
+
+    Taking every row for that objective instead counts marks recorded
+    under a person who is no longer resolved, which the card does not
+    count either. That read 46 against a card showing 2.
+  */
+  const looseMarks = {};
+  if (loose.length) {
+    (await db.query(
+      'SELECT period, ref_id, marks, marked_at FROM obj_log ' +
+      " WHERE kind = 'TASK' AND coalesce(owner_id, '') = '' " +
+      ' AND ref_id = ANY($1) ' +
+      /*
+        Ordered so that losing the restriction above gives the same wrong
+        answer every time rather than an intermittent one. A test that
+        fails one run in three gets put down to flakiness and ignored.
+      */
+      " ORDER BY coalesce(owner_id, '')",
+      [loose.map(function (t) { return t.objective_id; })]))
+      .forEach(function (r) {
+        looseMarks[r.period + '|' + r.ref_id] = r;
+      });
+  }
+
   let looseSlots = 0;
+  let looseDone = 0;
   loose.forEach(function (t) {
     upto.forEach(function (p) {
       looseSlots += obj.objSlotCount(p, t.frequency);
+      /*
+        THROUGH THE ENGINE, not by counting Y's here. `marked` is what
+        the card counts, and a second implementation of it in a test is
+        a second thing that can be wrong - and wrong in a way that makes
+        the test agree with itself rather than with the system.
+      */
+      const e = looseMarks[p + '|' + t.objective_id];
+      looseDone += obj.objTaskState({ frequency: t.frequency },
+                                    e ? e.marks : '', p, new Date(),
+                                    e ? e.marked_at : {}).marked;
     });
   });
+
+  chk('EVERY TICK THE CARD COUNTS IS AGAINST SOMEBODY IN THE TABLE, OR ' +
+      'AGAINST NOBODY AT ALL',
+      evT.done === evCard.ticked - looseDone,
+      JSON.stringify({ table: evT.done, card: evCard.ticked,
+                       nobody: looseDone }));
+
+  /*
+    AND THERE IS ACTUALLY ONE TO ALLOW FOR.
+
+    Without this the assertion above is two equal numbers minus nought,
+    which is what it was, and it passed for a year of sandboxes without
+    once exercising the thing it is about. ZZE-004 exists to make the
+    allowance real on every machine; if it ever reads nought again, the
+    fixture has stopped reproducing the case and the assertion above has
+    gone back to proving nothing.
+  */
+  chk('  and that allowance is a real figure, not nought',
+      looseDone > 0, looseDone + ' tick(s) belong to nobody');
+
   chk('  and every square, bar the ones belonging to nobody',
       evT.slots === evCard.total - looseSlots,
       JSON.stringify({ table: evT.slots, card: evCard.total,
