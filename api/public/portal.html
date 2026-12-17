@@ -1187,47 +1187,6 @@
           </div>
         </div>
 
-        <!--
-          WHOSE ROLES SOMEBODY ELSE IS HOLDING.
-
-          Beside the workbook rather than inside it, because it is not part
-          of the sheet: the sheet says whose role it is and keeps saying so
-          while somebody stands in. Handing the roles back is deleting one
-          row here, not editing the workbook and re-uploading it.
-
-          ADMIN ONLY. This is the one control that lets one person read and
-          tick another's unique roles, so it is set by somebody with the
-          authority to set it - never claimed by the person who would gain
-          the access.
-        -->
-        <div class="obj-cover" id="objCover" hidden>
-          <div class="obj-book-head">
-            <strong>Standing in</strong>
-            <span>Who is holding an absent person's roles meanwhile</span>
-          </div>
-          <div class="obj-book-body">
-            <div class="obj-cover-add">
-              <label>
-                <span>Away</span>
-                <select id="objCoverAbsent"><option value="">Choose a person</option></select>
-              </label>
-              <label>
-                <span>Held by</span>
-                <select id="objCoverBy"><option value="">Choose a person</option></select>
-              </label>
-              <label class="obj-cover-why">
-                <span>Why</span>
-                <input id="objCoverNote" type="text" maxlength="120"
-                       placeholder="resigned, on leave, seconded...">
-              </label>
-              <button type="button" class="obj-cover-go" id="objCoverGo">
-                Hand the roles over
-              </button>
-            </div>
-            <div id="objCoverOut"></div>
-          </div>
-        </div>
-
         <div class="obj-stats tiles" id="objStats"></div>
 
         <div class="obj-listhead">
@@ -4636,16 +4595,6 @@
       bk.hidden = !(data.me && data.me.admin) || OBJ.sheet !== 'task';
     }
 
-    /*
-      AND WHO IS STANDING IN FOR WHOM, on the same side and under the
-      same rule. It is read the first time the card is shown and not on
-      every month, because a cover does not belong to a month.
-    */
-    const cv = document.getElementById('objCover');
-    if (cv) {
-      cv.hidden = !(data.me && data.me.admin) || OBJ.sheet !== 'task';
-      if (!cv.hidden) objCoverLoad();
-    }
 
     document.getElementById('objTabPlan')
       .classList.toggle('is-on', OBJ.sheet === 'plan');
@@ -6738,23 +6687,6 @@
       who reaches this code - the element simply is not there otherwise,
       and a listener on nothing is not worth a condition.
     */
-    /*
-      AND WHO IS STANDING IN FOR WHOM. Its own listener on its own
-      element: the first version put this inside the workbook's handler,
-      which draws into objBookOut, so a press on Hand back reached
-      nothing at all. Caught by driving the button rather than reading
-      the code.
-    */
-    const coverGo = document.getElementById('objCoverGo');
-    if (coverGo) coverGo.addEventListener('click', objCoverSet);
-    const coverOut = document.getElementById('objCoverOut');
-    if (coverOut) {
-      coverOut.addEventListener('click', function (e) {
-        const clr = e.target.closest('[data-cover-clear]');
-        if (clr) objCoverClear(clr.getAttribute('data-cover-clear'));
-      });
-    }
-
     const bookIn = document.getElementById('objFile');
     if (bookIn) {
       bookIn.addEventListener('change', function () {
@@ -7186,188 +7118,6 @@
         'Take this workbook as the record</button>');
 
     out.innerHTML = bits.join('');
-  }
-
-
-  /*
-    -------------------------------------------------------------------
-     WHO IS HOLDING WHOSE ROLES
-    -------------------------------------------------------------------
-
-    Loaded once when the card is first shown rather than on every month
-    change: it does not depend on the period, and a request per click of
-    the month picker would be three quarters waste.
-  */
-  const OBJCOVER = { loaded: false, busy: false, covers: [], roster: [] };
-
-  function objCoverFill() {
-    const away = document.getElementById('objCoverAbsent');
-    const by = document.getElementById('objCoverBy');
-    if (!away || !by) return;
-
-    /*
-      WHOEVER IS ALREADY BEING COVERED IS NOT OFFERED AGAIN, and neither
-      is anybody already standing in for somebody. Both are refused by
-      the server, and offering a choice that will be refused is how a
-      screen teaches somebody that it is unreliable.
-    */
-    const covered = {}, covering = {};
-    OBJCOVER.covers.forEach(function (c) {
-      covered[c.absent_id] = true;
-      covering[c.cover_id] = true;
-    });
-
-    const opt = function (p, n) {
-      return '<option value="' + escapeHtml(p.employee_id) + '">' +
-             escapeHtml(p.full_name || p.employee_id) +
-             (n ? '  (' + p.roles + (p.roles === 1 ? ' role' : ' roles') + ')' : '') +
-             (p.is_active === false ? '  - left' : '') +
-             '</option>';
-    };
-
-    away.innerHTML = '<option value="">Choose a person</option>' +
-      OBJCOVER.roster.filter(function (p) {
-        return !covered[p.employee_id] && !covering[p.employee_id] && p.roles > 0;
-      }).map(function (p) { return opt(p, true); }).join('');
-
-    by.innerHTML = '<option value="">Choose a person</option>' +
-      OBJCOVER.roster.filter(function (p) {
-        return !covered[p.employee_id] && p.is_active !== false;
-      }).map(function (p) { return opt(p, false); }).join('');
-  }
-
-  function renderObjCover() {
-    const out = document.getElementById('objCoverOut');
-    if (!out) return;
-    objCoverFill();
-
-    if (!OBJCOVER.covers.length) {
-      out.innerHTML = '<p class="obj-cover-none">Nobody is standing in for ' +
-        'anybody. Every unique role is being done by the person the ' +
-        'workbook names.</p>';
-      return;
-    }
-
-    out.innerHTML = '<ul class="obj-cover-list">' +
-      OBJCOVER.covers.map(function (c) {
-        return '<li>' +
-          '<div class="obj-cover-who">' +
-            '<b>' + escapeHtml(c.absent_name || c.absent_id) + '</b>' +
-            '<span class="obj-cover-arrow" aria-hidden="true">&rarr;</span>' +
-            '<b>' + escapeHtml(c.cover_name || c.cover_id) + '</b>' +
-          '</div>' +
-          '<div class="obj-cover-meta">' +
-            c.roles + (c.roles === 1 ? ' role' : ' roles') +
-            (c.note ? ' &#x2014; ' + escapeHtml(c.note) : '') +
-            (c.since ? ' &#x2014; since ' +
-              escapeHtml(String(c.since).slice(0, 10)) : '') +
-          '</div>' +
-          '<button type="button" class="obj-cover-back" ' +
-            'data-cover-clear="' + escapeHtml(c.absent_id) + '">' +
-            'Hand back' +
-          '</button>' +
-        '</li>';
-      }).join('') + '</ul>';
-  }
-
-  function objCoverSay(text, bad) {
-    const out = document.getElementById('objCoverOut');
-    if (!out) return;
-    const p = document.createElement('p');
-    p.className = bad ? 'obj-cover-bad' : 'obj-cover-ok';
-    p.textContent = text;
-    out.insertBefore(p, out.firstChild);
-  }
-
-  async function objCoverLoad(force) {
-    if (OBJCOVER.loaded && !force) return;
-    try {
-      const r = await get('/api/objectives/cover');
-      OBJCOVER.covers = r.covers || [];
-      OBJCOVER.roster = r.roster || [];
-      OBJCOVER.loaded = true;
-      renderObjCover();
-    } catch (e) {
-      const out = document.getElementById('objCoverOut');
-      if (out) {
-        out.innerHTML = '';
-        objCoverSay('Who is standing in for whom could not be read: ' +
-                    (e.message || e), true);
-      }
-    }
-  }
-
-  async function objCoverSet() {
-    if (OBJCOVER.busy) return;
-    const away = document.getElementById('objCoverAbsent');
-    const by = document.getElementById('objCoverBy');
-    const why = document.getElementById('objCoverNote');
-    if (!away.value || !by.value) {
-      renderObjCover();
-      objCoverSay('Choose both the person who is away and the person ' +
-                  'holding their roles.', true);
-      return;
-    }
-
-    OBJCOVER.busy = true;
-    try {
-      const r = await post('/api/objectives/cover',
-        { absent_id: away.value, cover_id: by.value, note: why.value });
-      OBJCOVER.covers = r.covers || OBJCOVER.covers;
-      renderObjCover();
-      objCoverSay(r.coverName + ' is now holding ' + r.absentName + '\u2019s ' +
-                  r.roles + (r.roles === 1 ? ' role' : ' roles') +
-                  '. They will see them on their own screen.');
-      away.value = ''; by.value = ''; why.value = '';
-      /*
-        AND THE SCREEN BEHIND IT IS RELOADED. An admin who covers for
-        somebody themselves would otherwise be looking at a list that no
-        longer matches what they may now tick.
-      */
-      await loadObjective();
-    } catch (e) {
-      renderObjCover();
-      objCoverSay(e.message || String(e), true);
-    } finally {
-      OBJCOVER.busy = false;
-    }
-  }
-
-  async function objCoverClear(absentId) {
-    if (OBJCOVER.busy) return;
-    const who = OBJCOVER.covers.filter(function (c) {
-      return c.absent_id === absentId; })[0];
-    const ok = await easDialog.confirm({
-      title: 'Hand the roles back?',
-      subtitle: who ? (who.roles + (who.roles === 1 ? ' role' : ' roles')) : '',
-      body: who
-        ? ('<p><b>' + escapeHtml(who.cover_name || who.cover_id) +
-           '</b> will stop seeing <b>' +
-           escapeHtml(who.absent_name || who.absent_id) +
-           '</b>\u2019s roles, and they go back to being that person\u2019s ' +
-           'alone.</p>' +
-           '<p>Everything recorded against them meanwhile is kept \u2014 it ' +
-           'was written against the role, not against whoever was ' +
-           'standing in.</p>')
-        : '<p>Everything recorded against those roles is kept.</p>',
-      confirmLabel: 'Hand back'
-    });
-    if (!ok) return;
-
-    OBJCOVER.busy = true;
-    try {
-      const r = await post('/api/objectives/cover/clear', { absent_id: absentId });
-      OBJCOVER.covers = r.covers || [];
-      renderObjCover();
-      objCoverSay('Handed back. The roles are the absent person\u2019s again, ' +
-                  'with everything recorded against them still there.');
-      await loadObjective();
-    } catch (e) {
-      renderObjCover();
-      objCoverSay(e.message || String(e), true);
-    } finally {
-      OBJCOVER.busy = false;
-    }
   }
 
 

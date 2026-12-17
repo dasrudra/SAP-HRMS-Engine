@@ -135,7 +135,7 @@ async function readObjTasks() {
  * VALUES arrive as JSON numbers and must stay numbers, because they are
  * compared against objSlotEnd's millisecond timestamp.
  */
-async function readObjLog(ownerId, coverFor) {
+async function readObjLog(ownerId) {
   /*
     TAKEN FROM objectives.js AND NOT COPIED. These two characters are the
     marks string's whole alphabet; a second copy here would read as
@@ -144,8 +144,6 @@ async function readObjLog(ownerId, coverFor) {
   const { objLogKey, OBJ_DONE: DONE, OBJ_PENDING: PENDING } =
     require('./objectives');
   const mine = String(ownerId === null || ownerId === undefined ? '' : ownerId).trim();
-  const held = (coverFor || []).map(function (x) { return String(x || '').trim(); })
-                               .filter(function (x) { return x && x !== mine; });
 
   const rows = await db.query(`
     SELECT period, kind, ref_id, owner_id, marks, value, status, note,
@@ -205,32 +203,6 @@ async function readObjLog(ownerId, coverFor) {
     Both keys are kept, so the tab that totals everybody can still read
     each person's row individually.
   */
-  /*
-    AND AN ABSENT PERSON'S SQUARES COME FIRST, SO THEIR OWN WIN.
-
-    Somebody holding another person's roles has to SEE the square their
-    press lands in. On an objective only the absent person is named on
-    they have no row of their own, so without this they would be shown
-    the shared row - blank - press it, and watch the mark appear
-    nowhere. The press would be recorded correctly and the screen would
-    say it had not been.
-
-    Laid down before their own, so that on an objective BOTH are named on
-    - which is the common case, OJT-005 among them - what they see is
-    their own square and not the one they are also marking. Theirs is the
-    one the page is drawing.
-  */
-  if (held.length) {
-    const want = {};
-    held.forEach(function (h) { want[h] = true; });
-    rows.forEach(function (r) {
-      if (!want[String(r.owner_id || '')]) return;
-      const theirs = objLogKey(r.period, r.kind, r.ref_id, String(r.owner_id));
-      const shared = objLogKey(r.period, r.kind, r.ref_id);
-      if (byKey[theirs]) byKey[shared] = byKey[theirs];
-    });
-  }
-
   if (mine) {
     rows.forEach(function (r) {
       if (String(r.owner_id || '') !== mine) return;

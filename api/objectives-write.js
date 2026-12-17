@@ -39,22 +39,12 @@ async function objWhoAmI(employeeId, role) {
                  owns     - the objectives this person is named on
                  assigned - the objectives ANYBODY is named on
                */
-               owns: {}, assigned: {},
-               /*
-                 covering - objective -> the absent people whose roles
-                            this person is holding on it
-                 coverFor - those people, as a plain list
-               */
-               covering: {}, coverFor: [] };
+               owns: {}, assigned: {} };
   if (!id) return me;
 
   const roles = require('./objective-roles');
   me.owns = await roles.ownedBy(id);
   me.assigned = await roles.assignedObjectives();
-
-  const cover = await roles.coversFor(id);
-  me.covering = cover.covering;
-  me.coverFor = cover.for;
 
   const rows = await db.query(
     'SELECT full_name, module, is_head FROM team WHERE employee_id = $1', [id]);
@@ -121,13 +111,6 @@ function objMayTick(me, task) {
   if (!me || !me.id || !task) return false;
   if (task.kpi) return false;
   if (me.owns && me.owns[task.id]) return true;        /* it is theirs */
-  /*
-    OR THEY ARE HOLDING IT FOR SOMEBODY WHO IS AWAY. Checked before the
-    line below, because an objective somebody is covering IS assigned to
-    somebody else - that is the whole situation - and that line would
-    refuse it.
-  */
-  if (me.covering && me.covering[task.id]) return true;
   if (me.assigned && me.assigned[task.id]) return false; /* somebody else's */
   if (me.all) return true;
   const g = String(task.group || '').trim().toUpperCase();
@@ -150,51 +133,6 @@ function objMayTick(me, task) {
 function objTickOwner(me, task) {
   if (!me || !task) return '';
   return (me.owns && me.owns[task.id]) ? String(me.id || '') : '';
-}
-
-
-/**
- * EVERY square one press has to mark. A list, because of covers.
- *
- * Their own first, then each absent person whose roles they are holding
- * and who is named on this objective.
- *
- *   both named (OJT-005)   ['mosharraf', 'mahfuzur']  - one press, two
- *                                                       squares, which is
- *                                                       "when Mosharraf
- *                                                       performs his roles,
- *                                                       Mahfuzur's will
- *                                                       also be done"
- *   only the absent one    ['mahfuzur']               - the mark lands
- *                                                       where the record
- *                                                       says the role is
- *   nobody named           ['']                        - the shared row,
- *                                                       as today
- *
- * THEIR OWN IS FIRST ON PURPOSE. The route answers with the state of the
- * first square, and the page draws one square per objective: the presser
- * must be shown the one they are looking at. Where they are only
- * covering, the absent person's square IS the one they are looking at,
- * and it is first because theirs is not in the list at all.
- *
- * objTickOwner is kept and is still the single-square answer. This wraps
- * it rather than replacing it so the two cannot drift: if the presser's
- * own square ever stops being theirs, both change together.
- */
-function objTickOwners(me, task) {
-  const own = objTickOwner(me, task);
-  const out = [];
-  if (own) out.push(own);
-  const held = (me && me.covering && me.covering[task && task.id]) || [];
-  held.forEach(function (absent) {
-    const id = String(absent || '');
-    if (id && out.indexOf(id) === -1) out.push(id);
-  });
-  /*
-    An objective nobody is named on still has one square - the shared row -
-    and returning an empty list would write nothing at all.
-  */
-  return out.length ? out : [''];
 }
 
 
@@ -344,5 +282,4 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId) {
 }
 
 
-module.exports = { objWhoAmI, objMayTick, objTickOwner, objTickOwners,
-                   writeObjLog, ROLE_RANK };
+module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog, ROLE_RANK };
