@@ -5201,37 +5201,92 @@ const HOST = process.env.HOST || '0.0.0.0';
   timestamp do, in one line.
 */
 (function checkWiring() {
-  const need = {
-    content: ['addKnowledgeChunk', 'knowledgeFileBytes', 'getKnowledge',
-              'createKnowledge', 'deleteKnowledge'],
-    leaveStore: ['add', 'rows', 'summary', 'people', 'undo', 'canManage',
-                 'applyCrosscheck', 'fileBytes'],
-    accounts: ['grantToEmployeeId', 'ensureAccountFor', 'resetPassword',
-               'mustChangeFor'],
-    attendance: ['parse', 'compare']
-  };
-  const mods = { content: content, leaveStore: leaveStore,
-                 accounts: accounts, attendance: attendance };
+  /*
+    THE LIST THAT USED TO BE HERE IS GONE, AND THAT IS THE FIX.
 
-  const broken = [];
-  Object.keys(need).forEach(function (name) {
-    const mod = mods[name];
-    need[name].forEach(function (fn) {
-      if (!mod || typeof mod[fn] !== 'function') broken.push(name + '.' + fn);
-    });
-  });
+    It named four modules and their functions, written out by hand, and
+    it read no file but this one. So when objectives-read.js went on
+    calling roles.coversFor() after the Standing In option was taken
+    out, nothing saw it: wrong file, wrong module, not on the list. It
+    surfaced instead as
+
+        [api] could not read the objectives: roles.coversFor is not a
+              function
+
+    on one screen, and in the test suite as "Cannot read properties of
+    undefined (reading 'list')" pointing at a line doing nothing wrong.
+
+    wiring.js walks the modules this server actually loads and asks
+    every one of them about every function called on it. A list has to
+    be remembered. A walk cannot forget.
+  */
+  let broken = [];
+  try {
+    broken = require('./wiring').missing(require.resolve('./server.js'));
+  } catch (e) {
+    /*
+      This check must never be the reason a server will not start. If it
+      cannot run, the server still does - silently, as before it existed.
+    */
+    return;
+  }
   if (!broken.length) return;
 
-  const fsx = require('fs');
-  const where = function (name) {
-    try {
-      const file = require.resolve('./' + (name === 'leaveStore'
-        ? 'leave-store' : name));
-      const when = fsx.statSync(file).mtime
-        .toISOString().replace('T', ' ').slice(0, 19);
-      return file + '   (last written ' + when + ')';
-    } catch (e) { return '(could not find the file)'; }
-  };
+  const look = require('./wiring').about;
+
+  console.error('');
+  console.error('  ========================================================');
+  console.error('   THIS COPY IS INCOMPLETE AND SOME SCREENS WILL FAIL');
+  console.error('  ========================================================');
+  console.error('');
+  console.error('  These are called and are not there:');
+  broken.forEach(function (b) {
+    console.error('      ' + b.from + ' calls ' + b.as + '.' + b.fn + '()');
+    console.error('          and ' + b.file.replace(/^\.\//, '') +
+                  '.js does not export it');
+  });
+  console.error('');
+
+  /*
+    WHERE IT WAS LOADED FROM, AND WHEN IT WAS LAST WRITTEN.
+
+    That last part is the point. When a copy on disk and a copy being
+    run disagree, no amount of reading the code finds it; the path and
+    the timestamp do, in one line.
+  */
+  const seen = {};
+  broken.forEach(function (b) {
+    /*
+      BOTH FILES, BECAUSE EITHER ONE COULD BE THE STALE HALF.
+
+      A function that is called and not exported means two files
+      disagree, and nothing here can tell which was saved and which was
+      not. The first draft of this named only the module - which was
+      exactly backwards for the case that prompted it, where
+      objectives-read.js was the old copy and objective-roles.js the
+      new one. Blaming the wrong file is worse than naming neither.
+
+      So both are printed with when they were last written, and the
+      older one is the answer.
+    */
+    const caller = b.callerPath ? look(b.callerPath) : null;
+    const mod = look(b.resolved);
+    const key = (caller ? caller.path : '') + '|' + mod.path;
+    if (seen[key]) return;
+    seen[key] = true;
+    if (caller) {
+      console.error('      ' + caller.path +
+                    (caller.when ? '   (last written ' + caller.when + ')'
+                                 : ''));
+    }
+    console.error('      ' + mod.path +
+                  (mod.when ? '   (last written ' + mod.when + ')' : ''));
+  });
+  console.error('');
+  console.error('  Two files disagree. Whichever of those was written');
+  console.error('  LONGER AGO is the one that was never saved - replace');
+  console.error('  it with the current copy and restart.');
+  console.error('');
 
   /*
     AND THE ONE CAUSE THAT LOOKS LIKE NOTHING AT ALL.
@@ -5246,58 +5301,22 @@ const HOST = process.env.HOST || '0.0.0.0';
 
     That is exactly what happened: an `api\content` dated a week
     earlier, shadowing api\content.js, and six rounds spent on it.
-    Nothing in the system could see it, so the resolved path is
-    checked for its extension and the sentence says what to delete.
   */
-  const shadowed = function (name) {
-    const base = name === 'leaveStore' ? 'leave-store' : name;
-    try {
-      const file = require.resolve('./' + base);
-      if (/\.(js|json|node)$/i.test(file)) return '';
-      return file;
-    } catch (e) { return ''; }
-  };
-
-  console.error('');
-  console.error('  ========================================================');
-  console.error('   THIS COPY IS INCOMPLETE AND SOME SCREENS WILL FAIL');
-  console.error('  ========================================================');
-  console.error('');
-  console.error('  These are called by a route and are not there:');
-  broken.forEach(function (b) { console.error('      ' + b + '()'); });
-  console.error('');
-  const seen = {};
-  broken.forEach(function (b) {
-    const m = b.split('.')[0];
-    if (seen[m]) return;
-    seen[m] = true;
-    console.error('  ' + m + ' was loaded from');
-    console.error('      ' + where(m));
-  });
-  console.error('');
-
-  /* the one cause that explains an edited file changing nothing */
-  const ghosts = Object.keys(seen)
-    .map(function (m) { return [m, shadowed(m)]; })
-    .filter(function (x) { return x[1]; });
+  const ghosts = broken
+    .map(function (b) { return look(b.resolved); })
+    .filter(function (a) { return a.shadow; });
 
   if (ghosts.length) {
     ghosts.forEach(function (g) {
       console.error('  THERE IS A FILE WITH NO .js EXTENSION SHADOWING IT:');
-      console.error('      ' + g[1]);
+      console.error('      ' + g.shadow);
       console.error('');
       console.error('  Node loads an exact filename before it tries .js, so');
-      console.error('  that file is being run and ' + g[0] + '.js is not.');
+      console.error('  that file is being run and the .js beside it is not.');
       console.error('  DELETE it - the .js beside it is the real one:');
-      console.error('      del "' + g[1] + '"');
+      console.error('      del "' + g.shadow + '"');
       console.error('');
     });
-  } else {
-    console.error('  That file is older than the routes in server.js. Replace');
-    console.error('  it with the current one and restart. If it looks right,');
-    console.error('  the path above is the copy actually being run - which');
-    console.error('  may not be the one that was edited.');
-    console.error('');
   }
 })();
 

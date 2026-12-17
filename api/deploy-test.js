@@ -37,6 +37,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 const vendor = require('./vendor');
 
@@ -829,43 +830,102 @@ async function main() {
     fails here, by name, in a second - which is the whole difference
     between this and four days.
   */
-  const serverSrc = fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n').filter(function (l) { return !/^\s*\/\//.test(l); })
-    .join('\n');
+  /*
+    AND NOT server.js ALONE, WHICH IS WHERE THIS WAS WRONG.
 
-  /* the local modules server.js requires, as the names it calls them by */
-  const required = {};
-  const reqRe = /const\s+(\w+)\s*=\s*require\('\.\/([\w-]+)'\)/g;
-  let hit;
-  while ((hit = reqRe.exec(serverSrc)) !== null) {
-    required[hit[1]] = hit[2];
-  }
+    The first version read server.js and nothing else, against a list of
+    module names it found there. So when objectives-read.js went on
+    calling roles.coversFor() after Standing In was removed, this passed:
+    wrong file. It reached the screen as "could not read the objectives"
+    and, in the test suite, as "Cannot read properties of undefined
+    (reading 'list')" on a line doing nothing wrong.
 
-  const absent = [];
-  Object.keys(required).forEach(function (asName) {
-    let mod;
-    try { mod = require('./' + required[asName]); }
-    catch (e) { absent.push(asName + ' - the module itself: ' + e.message); return; }
-    if (!mod || typeof mod !== 'object') return;
-
-    const callRe = new RegExp('\\b' + asName + '\\.(\\w+)\\s*\\(', 'g');
-    const called = {};
-    let c;
-    while ((c = callRe.exec(serverSrc)) !== null) called[c[1]] = true;
-
-    Object.keys(called).forEach(function (fn) {
-      if (typeof mod[fn] === 'undefined') {
-        absent.push(asName + '.' + fn + '()  - ' + required[asName] +
-                    '.js does not export it');
-      }
+    wiring.js walks the whole graph from server.js. The same walk runs
+    at startup, so the server says it too.
+  */
+  const wiring = require('./wiring');
+  /* read once here; the assertions further down use it too */
+  const serverSrc = wiring.bare(
+    fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8'));
+  const absent = wiring.missing(require.resolve('./server.js'))
+    .map(function (b) {
+      return b.from + ' calls ' + b.as + '.' + b.fn + '() - ' +
+             b.file.replace(/^\.\//, '') + '.js does not export it';
     });
-  });
 
-  check('EVERY FUNCTION server.js CALLS ON A MODULE IS ACTUALLY EXPORTED',
+  check('EVERY FUNCTION ANY MODULE CALLS ON ANOTHER IS ACTUALLY EXPORTED',
         absent.length === 0,
-        absent.length ? absent.slice(0, 5).join('   ')
-                      : Object.keys(required).length + ' module(s) checked');
+        absent.length ? absent.slice(0, 5).join('   ') : 'the whole graph');
+
+  /*
+    AND THE WALK CAN SEE. Both of its own faults were silent ones: it
+    reported a clean sweep while looking at nothing at all, and then
+    reported two functions that were never called.
+  */
+  const wSrc = "const a = require('./objective-roles');\n" +
+               'function z() { return a.coversFor(1); }\n' +
+               'function y() { return result.a.push(1); }\n';
+  const wBinds = wiring.bindings(wiring.bare(wSrc));
+  check('  and a require path survives having the strings taken out',
+        wBinds.a === './objective-roles',
+        JSON.stringify(wBinds));
+
+  /*
+    THE STRING STRIPPER RAN FIRST, so require('./objective-roles')
+    became require(''), every binding was lost, and the walk reported
+    nothing missing because it was looking at nothing. A check that
+    cannot see is worse than no check, because it answers.
+  */
+  check('  and emptying the strings is kept apart from that',
+        wiring.noStrings(wSrc).indexOf("require('')") !== -1 &&
+        wiring.bare(wSrc).indexOf("require('./objective-roles')") !== -1,
+        'bare and noStrings do the same thing');
+
+  const wFound = wiring.bindings(wiring.bare(
+    "const modules = require('./modules');"));
+  check('  and a PROPERTY sharing a module name is not read as the module',
+        Boolean(wFound.modules) &&
+        wiring.missing(require.resolve('./server.js'))
+          .every(function (b) { return b.fn !== 'push' && b.fn !== 'sort'; }),
+        'result.modules.push() is being counted as modules.push()');
+
+  /*
+    AND IT NAMES BOTH FILES.
+
+    Driven on a real file rather than asserted about this one, because
+    "nothing is missing here" is true whatever the walk returns, and a
+    check that holds either way is not a check. kpi-read.js is used as
+    the stand-in for a property that shares a module's name, which is
+    the shape that produced two confident false reports.
+  */
+  const wDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wiring-'));
+  const wFile = path.join(wDir, 'caller.js');
+  fs.writeFileSync(wFile,
+    /*
+      Forward slashes even on Windows: a path written into a JS string
+      with backslashes is a string full of escapes, and E:\Projects
+      loses its \P before require ever sees it.
+    */
+    "const roles = require('" +
+    path.join(__dirname, 'objective-roles').replace(/\\/g, '/') +
+    "');\n" +
+    'function a() { return roles.propose([], [], []); }\n' +
+    'function b() { return roles.coversFor(1); }\n' +
+    'function c() { return out.roles.push(1); }\n');
+  const wOut = wiring.missing(wFile);
+  fs.rmSync(wDir, { recursive: true, force: true });
+
+  check('  and a call on a module that is not there is reported, once, by name',
+        wOut.length === 1 && wOut[0].fn === 'coversFor' &&
+        wOut[0].as === 'roles' && wOut[0].from === 'caller.js',
+        JSON.stringify(wOut.map(function (b) {
+          return b.from + ':' + b.as + '.' + b.fn; })));
+
+  check('  and it carries both files, since either could be the old one',
+        wOut.length === 1 && wOut[0].callerPath === wFile &&
+        /objective-roles\.js$/.test(wOut[0].resolved),
+        JSON.stringify(wOut.length ? { caller: wOut[0].callerPath,
+                                       module: wOut[0].resolved } : null));
 
   /*
     ---------------------------------------------------------------------

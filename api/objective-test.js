@@ -821,9 +821,19 @@ chk('  a changed row is not also counted as unchanged',
   const asMe = function (id, role) {
     return { Authorization: 'Bearer ' + auth.signToken(id, role || 'USER') };
   };
-  const screen = async function (id, role) {
+  /*
+    `instead` is a token to send in place of this person's, and is only
+    ever passed by the assertion that drives the refusal below. Without
+    it there is no way to make a healthy server answer without
+    objectives, and the one thing this door exists for goes untested -
+    a mutation deleting the whole check changed nothing, because on a
+    working server `tasks` is always there.
+  */
+  const screen = async function (id, role, instead) {
     const r = await fetch(B + '/api/objectives?period=' + PERIOD,
-                          { headers: asMe(id, role) });
+                          { headers: instead
+                              ? { Authorization: 'Bearer ' + instead }
+                              : asMe(id, role) });
     let body = null;
     try { body = await r.json(); } catch (e) { body = null; }
     /*
@@ -881,6 +891,28 @@ chk('  a changed row is not also counted as unchanged',
   const row = function (page, id) {
     return (page.tasks.list || []).filter(function (t) { return t.id === id; })[0];
   };
+
+  /*
+    THE DOOR SAYS WHAT THE SERVER SAID.
+
+    Read straight through, a refusal here arrived at the first assertion
+    as `page.tasks` undefined and ended the run with "Cannot read
+    properties of undefined (reading 'list')" - a sentence about this
+    file, pointing at a line doing nothing wrong, with no count. The
+    reason was in the server's log and nothing said to look there. It
+    cost a round twice.
+  */
+  let doorSaid = null;
+  try {
+    await screen(VIS[0], 'USER', 'this-is-not-a-token');
+    doorSaid = '(it did not throw at all)';
+  } catch (e) { doorSaid = e.message; }
+  chk('A REFUSAL IS REPORTED, NOT READ AS AN OBJECTIVE',
+      /answered 401/.test(doorSaid) && /session expired/.test(doorSaid) &&
+      doorSaid.indexOf(VIS[0]) !== -1,
+      JSON.stringify(doorSaid.replace(/\s+/g, ' ').trim().slice(0, 150)));
+  chk('  and it says where the reason behind it is',
+      /eas\.log/.test(doorSaid), 'the log is not named');
 
   const one = await screen(VIS[0]);
   const two = await screen(VIS[1]);
@@ -1455,7 +1487,14 @@ chk('  a changed row is not also counted as unchanged',
   const mamunRoster = [
     { employee_id: '20991101', full_name: 'Md. Abdullah Al Mamun' },
     { employee_id: '20991102', full_name: 'Mohammad Mamunur Rashid' },
-    { employee_id: '20991103', full_name: 'Mr Marshal Stone' }
+    { employee_id: '20991103', full_name: 'Mr Marshal Stone' },
+    /*
+      HERE SO THE LENGTH GUARD HAS SOMETHING TO REFUSE. Without a name
+      that BEGINS with a short one, "two letters are enough" changes
+      nothing and the assertion below passes whether the guard is there
+      or not - which is what it did until a mutation said so.
+    */
+    { employee_id: '20991104', full_name: 'Md Alauddin Khan' }
   ];
   const mamun = roles.propose(['Al Mamun', 'Mamun', 'Marsh'],
                               mamunRoster, []);
@@ -1497,14 +1536,14 @@ chk('  a changed row is not also counted as unchanged',
     propose() calls it - a whole word is the start of itself, so with
     nothing excluded even an outright match comes back as a guess.
   */
-  const nearMd = roles.nearFor('Md', mamunRoster,
-                               roles.candidatesFor('Md', mamunRoster));
+  const nearAl = roles.nearFor('Al', mamunRoster,
+                               roles.candidatesFor('Al', mamunRoster));
   const nearMamun = roles.nearFor('Mamun', mamunRoster,
                                   roles.candidatesFor('Mamun', mamunRoster));
   chk('  and a name too short for its start to mean anything offers nobody',
-      nearMd.length === 0 && nearMamun.length === 1 &&
+      nearAl.length === 0 && nearMamun.length === 1 &&
       nearMamun[0].employee_id === '20991102',
-      JSON.stringify({ md: nearMd.length,
+      JSON.stringify({ al: nearAl.map(function (p) { return p.full_name; }),
                        mamun: nearMamun.map(function (p) {
                          return p.full_name; }) }));
 
@@ -1520,11 +1559,21 @@ chk('  a changed row is not also counted as unchanged',
       JSON.stringify(roles.nearFor('bdul', mamunRoster, [])
         .map(function (x) { return x.full_name; })));
 
+  /*
+    AND SOMEBODY WHO MATCHES OUTRIGHT IS NOT OFFERED TWICE.
+
+    Asked with "Al Mamun" this could not fail: "Al" is two letters, so
+    the length guard returns before the exclusion is ever consulted, and
+    deleting the exclusion changed nothing here. Every word of the name
+    has to clear the guard for this to be about the exclusion at all.
+  */
+  const twice = roles.nearFor('Abdullah Mamun', mamunRoster,
+                              roles.candidatesFor('Abdullah Mamun',
+                                                  mamunRoster));
   chk('  and somebody who matches outright is not offered twice',
-      roles.nearFor('Al Mamun', mamunRoster,
-                    roles.candidatesFor('Al Mamun', mamunRoster)).length === 0,
-      JSON.stringify(roles.nearFor('Al Mamun', mamunRoster,
-                     roles.candidatesFor('Al Mamun', mamunRoster))));
+      roles.candidatesFor('Abdullah Mamun', mamunRoster).length === 1 &&
+      twice.length === 0,
+      JSON.stringify(twice.map(function (p) { return p.full_name; })));
 
   /*
     AND THE CANDIDATE CARRIES A NAME AND AN ID THE SCREEN CAN USE.
