@@ -4818,6 +4818,26 @@
   .obj-book-warn b { font-weight: 700; }
   .obj-book-warn i { font-style: normal; font-weight: 650; }
 
+  /*
+    THE PICKER BESIDE A NAME NOBODY COULD PLACE. Sized to sit in the row
+    with the buttons rather than below them - a control on its own line
+    reads as a separate question.
+  */
+  /* A guess, not a match - see renderObjBookOut. */
+  .obj-book-pick.is-near {
+    border-style: dashed;
+    color: var(--ob-dim, #475467);
+  }
+
+  .obj-book-who {
+    margin-left: 8px; max-width: 230px;
+    padding: 5px 8px; border-radius: 7px;
+    border: 1px solid var(--ob-line, #d0d5dd);
+    background: #fff; color: var(--ob-ink, #101828);
+    font: inherit; font-size: 12.5px; cursor: pointer;
+  }
+  .obj-book-who:hover { border-color: #98a2b3; }
+
   .obj-book-sum {
     margin-top: 16px; font-size: 13px; color: var(--ob-mid);
   }

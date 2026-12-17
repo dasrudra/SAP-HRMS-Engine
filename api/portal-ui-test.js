@@ -2750,6 +2750,19 @@ async function main() {
     return strays.length;
   }
 
+  /*
+    THE PLAN AS IT STANDS *AFTER* A PREVIOUS RUN'S LEFTOVERS ARE CLEARED.
+
+    Read before the sweep it counts them, and then the comparison at the
+    end - which sweeps first - reads two rows short and reports the record
+    as CHANGED on a run that changed nothing. A crashed or interrupted
+    run is what leaves them, so the suite that is most likely to have
+    them is the one run straight after something went wrong.
+
+    I had written this same reasoning above the same snapshot in
+    objective-test.js and then not applied it here.
+  */
+  await sweepObjective();
   const planWasUi = await db.query(
     'SELECT milestone_id, row_id, category, weight, objective, milestone, ' +
     'expected_outcome, count_type, target, per, auto_source ' +
@@ -3493,6 +3506,245 @@ async function main() {
   check('  and the sheet that triggered it wrote nothing and removed nothing',
         prtAdded === 0 && prtKept > 1,
         prtAdded + ' added, ' + prtKept + ' objectives still on record');
+
+  /*
+    ---------------------------------------------------------------------
+     PLACING THE NAMES - THE HALF OF THIS CARD NOTHING HAD EVER DRIVEN
+    ---------------------------------------------------------------------
+
+    Two bugs shipped in this block because no test ever pressed anything
+    in it:
+
+      - Confirm re-asked the server to look, and wrapped the whole body
+        a second time: { text: { text, smart, track } }. The server read
+        an object where a sheet should be and answered "that sheet does
+        not have the Unique Roles headings on it" - under a screen that
+        had plainly just read them, after thirty-two names were
+        confirmed.
+
+      - The one suggestion offered for a name was read as employee_id
+        and full_name, which propose() does not return. Both undefined,
+        so it drew as a blank pill with an empty id - and an empty id is
+        how a name is settled as not a person at all.
+
+    Both are invisible to a test that only reads the card.
+  */
+  const NM = ['20995401', '20995402', '20995403'];
+  const NMS = ['Al Prtmun', 'Prtmun', 'Prtsh'];
+  const wipeNames = async function () {
+    await db.query('DELETE FROM obj_person WHERE short_name = ANY($1)', [NMS]);
+    await db.query('DELETE FROM obj_person WHERE employee_id = ANY($1)', [NM]);
+    await db.query("DELETE FROM obj_task_owner WHERE objective_id LIKE 'PRN-%'");
+    await db.query("DELETE FROM obj_task WHERE objective_id LIKE 'PRN-%'");
+    await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [NM]);
+  };
+  await wipeNames();
+
+  /*
+    THE REAL PAIR, WITH THE NAMES CHANGED. "Prtmun" is a whole word of
+    the first and only the START of the second, so the matcher sees the
+    first - and the first is already taken by the longer "Al Prtmun".
+    The right answer is the second, and nothing but a person can say so.
+  */
+  await db.query(
+    "INSERT INTO team (employee_id, full_name, module, is_active) VALUES " +
+    "($1, 'Md. Abdullah Al Prtmun', 'FI', true), " +
+    "($2, 'Mohammad Prtmunur Rashid', 'FI', true), " +
+    "($3, 'Mr Prtshal Stone', 'FI', true)", NM);
+
+  await p.evaluate(function () {
+    const head = ['Objective ID', 'Closing Objectives', 'Objective name',
+                  'Group', 'Area', 'KPI', 'Frequency', 'Responsible Person',
+                  'Responsible Person [MG]'].join('\t');
+    const rows = [
+      ['PRN-001', '', 'Prn one', 'FI', 'RMG', 'No', 'Monthly',
+       'Al Prtmun', ''].join('\t'),
+      ['PRN-002', '', 'Prn two', 'FI', 'RMG', 'No', 'Monthly',
+       'Prtmun', ''].join('\t'),
+      ['PRN-003', '', 'Prn three', 'FI', 'RMG', 'No', 'Monthly',
+       'Prtsh', ''].join('\t')
+    ];
+    const file = new File([[head].concat(rows).join('\n')], 'names.tsv',
+                          { type: 'text/tab-separated-values' });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    const input = document.getElementById('objFile');
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await p.waitForTimeout(1800);
+
+  const nameCard = await p.evaluate(function () {
+    const li = Array.prototype.slice.call(
+      document.querySelectorAll('#objBookOut .obj-book-names > li'))
+      .filter(function (n) { return /Prtmun/.test(n.textContent); })[0];
+    if (!li) return { found: false };
+    const cand = li.querySelector('.obj-book-pick:not(.is-not)');
+    const sel = li.querySelector('.obj-book-who');
+    return {
+      found: true,
+      why: (li.querySelector('.obj-book-why') || {}).textContent || '',
+      candLabel: cand ? cand.textContent.trim() : '(none)',
+      candId: cand ? cand.getAttribute('data-book-id') : '(none)',
+      /*
+        READ SO IT CAN FAIL RATHER THAN THROW. Replacing the picker with
+        something that is not a list leaves .options undefined, and
+        reading .length off that ends the whole run with a TypeError and
+        no count - the break IS noticed, but as an unreadable crash
+        rather than a named assertion, which is how a suite gets written
+        off as broken instead of read.
+      */
+      tag: sel ? sel.tagName : '(none)',
+      options: (sel && sel.options) ? sel.options.length : 0,
+      hasRashid: (sel && sel.options)
+        ? Array.prototype.some.call(sel.options, function (o) {
+            return /Prtmunur Rashid/.test(o.textContent); })
+        : false
+    };
+  });
+
+  check('A NAME THAT COULD NOT BE PLACED IS ASKED ABOUT',
+        nameCard.found && /same person/.test(nameCard.why),
+        JSON.stringify(nameCard));
+  check('  and its suggestion shows a name, not a blank pill',
+        nameCard.candLabel.length > 3 &&
+        /Al Prtmun/.test(nameCard.candLabel) &&
+        /^\d{8}$/.test(String(nameCard.candId)),
+        JSON.stringify({ label: nameCard.candLabel, id: nameCard.candId }));
+  check('  and somebody the matcher never considered can be chosen',
+        nameCard.tag === 'SELECT' && nameCard.options > 2 &&
+        nameCard.hasRashid,
+        nameCard.tag + ', ' + nameCard.options +
+        ' in the list, the right one there: ' + nameCard.hasRashid);
+
+  /*
+    AND OPENING THAT LIST DOES NOT SETTLE THE NAME.
+
+    The picker carries data-book-name, like the buttons beside it, and
+    the click handler reached for the nearest thing carrying one. A
+    click on the dropdown found no id on it and sent an empty one -
+    which marks the name as not a person at all. Reaching for the right
+    person would have settled it as nobody before the list appeared.
+  */
+  await p.evaluate(function () {
+    const li = Array.prototype.slice.call(
+      document.querySelectorAll('#objBookOut .obj-book-names > li'))
+      .filter(function (n) { return /Prtmun/.test(n.textContent); })[0];
+    const sel = li && li.querySelector('.obj-book-who');
+    if (sel) sel.click();
+  });
+  await p.waitForTimeout(900);
+  const afterClick = await db.query(
+    'SELECT short_name, employee_id FROM obj_person WHERE short_name = $1',
+    ['Prtmun']);
+  check('  and clicking that list does not settle the name as nobody',
+        afterClick.length === 0,
+        JSON.stringify(afterClick));
+
+  /*
+    CONFIRMING THE MATCHES RE-ASKS THE SERVER TO LOOK. The sheet has to
+    survive that round trip - this is the sentence that stopped thirty-
+    two confirmed names dead.
+  */
+  await p.evaluate(function () {
+    const b = document.querySelector('#objBookOut [data-book-all]');
+    if (b) b.click();
+  });
+  await p.waitForTimeout(2500);
+
+  const afterConfirm = await p.evaluate(function () {
+    const out = document.getElementById('objBookOut');
+    return (out ? out.textContent : '').replace(/\s+/g, ' ').trim();
+  });
+  check('CONFIRMING THE MATCHES DOES NOT LOSE THE SHEET',
+        !/Unique Roles headings/.test(afterConfirm) &&
+        !/obj-book-bad/.test(afterConfirm) &&
+        /objectives read/.test(afterConfirm),
+        afterConfirm.slice(0, 180) || '(empty)');
+
+  const confirmed = await db.query(
+    'SELECT short_name, employee_id FROM obj_person WHERE short_name = $1',
+    ['Al Prtmun']);
+  check('  and the name it confirmed is on record',
+        confirmed.length === 1 && confirmed[0].employee_id === NM[0],
+        JSON.stringify(confirmed));
+
+  /*
+    AND THE ONE IT COULD NOT PLACE IS SETTLED BY HAND, as the person
+    the matcher was never going to find.
+  */
+  await p.evaluate(function (id) {
+    const li = Array.prototype.slice.call(
+      document.querySelectorAll('#objBookOut .obj-book-names > li'))
+      .filter(function (n) { return /Prtmun/.test(n.textContent); })[0];
+    const sel = li && li.querySelector('.obj-book-who');
+    if (!sel) return;
+    sel.value = id;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }, NM[1]);
+  await p.waitForTimeout(2500);
+
+  const chosen = await db.query(
+    'SELECT short_name, employee_id FROM obj_person WHERE short_name = $1',
+    ['Prtmun']);
+  check('CHOOSING SOMEBODY FROM THE LIST PLACES THEM',
+        chosen.length === 1 && chosen[0].employee_id === NM[1],
+        JSON.stringify(chosen));
+
+  /*
+    AND THE GUESS, PRESSED.
+
+    "Prtsh" is nobody's whole name and the matcher will not act on it -
+    rightly, that is how a name becomes somebody else's. But it begins
+    Prtshal, and that is worth asking about: on the real sheet the
+    unplaceable "Mamun" was Mamunur Rashid, three letters from anything
+    anybody typed. Offered as a guess, it is one press. Buried in a list
+    of thirty-six it is a search.
+  */
+  const guess = await p.evaluate(function () {
+    const li = Array.prototype.slice.call(
+      document.querySelectorAll('#objBookOut .obj-book-names > li'))
+      .filter(function (n) { return /Prtsh/.test(n.textContent); })[0];
+    if (!li) return { found: false };
+    const near = li.querySelector('.obj-book-pick.is-near');
+    const firm = li.querySelector('.obj-book-pick:not(.is-near):not(.is-not)');
+    return { found: true,
+             why: (li.querySelector('.obj-book-why') || {}).textContent || '',
+             nearLabel: near ? near.textContent.trim() : '(none)',
+             nearId: near ? near.getAttribute('data-book-id') : '(none)',
+             firmOffers: firm ? firm.textContent.trim() : '(none)' };
+  });
+
+  check('A NAME NOBODY HAS IS STILL OFFERED THE PERSON IT BEGINS',
+        guess.found && /Prtshal Stone/.test(guess.nearLabel) &&
+        guess.nearId === NM[2],
+        JSON.stringify(guess));
+  check('  and it is drawn as a guess, with nothing offered as a match',
+        guess.firmOffers === '(none)' && /no one has exactly/.test(guess.why),
+        JSON.stringify({ firm: guess.firmOffers, why: guess.why }));
+
+  await p.evaluate(function () {
+    const li = Array.prototype.slice.call(
+      document.querySelectorAll('#objBookOut .obj-book-names > li'))
+      .filter(function (n) { return /Prtsh/.test(n.textContent); })[0];
+    const near = li && li.querySelector('.obj-book-pick.is-near');
+    if (near) near.click();
+  });
+  await p.waitForTimeout(2500);
+
+  const guessed = await db.query(
+    'SELECT short_name, employee_id FROM obj_person WHERE short_name = $1',
+    ['Prtsh']);
+  check('  and pressing it places them',
+        guessed.length === 1 && guessed[0].employee_id === NM[2],
+        JSON.stringify(guessed));
+
+  await wipeNames();
+  const namesLeft = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_person WHERE short_name = ANY($1)',
+    [NMS]))[0].n;
+  check('  and this block leaves no names behind', namesLeft === 0,
+        namesLeft + ' left');
 
   /*
     AND NOTHING ON RECORD IS PROPOSED FOR REMOVAL. A SMART sheet has no

@@ -1397,6 +1397,168 @@ chk('  a changed row is not also counted as unchanged',
       JSON.stringify({ resolved: zeb(lookA.names.resolved),
                        unresolved: zeb(lookA.names.unresolved) }));
 
+  /*
+    ---------------------------------------------------------------------
+     A NAME THE MATCHER CANNOT PLACE, AND THE DIRECTORY THAT ANSWERS IT
+    ---------------------------------------------------------------------
+
+    "Al Mamun" and "Mamun" are two different people on the real sheet.
+    "Mamun" is a whole word of "Md. Abdullah Al Mamun" and only the START
+    of "Mohammad Mamunur Rashid", so the matcher sees the first and is
+    blind to the second - and the first has already been claimed by the
+    longer name. The matcher is right to stay blind: reaching for a
+    prefix would also turn "Marsh" into "Marshal", which is a different
+    person's objectives.
+
+    So the answer is not a cleverer matcher. It is the directory,
+    delivered with the look, for somebody to pick from.
+  */
+  const mamunRoster = [
+    { employee_id: '20991101', full_name: 'Md. Abdullah Al Mamun' },
+    { employee_id: '20991102', full_name: 'Mohammad Mamunur Rashid' },
+    { employee_id: '20991103', full_name: 'Mr Marshal Stone' }
+  ];
+  const mamun = roles.propose(['Al Mamun', 'Mamun', 'Marsh'],
+                              mamunRoster, []);
+  const mamunUn = mamun.unresolved.reduce(function (o, u) {
+    o[u.shortName] = u; return o; }, {});
+
+  chk('THE LONGER NAME CLAIMS THE PERSON, AND THE SHORTER IS ASKED ABOUT',
+      mamun.resolved.length === 1 &&
+      mamun.resolved[0].shortName === 'Al Mamun' &&
+      mamun.resolved[0].fullName === 'Md. Abdullah Al Mamun' &&
+      Boolean(mamunUn.Mamun),
+      JSON.stringify(mamun.resolved));
+
+  /*
+    A PREFIX IS OFFERED, AND NEVER ACTED ON.
+
+    "Marsh" must not BECOME Marshal Stone - that is somebody else's
+    objectives, settled by a machine on a guess. But refusing to mention
+    him is a different thing, and the wrong one: the real sheet's "Mamun"
+    is Mamunur Rashid, and nothing but a prefix was ever going to find
+    him. So the guess is offered for a person to answer, and the answer
+    is what settles it.
+  */
+  chk('  and a name that is only the START of somebody is not RESOLVED to them',
+      Boolean(mamunUn.Marsh) && mamun.resolved.every(function (r) {
+        return r.shortName !== 'Marsh'; }),
+      JSON.stringify(mamunUn.Marsh || null));
+
+  const marshCand = (mamunUn.Marsh || {}).candidates || [];
+  chk('  but it IS offered, marked as a guess rather than a match',
+      marshCand.length === 1 && marshCand[0].employeeId === '20991103' &&
+      marshCand[0].near === true,
+      JSON.stringify(marshCand));
+
+  /*
+    AND TWO LETTERS SUGGEST NOBODY. "Md" begins a word in most of these
+    names, so a short name has to be long enough for the start of it to
+    mean something. Read with the exact matches excluded, the way
+    propose() calls it - a whole word is the start of itself, so with
+    nothing excluded even an outright match comes back as a guess.
+  */
+  const nearMd = roles.nearFor('Md', mamunRoster,
+                               roles.candidatesFor('Md', mamunRoster));
+  const nearMamun = roles.nearFor('Mamun', mamunRoster,
+                                  roles.candidatesFor('Mamun', mamunRoster));
+  chk('  and a name too short for its start to mean anything offers nobody',
+      nearMd.length === 0 && nearMamun.length === 1 &&
+      nearMamun[0].employee_id === '20991102',
+      JSON.stringify({ md: nearMd.length,
+                       mamun: nearMamun.map(function (p) {
+                         return p.full_name; }) }));
+
+  /*
+    AND THE START OF A WORD, NOT ANY PART OF ONE.
+
+    Matching anywhere inside a word would offer "Ali" to every Khalil and
+    Jalil in the directory, and a list of guesses that long is no help at
+    all - the point of offering one is that it is usually right.
+  */
+  chk('  and the MIDDLE of a word is not the start of it',
+      roles.nearFor('bdul', mamunRoster, []).length === 0,
+      JSON.stringify(roles.nearFor('bdul', mamunRoster, [])
+        .map(function (x) { return x.full_name; })));
+
+  chk('  and somebody who matches outright is not offered twice',
+      roles.nearFor('Al Mamun', mamunRoster,
+                    roles.candidatesFor('Al Mamun', mamunRoster)).length === 0,
+      JSON.stringify(roles.nearFor('Al Mamun', mamunRoster,
+                     roles.candidatesFor('Al Mamun', mamunRoster))));
+
+  /*
+    AND THE CANDIDATE CARRIES A NAME AND AN ID THE SCREEN CAN USE.
+
+    These are employeeId and fullName. The card read them as employee_id
+    and full_name, so both were undefined: the one suggestion it had to
+    offer drew as a blank pill with an empty id on it, and an empty id
+    is how a name is settled as not a person at all. The only control on
+    offer was unreadable and did the opposite of what it looked like.
+  */
+  const mamunCand = (mamunUn.Mamun || {}).candidates || [];
+  chk('  and a candidate is given as employeeId and fullName',
+      mamunCand.length === 2 && mamunCand[0].employeeId === '20991101' &&
+      mamunCand[0].fullName === 'Md. Abdullah Al Mamun' &&
+      mamunCand[0].employee_id === undefined,
+      JSON.stringify(mamunCand));
+
+  /*
+    AND THE PERSON IT ACTUALLY IS.
+
+    This is the whole of his sheet's Mamun. The only whole-word match is
+    already "Al Mamun", so the exact candidate is the one answer that
+    cannot be right - and the right one differs by three letters nobody
+    typed. Offered second, as a guess, which is one press instead of
+    thirty-six names to scroll.
+  */
+  chk('  and the person the sheet actually meant is offered after them',
+      mamunCand.length === 2 && mamunCand[1].employeeId === '20991102' &&
+      mamunCand[1].fullName === 'Mohammad Mamunur Rashid' &&
+      mamunCand[1].near === true && mamunCand[0].near === undefined,
+      JSON.stringify(mamunCand));
+
+  /*
+    AND THE LOOK CARRIES THE WHOLE DIRECTORY, so the screen can offer
+    somebody the matcher never considered.
+  */
+  const dirLook = await adopt.look(sheetA);
+  const dir = (dirLook.names && dirLook.names.directory) || [];
+  const inTeam = (await db.query(
+    'SELECT count(*)::int AS n FROM team WHERE is_active = true'))[0].n;
+  chk('THE LOOK CARRIES THE TEAM DIRECTORY FOR THE SCREEN TO OFFER',
+      dir.length === inTeam && dir.length > 1 &&
+      Boolean(dir[0].employeeId) && Boolean(dir[0].fullName),
+      dir.length + ' of ' + inTeam + ' active, first ' +
+      JSON.stringify(dir[0] || null));
+
+  const sortedDir = dir.map(function (d) { return d.fullName; });
+  chk('  and it is in name order, not whatever the table gives back',
+      JSON.stringify(sortedDir) ===
+      JSON.stringify(sortedDir.slice().sort()),
+      sortedDir.slice(0, 3).join(' | '));
+
+  /*
+    AND NAMING SOMEBODY THE MATCHER NEVER PROPOSED IS ALLOWED AND STICKS.
+    This is the whole point: "Mamun" is Mohammad Mamunur Rashid, and no
+    amount of matching was ever going to work that out.
+  */
+  await db.query("DELETE FROM obj_person WHERE short_name = 'Zeb Elsewhere'");
+  await db.query('DELETE FROM team WHERE employee_id = $1', ['20991102']);
+  await db.query(
+    "INSERT INTO team (employee_id, full_name, module, is_active) " +
+    "VALUES ('20991102', 'Zebulon Elsewhere Rashid', 'FI', true)");
+  const placed = await adopt.nameIs('Zeb Elsewhere', '20991102',
+                                    { id: BK[0] });
+  const placedRow = await db.query(
+    "SELECT employee_id FROM obj_person WHERE short_name = 'Zeb Elsewhere'");
+  chk('A PERSON THE MATCHER NEVER PROPOSED CAN STILL BE NAMED',
+      placed.ok === true && placedRow.length === 1 &&
+      placedRow[0].employee_id === '20991102',
+      JSON.stringify({ ok: placed.ok, row: placedRow[0] || null }));
+  await db.query("DELETE FROM obj_person WHERE short_name = 'Zeb Elsewhere'");
+  await db.query('DELETE FROM team WHERE employee_id = $1', ['20991102']);
+
   // ---- adopt ------------------------------------------------------------
   const gotA = await adopt.adopt(sheetA, { id: BK[0] }, lookA.counts);
   await mend();

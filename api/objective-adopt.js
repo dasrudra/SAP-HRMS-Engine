@@ -302,6 +302,27 @@ async function look(sheets) {
     known.notPeople);
 
   /*
+    AND WHO THERE IS TO CHOOSE FROM.
+
+    A name the matcher cannot place is not always a name nobody has.
+    "Mamun" is a whole word of "Md. Abdullah Al Mamun" and only the start
+    of "Mohammad Mamunur Rashid", so it matches the first and the second
+    is invisible to it - and the first is already taken by "Al Mamun". A
+    matcher that reached for the second on a prefix would also make
+    "Marsh" into "Marshal", which is somebody else's objectives.
+
+    So the matcher stays strict and the directory comes with the answer,
+    for a person to pick from. The card is admin-only and the list is
+    already in hand here, so this costs nothing and saves a screen that
+    can only say no.
+  */
+  names.directory = roster.map(function (p) {
+    return { employeeId: p.employee_id, fullName: p.full_name };
+  }).sort(function (a, b) {
+    return a.fullName < b.fullName ? -1 : a.fullName > b.fullName ? 1 : 0;
+  });
+
+  /*
     AND WHETHER A MILESTONE IS STILL COUNTING TO THE OLD NUMBER.
 
     One SMART milestone is scored UNIQUE_ROLES: its target is how many

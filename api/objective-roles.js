@@ -98,6 +98,51 @@ function candidatesFor(shortName, roster) {
 
 
 /**
+ * People a short name could be about where it is not a whole word of
+ * theirs, but the start of one.
+ *
+ * "Mamun" is a whole word of "Md. Abdullah Al Mamun" and only the start of
+ * "Mohammad Mamunur Rashid" - and on a real sheet it was the second of
+ * those. candidatesFor must not return him, because matching on a prefix
+ * is how "Marsh" becomes "Marshal" and somebody reads another person's
+ * objectives. But OFFERING him, for a human to say yes or no to, is a
+ * different act: the confirmation is the safeguard, and without this the
+ * right answer was buried in a list of thirty-six.
+ *
+ * Never a resolution. Only ever something to be asked about.
+ */
+function nearFor(shortName, roster, exact) {
+  const want = words(shortName);
+  if (!want.length) return [];
+
+  /*
+    TWO LETTERS WOULD SUGGEST HALF THE DIRECTORY. "Md" starts a word in
+    most of these names, so a short name has to be long enough for the
+    start of it to mean something. Three is where "Ali" stops matching
+    "Alimuddin, Alauddin, Aliya" all at once.
+  */
+  if (!want.every(function (w) { return w.length >= 3; })) return [];
+
+  const already = {};
+  (exact || []).forEach(function (p) { already[p.employee_id] = true; });
+
+  return roster.filter(function (p) {
+    if (already[p.employee_id]) return false;
+    const have = words(p.full_name);
+    /*
+      Every word of the short name begins a word of the full name. Anybody
+      for whom all of them are WHOLE words is in candidatesFor already and
+      has been dropped above, so what is left here always differs from the
+      sheet by at least one unfinished word.
+    */
+    return want.every(function (w) {
+      return have.some(function (h) { return h.indexOf(w) === 0; });
+    });
+  });
+}
+
+
+/**
  * Work out, for a list of short names, what is settled and what is not.
  *
  *   { resolved: [ {shortName, employeeId, fullName} ],
@@ -166,9 +211,19 @@ function propose(shortNames, roster, confirmed) {
       */
       const id = hits[0].employee_id;
       if (taken[id] && taken[id] !== name) {
+        /*
+          AND THE PERSON IT IS NOT. This branch is the one real sheet's
+          "Mamun": the only whole-word match is already somebody else's,
+          so the exact candidate is the one answer that CANNOT be right.
+          The near ones are offered after it for exactly that reason.
+        */
         unresolved.push({ shortName: name,
           why: 'that is the same person as "' + taken[id] + '"',
-          candidates: [{ employeeId: id, fullName: hits[0].full_name }] });
+          candidates: [{ employeeId: id, fullName: hits[0].full_name }]
+            .concat(nearFor(name, roster, hits).map(function (p) {
+              return { employeeId: p.employee_id, fullName: p.full_name,
+                       near: true };
+            })).slice(0, 8) });
         return;
       }
       resolved.push({ shortName: name, employeeId: id,
@@ -177,14 +232,19 @@ function propose(shortNames, roster, confirmed) {
       return;
     }
 
+    const near = nearFor(name, roster, hits);
     unresolved.push({
       shortName: name,
       why: hits.length === 0
-        ? 'no one in the team directory has that name'
+        ? (near.length ? 'no one has exactly that name'
+                       : 'no one in the team directory has that name')
         : hits.length + ' people in the directory could be this',
-      candidates: hits.slice(0, 8).map(function (p) {
+      candidates: hits.map(function (p) {
         return { employeeId: p.employee_id, fullName: p.full_name };
-      })
+      }).concat(near.map(function (p) {
+        return { employeeId: p.employee_id, fullName: p.full_name,
+                 near: true };
+      })).slice(0, 8)
     });
   });
 
@@ -394,6 +454,7 @@ async function ownersOf() {
 
 
 module.exports = {
+  nearFor,
   splitNames, words, candidatesFor, propose, namesInTasks,
   rebuildOwners, ownedBy, assignedObjectives, ownersOf
 };

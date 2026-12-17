@@ -6941,11 +6941,27 @@
         if (go) { objBookAdopt(); return; }
         const all = e.target.closest('[data-book-all]');
         if (all) { objBookConfirmAll(); return; }
+        /*
+          THE PICKER CARRIES data-book-name TOO, AND IS NOT A BUTTON.
+
+          Without this line, clicking the dropdown to open it matched
+          here, found no data-book-id on it, and sent an empty one - and
+          an empty id is how a name is marked as not a person at all. So
+          reaching for the right person would have settled it as nobody,
+          before the list had even appeared.
+        */
+        if (e.target.closest('select')) return;
         const name = e.target.closest('[data-book-name]');
         if (name) {
           objBookName(name.getAttribute('data-book-name'),
                       name.getAttribute('data-book-id'));
         }
+      });
+
+      bookOut.addEventListener('change', function (e) {
+        const who = e.target.closest('.obj-book-who');
+        if (!who || !who.value) return;
+        objBookName(who.getAttribute('data-book-name'), who.value);
       });
     }
 
@@ -7164,7 +7180,7 @@
   async function objBookPick(file) {
     const out = document.getElementById('objBookOut');
     const nm = document.getElementById('objFileName');
-    OBJBOOK.text = '';
+    OBJBOOK.body = null;
     OBJBOOK.look = null;
     if (!file) {
       if (nm) nm.textContent = 'No file chosen';
@@ -7181,7 +7197,16 @@
       const body = { text: got.roles || '', smart: got.smart || '',
                      track: got.track || '' };
       const look = await api('POST', '/api/objectives/book/look', body);
-      OBJBOOK.text = body;
+      /*
+        THE WHOLE BODY, KEPT AS THE BODY. It was called `text` and held
+        { text, smart, track }, and the two places that ask the server to
+        look again wrapped it a second time - { text: { text, ... } } -
+        so the server read an object where a sheet should be and said the
+        workbook had no Unique Roles headings on it. Confirming
+        thirty-two names produced that sentence under a screen that had
+        plainly just read them.
+      */
+      OBJBOOK.body = body;
       OBJBOOK.look = look;
       renderObjBookOut();
     } catch (e) {
@@ -7206,7 +7231,7 @@
     if (out) out.innerHTML = '<p class="obj-book-wait">Writing it' +
                              '&#x2026;</p>';
     try {
-      const sent = OBJBOOK.text || {};
+      const sent = OBJBOOK.body || {};
       const expect = {};
       if (look.counts) {
         expect.added = look.counts.added;
@@ -7225,7 +7250,7 @@
         track: sent.track || '', expect: expect
       });
       OBJBOOK.busy = false;
-      OBJBOOK.text = '';
+      OBJBOOK.body = null;
       OBJBOOK.look = null;
       const f = document.getElementById('objFile');
       if (f) f.value = '';
@@ -7273,9 +7298,9 @@
     try {
       const done = await api('POST', '/api/objectives/book/confirm',
                              { names: names });
-      if (OBJBOOK.text) {
+      if (OBJBOOK.body) {
         OBJBOOK.look = await api('POST', '/api/objectives/book/look',
-                                 { text: OBJBOOK.text });
+                                 OBJBOOK.body);
         renderObjBookOut();
       }
       /*
@@ -7308,9 +7333,9 @@
       await api('POST', '/api/objectives/book/name',
                 { short_name: shortName,
                   employee_id: employeeId || null });
-      if (OBJBOOK.text) {
+      if (OBJBOOK.body) {
         OBJBOOK.look = await api('POST', '/api/objectives/book/look',
-                                 { text: OBJBOOK.text });
+                                 OBJBOOK.body);
         renderObjBookOut();
       }
       await loadObjective();
@@ -7584,19 +7609,50 @@
       failure - so this is a to-do list and not an error.
     */
     const un = (look.names && look.names.unresolved) || [];
+    const dir = (look.names && look.names.directory) || [];
     if (un.length) {
       bits.push('<div class="obj-book-sec">Names still to place ' +
         '&#x2014; until then those objectives are yours only</div>');
       bits.push('<ul class="obj-book-names">' + un.map(function (u) {
+        /*
+          employeeId and fullName, which is what propose() returns.
+          Read as employee_id and full_name these were both undefined, so
+          the one suggestion the screen had to offer rendered as a blank
+          pill with no id on it - and pressing it sent an empty id, which
+          is how a name is marked as not a person at all.
+        */
         const opts = (u.candidates || []).map(function (c) {
-          return '<button type="button" class="obj-book-pick" ' +
+          /*
+            A NEAR ONE IS A GUESS AND SAYS SO. It is somebody whose name
+            only STARTS with what the sheet wrote, which the matcher
+            refuses to act on by itself - so it is drawn differently from
+            a name that genuinely matches, and the person decides.
+          */
+          return '<button type="button" class="obj-book-pick' +
+                 (c.near ? ' is-near' : '') + '" ' +
                  'data-book-name="' + escapeHtml(u.shortName) + '" ' +
-                 'data-book-id="' + escapeHtml(c.employee_id) + '">' +
-                 escapeHtml(c.full_name) + '</button>';
+                 'data-book-id="' + escapeHtml(c.employeeId) + '">' +
+                 escapeHtml(c.fullName) + '</button>';
         }).join('');
+
+        /*
+          AND ANYBODY ELSE IN THE DIRECTORY.
+
+          The matcher is deliberately strict, so the person it cannot
+          find is often one a human can name in a second. Without this
+          the only things on offer were a guess and "not a person".
+        */
+        const pick = '<select class="obj-book-who" ' +
+          'data-book-name="' + escapeHtml(u.shortName) + '">' +
+          '<option value="">Somebody else' + '&#x2026;' + '</option>' +
+          dir.map(function (d) {
+            return '<option value="' + escapeHtml(d.employeeId) + '">' +
+                   escapeHtml(d.fullName) + '</option>';
+          }).join('') + '</select>';
+
         return '<li><b>' + escapeHtml(u.shortName) + '</b> ' +
                '<span class="obj-book-why">' + escapeHtml(u.why) +
-               '</span>' + opts +
+               '</span>' + opts + pick +
                '<button type="button" class="obj-book-pick is-not" ' +
                'data-book-name="' + escapeHtml(u.shortName) + '" ' +
                'data-book-id="">Not a person</button></li>';
