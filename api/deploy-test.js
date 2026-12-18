@@ -584,6 +584,69 @@ async function main() {
 
   /*
     =======================================================================
+    THE WIRING BANNER IS READ FROM ITS OWN FILE, NOT HUNTED FOR IN THE LOG
+    =======================================================================
+
+    This is the regression guard for a check that cried wolf.
+
+    The first version searched the last 400 lines of eas.log for "THIS
+    COPY IS INCOMPLETE" and printed whatever it found, under the words
+    "Those lines are from this start." eas.log is appended to and never
+    emptied. The lines it found were from any start at all.
+
+    It then did exactly that: the stale file had been replaced, the server
+    started perfectly clean, and the restart still showed the banner from
+    two days before, timestamps and all - sending somebody to fix a thing
+    that was already fixed, twice. A diagnostic that reports a fault that
+    is gone is worse than none, because the next real one is not believed.
+
+    So the banner goes to wiring-report.txt, which is removed at the top of
+    every start and written again only when there is something to say. The
+    file existing means THIS start found a problem. Nothing can go stale,
+    because there is no window to guess at.
+
+    Against `runnable`, not the raw text: the comments in that script
+    explain this very bug and so quote the log-scraping it is about.
+  */
+  check('  THE WIRING BANNER COMES FROM ITS OWN FILE, NOT FROM eas.log',
+        /wiring-report\.txt/.test(runnable) &&
+        !/INCOMPLETE/.test(runnable),
+        'it still goes looking through the log for the banner, which ' +
+        'cannot tell this start from any earlier one');
+
+  const wipeAt = firstOf([/del[^\n]*wiring-report\.txt/i]);
+  const runAt = firstOf([/schtasks \/run/]);
+
+  check('  and the old report is taken away BEFORE anything is started',
+        wipeAt < runAt && wipeAt !== Infinity,
+        'report deleted at ' + wipeAt + ', task started at ' + runAt +
+        ' - a report left over from the last start would be read as this one');
+
+  /*
+    AND THE SAME PROPERTY AT THE OTHER END. server.js must remove the
+    report BEFORE it decides whether it has anything to say, or a start
+    with nothing wrong leaves yesterday's report sitting there - which is
+    the whole bug, moved one file along.
+  */
+  /* required here, not borrowed from further down the file - that const
+     is declared below this line and reading it early is a ReferenceError. */
+  const srvWire = require('./wiring').bare(
+    fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8'));
+  const clearAt = srvWire.indexOf('unlinkSync(REPORT)');
+  const decideAt = srvWire.indexOf('if (!broken.length) return;');
+  const writeAt = srvWire.indexOf('writeFileSync(REPORT');
+
+  check('  AND server.js CLEARS IT BEFORE IT DECIDES THERE IS NOTHING WRONG',
+        clearAt !== -1 && decideAt !== -1 && clearAt < decideAt,
+        'cleared at ' + clearAt + ', decided at ' + decideAt +
+        ' - a clean start would leave the last start\'s report behind');
+
+  check('  and writes it only once it has something to say',
+        writeAt !== -1 && writeAt > decideAt,
+        'written at ' + writeAt + ', decided at ' + decideAt);
+
+  /*
+    =======================================================================
     IT WAITS FOR THE SCHEDULER TO LET GO BEFORE IT ASKS FOR A START
     =======================================================================
 

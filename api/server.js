@@ -5220,6 +5220,34 @@ const HOST = process.env.HOST || '0.0.0.0';
     every one of them about every function called on it. A list has to
     be remembered. A walk cannot forget.
   */
+  /*
+    AND IT IS WRITTEN TO A FILE OF ITS OWN, NOT ONLY TO THE LOG.
+
+    The first version of this printed into eas.log and restart-eas.cmd
+    went looking for it there, in the last 400 lines. eas.log is
+    appended to and never emptied, so the lines it found could be from
+    any start at all - and it said, flatly, "Those lines are from this
+    start."
+
+    It then did exactly that: the file had been replaced, this server
+    started perfectly clean, and the restart still showed the banner
+    from two days earlier, timestamps and all. A check that cries wolf
+    about a fault already fixed is worse than no check, because the
+    next real one is not believed either.
+
+    So the report goes to its own file. It is removed at the top of
+    every start and written again only if there is something to say, so
+    the file existing means THIS server, on THIS start, found a problem.
+    There is no window to read, and nothing to go stale.
+  */
+  const REPORT = require('path').join(__dirname, 'wiring-report.txt');
+  const lines = [];
+  const say = function (line) {
+    lines.push(line === undefined ? '' : String(line));
+    console.error(line === undefined ? '' : line);
+  };
+  try { require('fs').unlinkSync(REPORT); } catch (e) { /* not there */ }
+
   let broken = [];
   try {
     broken = require('./wiring').missing(require.resolve('./server.js'));
@@ -5234,18 +5262,18 @@ const HOST = process.env.HOST || '0.0.0.0';
 
   const look = require('./wiring').about;
 
-  console.error('');
-  console.error('  ========================================================');
-  console.error('   THIS COPY IS INCOMPLETE AND SOME SCREENS WILL FAIL');
-  console.error('  ========================================================');
-  console.error('');
-  console.error('  These are called and are not there:');
+  say('');
+  say('  ========================================================');
+  say('   THIS COPY IS INCOMPLETE AND SOME SCREENS WILL FAIL');
+  say('  ========================================================');
+  say('');
+  say('  These are called and are not there:');
   broken.forEach(function (b) {
-    console.error('      ' + b.from + ' calls ' + b.as + '.' + b.fn + '()');
-    console.error('          and ' + b.file.replace(/^\.\//, '') +
+    say('      ' + b.from + ' calls ' + b.as + '.' + b.fn + '()');
+    say('          and ' + b.file.replace(/^\.\//, '') +
                   '.js does not export it');
   });
-  console.error('');
+  say('');
 
   /*
     WHERE IT WAS LOADED FROM, AND WHEN IT WAS LAST WRITTEN.
@@ -5275,18 +5303,18 @@ const HOST = process.env.HOST || '0.0.0.0';
     if (seen[key]) return;
     seen[key] = true;
     if (caller) {
-      console.error('      ' + caller.path +
+      say('      ' + caller.path +
                     (caller.when ? '   (last written ' + caller.when + ')'
                                  : ''));
     }
-    console.error('      ' + mod.path +
+    say('      ' + mod.path +
                   (mod.when ? '   (last written ' + mod.when + ')' : ''));
   });
-  console.error('');
-  console.error('  Two files disagree. Whichever of those was written');
-  console.error('  LONGER AGO is the one that was never saved - replace');
-  console.error('  it with the current copy and restart.');
-  console.error('');
+  say('');
+  say('  Two files disagree. Whichever of those was written');
+  say('  LONGER AGO is the one that was never saved - replace');
+  say('  it with the current copy and restart.');
+  say('');
 
   /*
     AND THE ONE CAUSE THAT LOOKS LIKE NOTHING AT ALL.
@@ -5308,15 +5336,24 @@ const HOST = process.env.HOST || '0.0.0.0';
 
   if (ghosts.length) {
     ghosts.forEach(function (g) {
-      console.error('  THERE IS A FILE WITH NO .js EXTENSION SHADOWING IT:');
-      console.error('      ' + g.shadow);
-      console.error('');
-      console.error('  Node loads an exact filename before it tries .js, so');
-      console.error('  that file is being run and the .js beside it is not.');
-      console.error('  DELETE it - the .js beside it is the real one:');
-      console.error('      del "' + g.shadow + '"');
-      console.error('');
+      say('  THERE IS A FILE WITH NO .js EXTENSION SHADOWING IT:');
+      say('      ' + g.shadow);
+      say('');
+      say('  Node loads an exact filename before it tries .js, so');
+      say('  that file is being run and the .js beside it is not.');
+      say('  DELETE it - the .js beside it is the real one:');
+      say('      del "' + g.shadow + '"');
+      say('');
     });
+  }
+
+  try {
+    require('fs').writeFileSync(REPORT, lines.join('\n') + '\n', 'utf8');
+  } catch (e) {
+    /*
+      A report that cannot be written must not stop the server either.
+      It was printed above, so the log still has it.
+    */
   }
 })();
 

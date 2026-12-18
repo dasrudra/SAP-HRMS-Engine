@@ -164,6 +164,11 @@ if "!KILLED!"=="0" echo         nothing was holding it
 rem  A moment for Windows to release the socket.
 ping -n 4 127.0.0.1 >nul
 
+rem  And take yesterday's wiring report away before anything starts, so
+rem  that if one is there afterwards it was written by THIS start. See
+rem  :wiring at the bottom of this file for why that matters.
+del /f /q "%~dp0wiring-report.txt" >nul 2>&1
+
 rem --- 4. start it again ----------------------------------------------------
 echo   [4/5] starting the task
 schtasks /run /tn "%TASK%" >nul 2>&1
@@ -330,32 +335,42 @@ rem ---------------------------------------------------------------------------
 rem  server.js checks, before it serves anything, that every function its
 rem  routes call is actually exported by the module they call it on. When one
 rem  is missing it prints the name, the file it loaded, and when that file
-rem  was last written.
+rem  was last written - and writes the same thing to wiring-report.txt.
 rem
-rem  It printed that into eas.log, which is where everything the task runs
-rem  goes - and nobody reads a log file at the moment they are standing at a
-rem  prompt wondering why one feature is broken. A diagnostic nobody sees is
-rem  not a diagnostic. So it is pulled out and shown HERE, where the person
-rem  who just restarted is already looking.
+rem  It is shown HERE because nobody reads a log file at the moment they are
+rem  standing at a prompt wondering why one feature is broken. A diagnostic
+rem  nobody sees is not a diagnostic.
+rem
+rem  IT IS READ FROM THAT FILE AND NOT FROM eas.log, AND THAT IS THE WHOLE
+rem  POINT. The first version searched the last 400 lines of eas.log for the
+rem  banner. eas.log is appended to and never emptied, so the lines it found
+rem  could be from any start at all - and it then said, flatly, "Those lines
+rem  are from this start."
+rem
+rem  It did exactly that: the file had been replaced, the server started
+rem  perfectly clean, and the restart still showed the banner from two days
+rem  earlier, timestamps and all, sending somebody to fix a thing that was
+rem  already fixed. Crying wolf about a fault that is gone is worse than
+rem  saying nothing, because the next real one is not believed either.
+rem
+rem  server.js deletes that file at the top of every start, and step 4 above
+rem  deletes it too before the task is told to run. So the file being there
+rem  means this server, on this start, found a problem. Nothing to go stale,
+rem  and no window to guess at.
 rem
 rem  Nothing is printed when there is nothing wrong.
 rem ---------------------------------------------------------------------------
 :wiring
-if not exist "%LOG%" exit /b 0
-set "WIRED="
-for /f "usebackq delims=" %%L in (`powershell -NoProfile -Command ^
-  "$t=@(Get-Content '%LOG%' -Tail 400 -ErrorAction SilentlyContinue);" ^
-  "for($i=$t.Count-1;$i -ge 0;$i--){ if($t[$i] -match 'THIS COPY IS INCOMPLETE'){" ^
-  "$e=[Math]::Min($i+16,$t.Count-1); ($t[$i..$e] -join [char]10); break } }"`) do (
-  if not defined WIRED echo.
-  set "WIRED=1"
-  echo   %%L
-)
-if defined WIRED (
-  echo.
-  echo   Those lines are from this start. Until it is fixed, the screens
-  echo   that use those functions fail with a message about something else.
-)
+set "REPORT=%~dp0wiring-report.txt"
+if not exist "%REPORT%" exit /b 0
+echo.
+rem  Through PowerShell rather than for /f, which silently drops the blank
+rem  lines that make the banner readable and chokes on a path with a ! in it.
+powershell -NoProfile -Command ^
+  "Get-Content -LiteralPath '%REPORT%' | ForEach-Object { '  ' + $_ }"
+echo.
+echo   That is from this start. Until it is fixed, the screens that use
+echo   those functions fail with a message about something else.
 exit /b 0
 
 :tail

@@ -71,6 +71,13 @@ preview/
 # is one line and prints what it wrote.
 api/run-eas.cmd
 api/run-eas.xml
+
+# What server.js found wrong with itself on the way up, on ONE machine, at
+# ONE start. It is deleted at the top of every start and written again only
+# if there is something to say, so it is true for about as long as the
+# process it describes. Committed, it would be somebody else's fault
+# arriving as gospel.
+api/wiring-report.txt
 .DS_Store
 Thumbs.db
 *.log
