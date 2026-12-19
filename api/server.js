@@ -1101,16 +1101,44 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       shared and `plan` is the same list for everybody.
     */
     const canSeeAll = me.admin;
+
+    /*
+      A UNIQUE ROLE IS INDIVIDUAL, AND THAT IS TRUE OF AN ADMIN TOO.
+
+      This read `if (canSeeAll) return true` and so handed an admin all
+      ninety-six on the Unique Roles tab - which is the Everyone tab's
+      job, and leaves the admin with no screen that shows their OWN
+      work. Two tabs saying the same thing is not more access, it is one
+      tab missing.
+
+      So the filter is the same for everybody: the KPI objectives, the
+      ones they are named on, and the ones nobody is named on yet.
+      Everything else belongs to somebody, and belongs on Everyone.
+    */
     const visible = tasks.tasks.filter(function (t) {
-      if (canSeeAll) return true;
       if (t.kpi) return true;
       if (me.owns && me.owns[t.id]) return true;
       return !(me.assigned && me.assigned[t.id]);
     });
 
-    const progress = canSeeAll
+    /*
+      THE CARDS DESCRIBE THE TAB THEY SIT ABOVE.
+
+      `progress` is what the reader can see on the SMART and Unique Roles
+      tabs - their own roles, counted once each against their own
+      squares. The SMART half of it is unaffected by which list is
+      passed: objProgressAll reads the plan from `plan` and `autoAll`,
+      both of which are the department's and the same for everybody.
+
+      `progressAll` is the department's, for the Everyone tab, where
+      counting PAIRS is the point: six people on one monthly check are
+      six pieces of work, and five of them having ticked is five done.
+    */
+    const progress =
+      obj.objProgressAll(plan, visible, log, periods, want, now, autoAll);
+    const progressAll = canSeeAll
       ? obj.objProgressAll(plan, deptTasks, deptLog, periods, want, now, autoAll)
-      : obj.objProgressAll(plan, visible, log, periods, want, now, autoAll);
+      : null;
 
     /*
       ---- and the third screen, which only an admin is sent ----
@@ -1256,8 +1284,11 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       screen rather than protect anything. It shrinks to nothing as the
       names are confirmed.
 
-      An admin and the master see all of them, which is what they were
-      asked to be able to do.
+      AN ADMIN IS NOT AN EXCEPTION HERE. Everybody's unique roles are the
+      Everyone tab, which an admin alone is sent; this tab is the
+      reader's own work, and an admin has some. Showing them all ninety
+      here left them with two tabs saying the same thing and no screen
+      of their own.
     */
     const taskList = visible.map(function (t) {
       const entry = log.byKey[obj.objLogKey(want, obj.OBJ_KIND_TASK, t.id)];
@@ -1309,6 +1340,13 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         the squares rather than take it on trust.
       */
       progress: progress,
+      /*
+        The department's, for the Everyone tab's cards. null for anybody
+        who is not sent that tab - the figures are not shipped to a page
+        that does not draw them, because a tab hidden on the page and
+        sent anyway is one devtools tab away from being read.
+      */
+      progressAll: progressAll,
       // What the ninety are doing this month, which is also what the
       // UNIQUE_ROLES milestone is scored from.
       unique: (autoAll[want] || {}).UNIQUE_ROLES || null,
@@ -1369,7 +1407,14 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
 
       plan: { rows: planRows, weight: planWeight,
               filled: plan.rows.length > 0, count: planCount },
-      tasks: { list: taskList, count: tasks.count, groups: tasks.groups,
+      /*
+        `count` is WHAT THIS READER IS SHOWN, not how many exist. It
+        sends the tab its badge, and a badge reading 96 over a grid of
+        four is a page disagreeing with itself. How many there are in
+        all is `counts.objectives` plus `counts.hidden` for anyone who
+        needs it, and the Everyone tab for an admin.
+      */
+      tasks: { list: taskList, count: taskList.length, groups: tasks.groups,
                filled: tasks.filled },
       /*
         objScore reads plan.weight for its `outOf`, and the narrow reader

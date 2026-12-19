@@ -3375,6 +3375,84 @@ async function main() {
         smartCard.replace(/\s+/g, ' ').slice(0, 140));
 
   /*
+    =======================================================================
+    AND PRESSING ADOPT SENDS WHICH MILESTONES THE CARD SHOWED
+    =======================================================================
+
+    The server refuses an adopt whose named removals are not the ones it
+    would make now, because a deletion is the one difference here that
+    uploading the file again cannot put back. That guard is only worth
+    anything if the PAGE actually sends the list - and nothing here
+    drove it. Taking `removedIds` out of what the page sends broke no
+    test at all: the guard was alive on the server and dead from the
+    screen, which is the only place anybody presses the button.
+
+    THE REQUEST IS CAUGHT AND ANSWERED HERE, NOT LET THROUGH. This
+    fixture's sheet carries one milestone, so adopting it for real would
+    retire every other milestone in the database - which is the whole
+    behaviour being added, and not something a UI test may do to the
+    machine that keeps the record. So the call is intercepted, its body
+    read, and a refusal handed back. Nothing is written, and the page
+    code that builds the body is the code that ran.
+  */
+  let sentBody = null;
+  await p.route('**/api/objectives/book/adopt', async function (route) {
+    try { sentBody = JSON.parse(route.request().postData() || '{}'); }
+    catch (e) { sentBody = { unreadable: String(e) }; }
+    /*
+      200 with ok:false, not 409. The page's api() treats ok:false as a
+      refusal either way, and a real status code would be picked up by
+      the watcher that fails this suite on any non-2xx the portal saw -
+      reporting this file's own stub as a fault in the system.
+    */
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ ok: false, stale: true,
+        error: 'Held by portal-ui-test. Nothing was written.' })
+    });
+  });
+
+  const planBeforeHold = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_plan'))[0].n;
+
+  await p.evaluate(function () {
+    const b = document.querySelector('#objBookOut [data-book-adopt]');
+    if (b) b.click();
+  });
+  await p.waitForTimeout(1200);
+  await p.unroute('**/api/objectives/book/adopt');
+
+  const se = (sentBody && sentBody.expect && sentBody.expect.smart) || null;
+  check('PRESSING ADOPT SENDS WHICH MILESTONES WOULD BE REMOVED, BY NAME',
+        Boolean(se) && Array.isArray(se.removedIds) &&
+        se.removedIds.length === se.removed && se.removed > 0,
+        JSON.stringify(se));
+
+  /*
+    Read defensively: with removedIds gone this line used to end the run
+    with a bare TypeError, so everything after it - including the guard
+    that says the held request wrote nothing - never ran. A suite that
+    dies reports less than one that fails.
+  */
+  const sentIds = (se && Array.isArray(se.removedIds)) ? se.removedIds : null;
+  check('  and they are the ones the card had just listed',
+        Boolean(sentIds) && sentIds.every(function (id) {
+          return smartCard.indexOf(id) !== -1; }),
+        JSON.stringify(sentIds) + ' against the card');
+
+  /*
+    MEASURED ACROSS THE HELD REQUEST, not against the count at the top of
+    the file. This block is about the interception; other sections put
+    their own fixtures in obj_plan before it, and comparing with those in
+    place fails on a page that did exactly the right thing.
+  */
+  const afterHeld = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_plan'))[0].n;
+  check('  and holding that request wrote nothing',
+        afterHeld === planBeforeHold,
+        afterHeld + ' milestones, ' + planBeforeHold + ' before the press');
+
+  /*
     TWO MILESTONES FROM ONE CELL, AND THE GRID IS WHERE THAT IS DECIDED.
 
     One Milestones cell holds several numbered milestones separated by
@@ -3453,7 +3531,26 @@ async function main() {
 
     SAFE TO DRIVE WITH A NEARLY EMPTY SHEET because this is a look: it
     writes nothing, and the assertion below checks that it wrote nothing.
+
+    THE AUTO-COUNTED MILESTONE IS THIS BLOCK'S OWN.
+
+    It used to rely on one already being in the database. On a sandbox
+    that happened to have one the three checks below passed; on one that
+    did not they reported "(no warning)" against a page behaving
+    perfectly - and, worse, they would have passed with the warning
+    deleted on any machine where no milestone is counted that way.
+    A check that needs a row must create the row.
   */
+  const AUTO_PLAN = 'TEST-PRT-AUTO';
+  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', [AUTO_PLAN]);
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight,
+                           objective, milestone, expected_outcome,
+                           count_type, target, per, owner, auto_source)
+     VALUES ($1, $2, 'TEST-PRT Category', 5, 'TEST-PRT objective',
+             'TEST-PRT count every unique role', '', 'NUMBER', 96, 'MONTH',
+             '', 'UNIQUE_ROLES')`, [AUTO_PLAN, OBJ_ROW]);
+
   await p.evaluate(function () {
     const head = ['Objective ID', 'Closing Objectives', 'Objective name',
                   'Group', 'Area', 'KPI', 'Frequency', 'Responsible Person',
@@ -3477,8 +3574,14 @@ async function main() {
   check('A SHORTER SHEET WARNS THAT A MILESTONE COUNTS THE OLD NUMBER',
         /counted by how many unique roles/.test(warn) &&
         /\b1\b/.test(warn), warn.slice(0, 200) || '(no warning)');
+  /*
+    BY ITS ID, the one this block put there. /OBJ-\d+/ was a pattern
+    matching any id-shaped string, which only ever held because the
+    sandbox happened to carry a milestone numbered that way - it would
+    pass just as happily naming the wrong milestone.
+  */
   check('  and it says which milestone, and what to press',
-        /OBJ-\d+/.test(warn) && /How it is counted/.test(warn),
+        warn.indexOf(AUTO_PLAN) !== -1 && /How it is counted/.test(warn),
         warn.slice(0, 200) || '(no warning)');
 
   /*
@@ -3506,6 +3609,15 @@ async function main() {
   check('  and the sheet that triggered it wrote nothing and removed nothing',
         prtAdded === 0 && prtKept > 1,
         prtAdded + ' added, ' + prtKept + ' objectives still on record');
+
+  /*
+    AND THE WARNING'S OWN MILESTONE GOES, here rather than at the end.
+    It is counted UNIQUE_ROLES, so leaving it in place would make every
+    preview after this one carry a warning about a milestone this file
+    invented. sweepObjective takes it too, by row_id, for a run that
+    does not reach this line.
+  */
+  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', [AUTO_PLAN]);
 
   /*
     ---------------------------------------------------------------------
@@ -3781,14 +3893,27 @@ async function main() {
         namesLeft + ' left');
 
   /*
-    AND NOTHING ON RECORD IS PROPOSED FOR REMOVAL. A SMART sheet has no
-    id column, so a reworded milestone looks exactly like a deleted one -
-    the card has to say "left alone" where the roles half says "removed".
+    AND WHAT IS NOT ON THE SHEET IS LISTED FOR REMOVAL, BY NAME.
+
+    This asserted the opposite - "left exactly as they are" - and that
+    was the bug: the sheet is the whole plan for the period, the quarter
+    was shortened from thirty-three milestones to seventeen, and the
+    screen went on showing thirty-three.
+
+    The sentence underneath it matters as much as the list. A SMART
+    milestone is matched on its own words, so one that was REWORDED
+    rather than retired appears here too, and the card has to say so
+    before somebody adopts a typo.
   */
-  check('  and nothing on record is proposed for removal',
-        /left exactly as they are|left alone/i.test(smartCard) &&
-        !/Removed from the record/.test(smartCard),
-        smartCard.replace(/\s+/g, ' ').slice(0, 200));
+  check('  and what is not on the sheet is listed for removal',
+        /would be removed/i.test(smartCard) &&
+        /\bOBJ-\d+|TEST-PRT/.test(smartCard),
+        smartCard.replace(/\s+/g, ' ').slice(0, 220));
+
+  check('  and it warns that a reworded milestone looks the same as a gone one',
+        /REWORDED/.test(smartCard) &&
+        /recorded against these goes with them/i.test(smartCard),
+        smartCard.replace(/\s+/g, ' ').slice(0, 220));
 
   const afterSmart = (await db.query(
     'SELECT count(*)::int AS n FROM obj_plan ' +
@@ -3796,6 +3921,7 @@ async function main() {
     "   OR objective LIKE '%Prt browser%'"))[0].n;
   check('  and drawing the SMART preview writes nothing either',
         afterSmart === 0, afterSmart + ' row(s)');
+
 
   /*
     ---------------------------------------------------------------------

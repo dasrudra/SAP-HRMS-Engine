@@ -944,9 +944,41 @@ chk('  a changed row is not also counted as unchanged',
       shown(three).indexOf('ZZV-002') !== -1 &&
       shown(one).indexOf('ZZV-002') !== -1);
 
-  chk('THE MASTER SEES EVERY ONE OF THEM',
-      shown(boss).join(',') === 'ZZV-001,ZZV-002' && boss.counts.hidden === 0,
-      JSON.stringify({ shown: shown(boss), hidden: boss.counts.hidden }));
+  /*
+    AND THE MASTER IS SHOWN THEIR OWN, LIKE EVERYBODY ELSE.
+
+    This asserted the opposite - that an admin saw all ninety-six here -
+    and that was the bug. Everybody's unique roles are the Everyone tab,
+    which an admin alone is sent; THIS tab is the reader's own work, and
+    an admin has some. Showing them all of it here left an admin with
+    two tabs saying the same thing and no screen of their own.
+
+    `boss` is VIS THREE signed as MASTER, so role is the only difference
+    between the two reads: they must now show the same objectives.
+  */
+  chk('THE MASTER IS SHOWN THEIR OWN, NOT EVERYBODY ELSE\'S',
+      shown(boss).join(',') === shown(three).join(',') &&
+      boss.counts.hidden === three.counts.hidden,
+      JSON.stringify({ master: shown(boss), person: shown(three),
+                       hidden: boss.counts.hidden }));
+
+  chk('  and the tab badge counts what the grid draws, not what exists',
+      boss.tasks.count === boss.tasks.list.length &&
+      boss.tasks.count === boss.counts.objectives,
+      JSON.stringify({ badge: boss.tasks.count,
+                       rows: boss.tasks.list.length,
+                       hidden: boss.counts.hidden }));
+
+  /*
+    AND EVERYBODY ELSE'S IS STILL THERE, on the tab that is for it. The
+    check above would also pass if an admin had simply lost the access -
+    this is the half that says they have not.
+  */
+  chk('  while everybody else\'s is on the Everyone tab, which only they get',
+      boss.everyone && boss.everyone.rows.length > 0 &&
+      three.everyone === null,
+      JSON.stringify({ master: boss.everyone ? boss.everyone.rows.length : null,
+                       person: three.everyone }));
 
   chk('  and an ordinary account is told how many it is not being shown',
       three.counts.hidden > one.counts.hidden,
@@ -1012,10 +1044,23 @@ chk('  a changed row is not also counted as unchanged',
                        objectivesUnchanged:
                          bossPlus.counts.objectives === boss.counts.objectives }));
 
-  chk('  AND THE ADMIN CARD MOVES WITH IT, SO IT IS COUNTED OVER PAIRS',
-      bossPlus.progress.tasks.base === boss.progress.tasks.base + 1,
+  /*
+    THE EVERYONE CARD, which is the one counted over pairs. `progress`
+    is now the admin's own work - two tabs, two cards - so the figure
+    that must move when one more person is named is progressAll's.
+  */
+  chk('  AND THE EVERYONE CARD MOVES WITH IT, SO IT IS COUNTED OVER PAIRS',
+      bossPlus.progressAll.tasks.base === boss.progressAll.tasks.base + 1,
+      JSON.stringify({ before: boss.progressAll.tasks.base,
+                       after: bossPlus.progressAll.tasks.base }));
+
+  chk('  and the admin\'s OWN card does not, because it is not their role',
+      bossPlus.progress.tasks.base === boss.progress.tasks.base,
       JSON.stringify({ before: boss.progress.tasks.base,
                        after: bossPlus.progress.tasks.base }));
+
+  chk('  and an ordinary account is sent no department figure at all',
+      three.progressAll === null, JSON.stringify(three.progressAll));
 
   /*
     AND THE MILESTONE IS SCORED OVER PAIRS TOO. UNIQUE_ROLES feeds a
@@ -2420,19 +2465,64 @@ chk('  a changed row is not also counted as unchanged',
   const planWas = await db.query(
     'SELECT ' + adopt.PLAN_COLUMNS + ' FROM obj_plan ORDER BY milestone_id');
 
+  /*
+    =========================================================================
+    EVERY SHEET THIS SECTION ADOPTS CARRIES WHAT IS ALREADY ON RECORD
+    =========================================================================
+
+    The SMART half of a workbook REPLACES: the sheet is the whole plan
+    for the period, so a milestone that is not on it has been retired
+    and is deleted, with its progress.
+
+    Which makes a fixture of five rows a bomb. Adopting it says every
+    other milestone in the database has been retired - and on the one
+    machine that keeps the record, that is the record. The roles half of
+    this suite ate real data exactly this way once already; this is the
+    same guard, applied before it could happen a second time.
+
+    So a sheet about to be ADOPTED is built the way a real one is: every
+    milestone already on record, reproduced field for field so it reads
+    as neither new nor corrected, and then the rows under test. What the
+    file retires is then only ever its own.
+
+    A sheet handed to look() alone is safe and some of them below say so
+    on purpose - look writes nothing.
+  */
+  const keepRows = planWas.map(function (r) {
+    return srow(r.category || '', r.objective || '', r.details || '',
+                [r.milestone], r.weight === null ? '' : String(r.weight),
+                r.expected_outcome || '');
+  });
+  const withRecord = function (sheet) {
+    return sheet.replace(SHEAD, [SHEAD].concat(keepRows).join('\n'));
+  };
+  const smartDb = withRecord(smartSheet);
+
   const smBoss = { id: BK[0] };
 
   /* ---- what it would do, and then what it did ---- */
-  const look1 = await adopt.look({ smart: smartSheet, track: trackSheet });
+  const look1 = await adopt.look({ smart: smartDb, track: trackSheet });
   chk('A WORKBOOK WITH ONLY A SMART SHEET IS A LEGITIMATE WORKBOOK',
       look1.ok === true && look1.smart && look1.smart.ok === true,
       JSON.stringify(look1).slice(0, 120));
   chk('  it reads every milestone and proposes to add them all',
       look1.smart.counts.added === 5 && look1.smart.counts.changed === 0,
       JSON.stringify(look1.smart.counts));
-  chk('  and says what is on record that it does not mention',
-      look1.smart.counts.kept === planWas.length,
-      look1.smart.counts.kept + ' kept of ' + planWas.length + ' on record');
+  chk('  and nothing already on record is proposed for removal',
+      look1.smart.counts.removed === 0,
+      look1.smart.counts.removed + ' of ' + planWas.length +
+      ' on record would go - the sheet carries them all');
+
+  /*
+    AND THE SAME SHEET WITHOUT THEM SAYS THEY WOULD GO. look() writes
+    nothing, so this is the one safe place to ask the question. Without
+    it "removes none of them" below could pass on a fixture that simply
+    never omits anything.
+  */
+  const lookBare = await adopt.look({ smart: smartSheet, track: trackSheet });
+  chk('  while a sheet that omits them says every one of them would go',
+      lookBare.smart.counts.removed === planWas.length,
+      lookBare.smart.counts.removed + ' of ' + planWas.length);
 
   /*
     AND IT SAYS WHAT EACH NEW ONE WOULD COUNT, BEFORE ANYTHING IS WRITTEN.
@@ -2453,7 +2543,7 @@ chk('  a changed row is not also counted as unchanged',
       /Objective/.test(first.source || ''),
       JSON.stringify({ id: first.id, source: first.source }));
 
-  const did = await adopt.adopt({ smart: smartSheet, track: trackSheet },
+  const did = await adopt.adopt({ smart: smartDb, track: trackSheet },
                                 smBoss, { smart: look1.smart.counts });
   chk('IT WRITES THEM', did.ok === true, did.error);
 
@@ -2509,11 +2599,20 @@ chk('  a changed row is not also counted as unchanged',
       JSON.stringify(det && { o: det.objective, d: det.details }));
 
   /* ---- the same file again is no work at all ---- */
-  const look2 = await adopt.look({ smart: smartSheet, track: trackSheet });
+  const look2 = await adopt.look({ smart: smartDb, track: trackSheet });
+  /*
+    The five of this suite's own AND the ones already on record that the
+    sheet carries - `same` is a figure about the whole sheet, and the
+    sheet is now built the way a real one is. Nothing removed either,
+    which is the half that matters: a file adopted twice must not retire
+    on the second pass what it wrote on the first.
+  */
   chk('THE SAME FILE A SECOND TIME CHANGES NOTHING',
       look2.smart.counts.added === 0 && look2.smart.counts.changed === 0 &&
-      look2.smart.counts.same === 5,
-      JSON.stringify(look2.smart.counts));
+      look2.smart.counts.removed === 0 &&
+      look2.smart.counts.same === planWas.length + 5,
+      JSON.stringify(look2.smart.counts) + ' over ' + planWas.length +
+      ' on record');
 
   /*
     WHICH IS THE WHOLE POINT OF MATCHING ON THE TEXT. Without it every
@@ -2525,7 +2624,7 @@ chk('  a changed row is not also counted as unchanged',
   chk('  and leaves no duplicate behind', dupes[0].n === 5, String(dupes[0].n));
 
   /* ---- a correction, and what a correction may not touch ---- */
-  const smEdited = smartSheet
+  const smEdited = smartDb
     .replace('Zed Operation\tZed objective one', 'Zed Ops\tZed objective one!')
     .replace('\t20\tZed outcome one', '\t25\tZed outcome one');
   const look3 = await adopt.look({ smart: smEdited, track: trackSheet });
@@ -2579,22 +2678,72 @@ chk('  a changed row is not also counted as unchanged',
       look4.smart.counts.changed === 0,
       JSON.stringify(look4.smart.changed));
 
-  /* ---- and nothing is ever removed ---- */
-  const partial = [SHEAD,
+  /*
+    ---- a shorter sheet retires what it leaves out ----
+
+    THE WHOLE REASON THIS HALF WAS CHANGED. The quarter was shortened
+    from thirty-three milestones to seventeen, the file said seventeen,
+    and the screen went on showing thirty-three because this half only
+    added and corrected while the unique-roles half replaced.
+
+    Four of the five Zed milestones are left off. The milestones already
+    on record are carried, so what goes is only ever this suite's own.
+  */
+  const partial = withRecord([SHEAD,
     srow('Zed Operation', 'Zed objective one!', 'Zed details one',
          ['1. Zed monitor 40 processes and keep 99.5% uptime.'], '25',
-         'Zed outcome one')].join('\n');
+         'Zed outcome one')].join('\n'));
   const look5 = await adopt.look({ smart: partial });
-  chk('A SHEET MISSING MOST OF ITS MILESTONES REMOVES NONE OF THEM',
-      look5.smart.counts.kept === planWas.length + 4 &&
-      look5.smart.counts.added === 0,
+  chk('A SHEET MISSING MOST OF ITS MILESTONES RETIRES THEM',
+      look5.smart.counts.removed === 4 && look5.smart.counts.added === 0,
       JSON.stringify(look5.smart.counts));
+  chk('  and names the four it would retire, not only how many',
+      look5.smart.removed.length === 4 &&
+      look5.smart.removed.every(function (r) {
+        return /Zed /.test(r.text); }),
+      JSON.stringify(look5.smart.removed.map(function (r) { return r.id; })));
 
-  await adopt.adopt({ smart: partial }, smBoss, { smart: look5.smart.counts });
+  /*
+    A PROGRESS ROW AGAINST ONE OF THEM, so that the log being cleared is
+    measured rather than assumed. Milestone ids count up from the
+    highest on record, so a retired one's ticks would otherwise be
+    inherited by whatever is added next under the same id.
+  */
+  /*
+    Read defensively. With the removals gone the assertions above fail
+    by name, and then this line used to end the whole run with a bare
+    TypeError - so everything below it, including the guard that says
+    the record survived, never ran at all. A suite that dies reports
+    less than one that fails.
+  */
+  const doomed = (look5.smart.removed[0] || {}).id || 'OBJ-NONE-WAS-NAMED';
+  await db.query(
+    "INSERT INTO obj_log (period, kind, ref_id, marks, by_id) " +
+    "VALUES ($1, 'PLAN', $2, 'Y', $3) ON CONFLICT DO NOTHING",
+    [PERIOD, doomed, BK[0]]);
+  const logWas = await db.query(
+    "SELECT count(*)::int AS n FROM obj_log WHERE kind = 'PLAN' " +
+    'AND ref_id = $1', [doomed]);
+
+  await adopt.adopt({ smart: partial }, smBoss,
+                    { smart: look5.smart.counts });
   const smLeft = await db.query(
     "SELECT count(*)::int AS n FROM obj_plan WHERE milestone LIKE '%Zed %'");
-  chk('  and adopting it leaves every one of them alone',
-      smLeft[0].n === 5, String(smLeft[0].n));
+  chk('  and adopting it leaves the one the sheet still carries',
+      smLeft[0].n === 1, String(smLeft[0].n));
+
+  const logNow = await db.query(
+    "SELECT count(*)::int AS n FROM obj_log WHERE kind = 'PLAN' " +
+    'AND ref_id = $1', [doomed]);
+  chk('  AND THE PROGRESS RECORDED AGAINST A RETIRED ONE GOES WITH IT',
+      logWas[0].n === 1 && logNow[0].n === 0,
+      logWas[0].n + ' before, ' + logNow[0].n + ' after');
+
+  const planKept = await db.query(
+    "SELECT count(*)::int AS n FROM obj_plan WHERE milestone NOT LIKE '%Zed %'");
+  chk('  AND EVERY MILESTONE THAT WAS ALREADY ON RECORD IS STILL THERE',
+      planKept[0].n === planWas.length,
+      planKept[0].n + ' of ' + planWas.length);
 
   /*
     AND IT TOUCHES NO OBJECTIVE AT ALL. The two halves of the workbook are
@@ -2608,13 +2757,42 @@ chk('  a changed row is not also counted as unchanged',
       tasksLeft[0].n + ' of ' + tasksWere);
 
   /* ---- a preview that has gone smStale ---- */
-  const look6 = await adopt.look({ smart: smartSheet, track: trackSheet });
-  const smStale = await adopt.adopt({ smart: smartSheet, track: trackSheet },
+  const look6 = await adopt.look({ smart: smartDb, track: trackSheet });
+  const smStale = await adopt.adopt({ smart: smartDb, track: trackSheet },
     smBoss, { smart: { added: look6.smart.counts.added + 3,
                        changed: look6.smart.counts.changed } });
   chk('A SMART PREVIEW THAT NO LONGER MATCHES IS REFUSED',
       smStale.ok === false && smStale.stale === true,
       JSON.stringify(smStale).slice(0, 100));
+
+  /*
+    AND WHICH MILESTONES GO, BY NAME, NOT ONLY HOW MANY.
+
+    Counts alone let one removal be swapped for another: the preview
+    said OBJ-014 would go, somebody adopted a different workbook in
+    between, and now it is OBJ-021 that is about to. One removal either
+    way, so the figures agree and the list the person read was about a
+    different milestone. Every other difference here survives uploading
+    the file again; a deletion does not, which is what makes it the one
+    worth checking by name.
+  */
+  const look7 = await adopt.look({ smart: partial });
+  const smSwap = await adopt.adopt({ smart: partial }, smBoss,
+    { smart: { added: look7.smart.counts.added,
+               changed: look7.smart.counts.changed,
+               removed: look7.smart.counts.removed,
+               removedIds: look7.smart.removed
+                 .map(function (r) { return r.id; })
+                 .slice(1).concat(['OBJ-NOT-A-REAL-ONE']) } });
+  chk('A SMART REMOVAL THE PREVIEW DID NOT NAME IS REFUSED',
+      smSwap.ok === false && smSwap.stale === true,
+      JSON.stringify(smSwap).slice(0, 110));
+
+  const smLeftAll = await db.query(
+    'SELECT count(*)::int AS n FROM obj_plan');
+  chk('  and nothing was written when it was',
+      smLeftAll[0].n === planWas.length + 1,
+      smLeftAll[0].n + ', expected ' + (planWas.length + 1));
 
 
   // =========================================================================
@@ -2778,7 +2956,13 @@ chk('  a changed row is not also counted as unchanged',
     same. Two readings of the same rows, which have to agree.
   */
   const evT = evBoss.everyone.total;
-  const evCard = evBoss.progress.tasks.overall;
+  /*
+    progressAll, NOT progress. The Everyone table sits under the Everyone
+    tab's card, and that is the department's figure. `progress` is the
+    admin's own handful of roles now, and comparing this table against it
+    compares the department with one person.
+  */
+  const evCard = evBoss.progressAll.tasks.overall;
 
   /*
     THE TABLE ADDS UP TO THE CARD, BAR WHAT BELONGS TO NOBODY.

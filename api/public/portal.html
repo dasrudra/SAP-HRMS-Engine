@@ -4801,7 +4801,15 @@
     const all = data.progress;
     if (!all) { box.innerHTML = ''; return; }
 
-    const side = OBJ.sheet === 'plan' ? all.plan : all.tasks;
+    /*
+      THE CARDS FOLLOW THE TAB. Unique Roles is the reader's own work, so
+      its cards are their own; Everyone is the department, so its cards
+      are the department's - counted in pairs, which is what that tab is
+      for. An admin without the department figures falls back to their
+      own rather than showing a blank card.
+    */
+    const dept = (OBJ.sheet === 'all' && data.progressAll) || all;
+    const side = OBJ.sheet === 'plan' ? all.plan : dept.tasks;
     const month = side.month;
     const whole = side.overall;
     /*
@@ -4816,7 +4824,7 @@
     const unit = OBJ.sheet === 'plan'
       ? 'milestones'
       : 'ticks on the ' + side.base + ' EAS objectives';
-    const months = all.months + ' month' + (all.months === 1 ? '' : 's');
+    const months = dept.months + ' month' + (dept.months === 1 ? '' : 's');
 
     box.innerHTML =
       objTile({
@@ -7243,7 +7251,10 @@
       }
       if (look.smart && look.smart.ok) {
         expect.smart = { added: look.smart.counts.added,
-                         changed: look.smart.counts.changed };
+                         changed: look.smart.counts.changed,
+                         removed: look.smart.counts.removed,
+                         removedIds: (look.smart.removed || [])
+                           .map(function (r) { return r.id; }) };
       }
       const done = await api('POST', '/api/objectives/book/adopt', {
         text: sent.text || '', smart: sent.smart || '',
@@ -7268,8 +7279,9 @@
         if (done.smart && done.smart.ok) {
           const sc = done.smart.counts;
           said.push(escapeHtml(String(sc.added)) +
-            ' SMART milestones added and ' +
-            escapeHtml(String(sc.changed)) + ' corrected');
+            ' SMART milestones added, ' +
+            escapeHtml(String(sc.changed)) + ' corrected and ' +
+            escapeHtml(String(sc.removed)) + ' removed');
         }
         out.innerHTML = '<p class="obj-book-done">Adopted. ' +
           said.join('. ') + '.</p>';
@@ -7386,7 +7398,7 @@
       '<li><b>' + c.added + '</b> to add</li>' +
       '<li><b>' + c.changed + '</b> to correct</li>' +
       '<li><b>' + c.same + '</b> unchanged</li>' +
-      '<li><b>' + c.kept + '</b> left alone</li>' +
+      '<li><b>' + c.removed + '</b> to remove</li>' +
       '</ul>');
 
     const how = function (r) {
@@ -7433,16 +7445,19 @@
         'column for it, so there is nothing for it to disagree with.</p>');
     }
 
-    if (c.kept) {
-      bits.push('<div class="obj-book-sec">On record and not in this ' +
-        'file &#x2014; left exactly as they are</div>');
-      bits.push('<ul class="obj-book-rows">' + sm.kept.map(function (r) {
-        return '<li><code>' + escapeHtml(r.id) + '</code> ' +
-               escapeHtml(r.text) + '</li>';
-      }).join('') + '</ul>');
-      bits.push('<p class="obj-book-note">A SMART milestone is matched on ' +
-        'its own words, so a reworded one looks exactly like a deleted ' +
-        'one. Nothing here is ever removed by a file.</p>');
+    if (c.removed) {
+      bits.push('<div class="obj-book-sec is-gone">On record and not in ' +
+        'this file &#x2014; these would be removed</div>');
+      bits.push('<ul class="obj-book-rows is-gone">' +
+        sm.removed.map(function (r) {
+          return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+                 escapeHtml(r.text) + '</li>';
+        }).join('') + '</ul>');
+      bits.push('<p class="obj-book-note">The sheet is the whole plan for ' +
+        'the period, so what is not on it has been retired. Anything ' +
+        'recorded against these goes with them. A milestone is matched on ' +
+        'its own words, so one that was REWORDED rather than retired ' +
+        'appears here too &#x2014; read the list before you adopt.</p>');
     }
 
     if (sm.problems && sm.problems.length) {
@@ -7661,7 +7676,8 @@
 
     const sm = look.smart;
     const nothing = (!c || (!c.added && !c.changed && !c.removed)) &&
-      (!sm || !sm.ok || (!sm.counts.added && !sm.counts.changed));
+      (!sm || !sm.ok ||
+       (!sm.counts.added && !sm.counts.changed && !sm.counts.removed));
     bits.push(nothing
       ? '<p class="obj-book-done">Everything in that file is already on ' +
         'record. Nothing to do.</p>'

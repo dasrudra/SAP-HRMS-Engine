@@ -261,10 +261,10 @@ async function smartLook(smartText, trackText) {
     read: parsed.rows.length,
     problems: parsed.problems,
     counts: { added: diff.added.length, changed: diff.changed.length,
-              kept: diff.kept.length, same: diff.same },
+              removed: diff.removed.length, same: diff.same },
     added: nextIds(stored, diff.added, diff.lineRow),
     changed: diff.changed,
-    kept: diff.kept,
+    removed: diff.removed,
     track: { placed: Object.keys(track.placed).length,
              unplaced: track.unplaced }
   };
@@ -404,9 +404,20 @@ async function adopt(sheets, who, expect) {
   const wantSmart = want.smart || {};
   const haveSmart = (now.smart && now.smart.ok) ? now.smart.counts : null;
   const sameSmart = !haveSmart ||
-    ['added', 'changed'].every(function (k) {
+    ['added', 'changed', 'removed'].every(function (k) {
       return wantSmart[k] === undefined || Number(wantSmart[k]) === haveSmart[k];
     });
+
+  /*
+    AND WHICH MILESTONES GO, BY NAME, for the reason given above: a
+    removal is the one difference here that uploading the file again
+    cannot put back. The SMART half deletes now, so it earns the same
+    check the unique-roles half has.
+  */
+  const smartOnes = !Array.isArray(wantSmart.removedIds) || !haveSmart ||
+    (wantSmart.removedIds.length === now.smart.removed.length &&
+     wantSmart.removedIds.slice().sort().join(',') ===
+       now.smart.removed.map(function (r) { return r.id; }).sort().join(','));
 
   /*
     AND WHICH ONES GO, NOT ONLY HOW MANY.
@@ -427,7 +438,7 @@ async function adopt(sheets, who, expect) {
      want.removedIds.slice().sort().join(',') ===
        now.removed.map(function (r) { return r.id; }).sort().join(','));
 
-  if (!same || !sameOnes || !sameSmart) {
+  if (!same || !sameOnes || !sameSmart || !smartOnes) {
     return { ok: false, stale: true,
       error: 'The objectives have changed since you looked at that file. ' +
              'Nothing was written. Choose the file again to see what it ' +
@@ -577,6 +588,31 @@ async function writeSmart(client, smart) {
     await client.query(
       'UPDATE obj_plan SET ' + sets.join(', ') + ' WHERE milestone_id = $1',
       vals);
+  }
+
+  /*
+    AND WHAT IS NOT IN THE SHEET ANY MORE GOES, with its progress.
+
+    The sheet is the whole plan for the period, not a list of additions
+    to it. Shortening the quarter from thirty-three milestones to
+    seventeen left the other sixteen on screen with no way to retire
+    them, because this half of the file only ever added and corrected
+    while the unique-roles half replaced.
+
+    THE LOG ROWS GO WITH THEM, and that is not tidying. Milestone ids
+    are handed out by counting up from the highest one on record, so
+    deleting OBJ-030..033 lowers the ceiling and the next milestone
+    added becomes OBJ-030 - which would silently inherit the ticks of a
+    milestone retired a quarter ago. A deleted milestone has no
+    progress to keep, and keeping it is how a figure goes quietly
+    wrong.
+  */
+  const gone = (smart.removed || []).map(function (r) { return r.id; });
+  if (gone.length) {
+    await client.query(
+      "DELETE FROM obj_log WHERE kind = 'PLAN' AND ref_id = ANY($1)", [gone]);
+    await client.query(
+      'DELETE FROM obj_plan WHERE milestone_id = ANY($1)', [gone]);
   }
 }
 

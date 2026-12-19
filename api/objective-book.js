@@ -574,7 +574,7 @@ function parseTrack(text) {
 /**
  * What the SMART sheet would change.
  *
- *   { added: [...], changed: [{id, text, fields}], kept: [...], same: n }
+ *   { added: [...], changed: [{id, text, fields}], removed: [...], same: n }
  *
  * NOTHING IS EVER REMOVED, AND THIS IS THE ONE PLACE THE TWO SHEETS
  * DIFFER ON PURPOSE.
@@ -675,15 +675,33 @@ function compareSmart(parsed, stored, placed) {
     } else { same++; }
   });
 
+  /*
+    WHAT IS ON RECORD AND NOT IN THE SHEET GOES.
+
+    This was `kept` - listed and left alone - and that was wrong on the
+    one thing the file is for. A SMART sheet is the whole plan for a
+    period, not a list of additions to it: the quarter's objectives were
+    shortened from thirty-three milestones to seventeen, the file said
+    seventeen, and the screen went on showing thirty-three because
+    sixteen retired ones had nowhere to go.
+
+    The unique-roles half of the same workbook has always replaced. Two
+    halves of one file behaving differently is not a policy, it is an
+    oversight, and it leaves a number on screen that is not the plan.
+
+    writeSmart takes the log rows with them. A milestone that is gone
+    has no progress to report, and leaving the rows lets a later
+    milestone inherit its ticks the day its id comes round again.
+  */
   const inSheet = {};
   (parsed.rows || []).forEach(function (r) { inSheet[r.key] = true; });
-  const kept = (stored || [])
+  const removed = (stored || [])
     .filter(function (s) { return !inSheet[smartKey(s.milestone)]; })
     .map(function (s) {
       return { id: s.milestone_id, text: s.milestone, category: s.category };
     });
 
-  return { added: added, changed: changed, kept: kept, same: same,
+  return { added: added, changed: changed, removed: removed, same: same,
            lineRow: lineRow };
 }
 
