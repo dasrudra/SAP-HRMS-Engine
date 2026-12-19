@@ -4718,7 +4718,18 @@
       '</div>' +
       '<div class="tile-value">' + o.value +
         (o.unit ? '<em>' + escapeHtml(o.unit) + '</em>' : '') + '</div>' +
-      (meter ? '<div class="tile-bar">' + meter + '</div>' : '') +
+      /*
+        THE TRACK DRAWS EVEN WHEN EVERY SEGMENT IS NOUGHT.
+
+        It used to be left out when there was nothing to put in it, and
+        nought is exactly when the reader needs it most: a tile reading
+        "0 %" over an empty card says nothing about what the nought is
+        out of, and the card goes bare at the one moment it is worth
+        looking at. An empty track is a sentence - this much, none of
+        it done.
+      */
+      '<div class="tile-bar">' + meter + '</div>' +
+      (o.keys ? '<ul class="obj-key is-flat">' + o.keys + '</ul>' : '') +
       '<div class="tile-note">' + o.foot + '</div>' +
     '</div>';
   }
@@ -4766,9 +4777,9 @@
 
 
   /** One line of the key beside the ring. */
-  function objKeyRow(cls, name, pct) {
+  function objKeyRow(cls, name, n, raw) {
     return '<li><i class="' + cls + '"></i><span>' + escapeHtml(name) +
-      '</span><b>' + pct + '%</b></li>';
+      '</span><b>' + n + (raw ? '' : '%') + '</b></li>';
   }
 
 
@@ -4839,6 +4850,26 @@
         */
         parts: [{ pct: month.onTime, tone: 'g' },
                 { pct: month.late, tone: 'a' }],
+        /*
+          THE SAME THREE ROWS AS THE RING BESIDE IT, in counts.
+
+          Two cards side by side were two different shapes - a number
+          over an empty half-card, and a ring with a key - so the pair
+          read as one finished card and one unfinished one. They are
+          the same question over two spans of time and should be the
+          same object twice.
+
+          Counts here and percentages there on purpose: a month is
+          small enough to count, and somebody checking this is counting
+          ticks, not dividing. The three add up to the month's total,
+          which the line underneath states.
+        */
+        keys: month.total
+          ? objKeyRow('is-ontime', 'On time', month.onTimeN, 1) +
+            objKeyRow('is-late', 'Delayed', month.lateN, 1) +
+            objKeyRow('is-undone', 'Not done',
+                      Math.max(0, month.total - month.ticked), 1)
+          : '',
         /*
           THE FRACTION IT CAME FROM, so the figure can be checked against
           the column of squares beside it rather than taken on trust.
@@ -5082,42 +5113,104 @@
 
     const t = all.total;
     /* class "r" is app.css's own right-align; see th.r, td.r there. */
-    const cell = function (n) { return '<td class="r">' + n + '</td>'; };
+    const cell = function (n, flag) {
+      return '<td class="r' + (n ? (flag ? ' ' + flag : '') : ' is-nil') +
+             '">' + n + '</td>';
+    };
+
+    /*
+      ---- THE METER IS THE WHOLE ROW, NOT THE DONE PART OF IT ----
+
+      It used to draw done/checks and nothing else. On a department that
+      has recorded almost nothing that is thirty-five identical empty
+      pills - a column of pure noise, and the one question worth asking
+      of this table is invisible in it: of what has NOT been done, how
+      much was due and how much has not come round yet?
+
+      Three segments, and they are the three columns beside them, so the
+      bar can be checked against the numbers rather than taken on trust:
+
+          done      indigo - the page's own accent
+          notDone   red    - elapsed and not ticked
+          upcoming  grey   - has not come round
+
+      done + notDone + upcoming === slots exactly (objective-everyone.js
+      proves it), so the three percentages sum to 100 with no rounding
+      fudge and the bar always fills.
+
+      WHY NOT GREEN FOR DONE. Green against red is the classic pair a
+      deuteranope cannot separate, and here the two sit directly against
+      each other: the palette validator puts them at dE 6.4, inside the
+      band that is only legal with a second encoding. The page's own
+      indigo scores 27.3 against the same red. It is also already a
+      token here, so the table borrows a colour rather than inventing
+      one.
+
+      Identity is never colour alone: every segment is a numbered column
+      in the same row, the legend sits above, and each segment carries
+      its own count on hover.
+    */
+    const seg = function (n, slots, cls, title) {
+      if (!n || !slots) return '';
+      return '<i class="' + cls + '" style="width:' +
+             ((n / slots) * 100).toFixed(3) + '%" title="' +
+             title + ' ' + n + ' of ' + slots + '"></i>';
+    };
 
     const row = function (p, tag) {
-      const bar = p.slots
+      const pct = p.slots
         ? Math.max(0, Math.min(100, Math.round((p.done / p.slots) * 100)))
         : 0;
-      const tone = bar >= 80 ? 'is-good' : bar >= 40 ? 'is-mid' : 'is-low';
       return '<tr' + (tag ? ' class="' + tag + '"' : '') + '>' +
-        '<td><b>' + escapeHtml(p.name || p.id) + '</b>' +
-        (p.name ? '<span class="obj-all-id">' + escapeHtml(p.id) +
-                  '</span>' : '') + '</td>' +
-        cell(p.roles) + cell(p.slots) + cell(p.done) + cell(p.silent) +
-        cell(p.ahead) +
-        '<td class="obj-all-pct"><span class="obj-all-bar ' + tone + '">' +
-        '<i style="width:' + bar + '%"></i></span>' +
-        '<b>' + bar + '%</b></td></tr>';
+        '<td class="obj-all-who"><b>' + escapeHtml(p.name || p.id) + '</b>' +
+        /* on p.id, not p.name: the total line has a name and no id, and
+           was drawing an empty span under it. */
+        (p.id ? '<span class="obj-all-id">' + escapeHtml(p.id) +
+                '</span>' : '') + '</td>' +
+        cell(p.roles) + cell(p.slots) + cell(p.done, 'is-done') +
+        cell(p.notDone, 'is-late') + cell(p.upcoming) +
+        '<td class="obj-all-pct"><span class="obj-all-bar">' +
+        seg(p.done, p.slots, 'is-done', 'Done') +
+        seg(p.notDone, p.slots, 'is-late', 'Not done') +
+        seg(p.upcoming, p.slots, 'is-next', 'Upcoming') +
+        '</span><b' + (pct ? '' : ' class="is-nil"') + '>' +
+        pct + '%</b></td></tr>';
+    };
+
+    const th = function (name, why, right) {
+      return '<th' + (right ? ' class="r"' : '') + ' title="' + why +
+             '">' + name + '</th>';
     };
 
     return '<div class="obj-all">' +
+      '<div class="obj-all-key">' +
+        '<span><i class="is-done"></i>Done' +
+          '<em>ticked</em></span>' +
+        '<span><i class="is-late"></i>Not done' +
+          '<em>came round, nobody ticked it</em></span>' +
+        '<span><i class="is-next"></i>Upcoming' +
+          '<em>has not come round yet</em></span>' +
+      '</div>' +
       '<table class="obj-all-tb"><thead><tr>' +
-      '<th>Person</th><th class="r">Roles</th>' +
-      '<th class="r">Squares</th><th class="r">Done</th>' +
-      '<th class="r">Not said</th><th class="r">Not due</th>' +
-      '<th>Progress</th>' +
+      th('Person', 'Everybody named on at least one unique role') +
+      th('Roles', 'How many unique roles this person is named on', 1) +
+      th('Checks', 'Every time one of those roles has to be checked, ' +
+                   'from October to the month on screen. A role checked ' +
+                   'daily counts once per working day.', 1) +
+      th('Done', 'Checks that have been ticked', 1) +
+      th('Not done', 'The check came round and nobody ticked it - ' +
+                     'either marked as missed, or left blank', 1) +
+      th('Upcoming', 'Has not come round yet', 1) +
+      th('Progress', 'Done, not done and upcoming, as a share of Checks') +
       '</tr></thead><tbody>' +
       all.rows.map(function (p) { return row(p, ''); }).join('') +
       '</tbody><tfoot>' +
       row({ name: t.people + ' people', id: '', roles: t.roles,
-            slots: t.slots, done: t.done, silent: t.silent,
-            ahead: t.ahead, pct: t.pct }, 'is-total') +
+            slots: t.slots, done: t.done, notDone: t.notDone,
+            upcoming: t.upcoming, pct: t.pct }, 'is-total') +
       '</tfoot></table>' +
-      '<p class="obj-all-note"><b>Squares</b> is every monitoring period ' +
-      'of every role this person holds, over the months up to the one on ' +
-      'screen. <b>Done</b> is the ones ticked. <b>Not said</b> came and ' +
-      'went with nobody marking them either way, and <b>Not due</b> have ' +
-      'not arrived yet.</p>' +
+      '<p class="obj-all-note"><b>Done</b>, <b>Not done</b> and ' +
+      '<b>Upcoming</b> add up to <b>Checks</b> on every line.</p>' +
       '</div>';
   }
 

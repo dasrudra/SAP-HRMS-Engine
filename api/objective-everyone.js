@@ -103,6 +103,33 @@ function tally(tasks, byKey, periods, now) {
     p.ahead = Math.max(0, p.slots - p.due);
     /* Elapsed, and nobody said either way. */
     p.silent = Math.max(0, p.due - p.onTime - p.missed);
+
+    /*
+      =====================================================================
+      THE THREE THE TABLE SHOWS, WHICH ADD UP TO `slots` AND ALWAYS WILL
+      =====================================================================
+
+      It used to print done / silent / ahead, and those three do NOT add
+      up: a square somebody marked as missed is in none of them. On a
+      row reading 41 roles, 895 checks, 0 done, 742, 153 it happens to
+      look right only because nobody has marked one missed yet. The day
+      anybody does, the row quietly stops adding up and the screen says
+      nothing about where the difference went.
+
+        notDone   elapsed and not ticked - marked missed or left silent.
+                  One column, because the reading a person acts on is
+                  "this came round and did not happen", and whether
+                  somebody typed N or said nothing does not change it.
+
+        upcoming  has not come round AND is not already ticked. Without
+                  that second half, a square ticked early would be
+                  counted twice - once as done, once as still to come.
+
+      done + notDone + upcoming === slots, for every row, always. The
+      total line adds the same three, so the table foots.
+    */
+    p.notDone = Math.max(0, p.due - p.onTime);
+    p.upcoming = Math.max(0, p.slots - p.due - (p.done - p.onTime));
     return p;
   });
 
@@ -125,9 +152,11 @@ function tally(tasks, byKey, periods, now) {
  */
 function total(rows) {
   const sum = { people: (rows || []).length, roles: 0, slots: 0, done: 0,
-                due: 0, onTime: 0, missed: 0, late: 0, ahead: 0, silent: 0 };
+                due: 0, onTime: 0, missed: 0, late: 0, ahead: 0, silent: 0,
+                notDone: 0, upcoming: 0 };
   (rows || []).forEach(function (p) {
     ['roles', 'slots', 'done', 'due', 'onTime', 'missed', 'late', 'ahead',
+     'notDone', 'upcoming',
      'silent'].forEach(function (k) { sum[k] += p[k]; });
   });
   sum.pct = sum.slots ? Math.round((sum.done / sum.slots) * 100) : 0;

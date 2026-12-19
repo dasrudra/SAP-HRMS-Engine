@@ -875,12 +875,12 @@ chk('  a changed row is not also counted as unchanged',
     }
     return body;
   };
-  const tick = async function (id, objective, slot, role) {
+  const tick = async function (id, objective, slot, role, mark) {
     const r = await fetch(B + '/api/objectives/tick-task', {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' }, asMe(id, role)),
       body: JSON.stringify({ task_id: objective, period: PERIOD,
-                             slot: slot, mark: 'Y' })
+                             slot: slot, mark: mark || 'Y' })
     });
     return { status: r.status, body: await r.json() };
   };
@@ -2877,6 +2877,21 @@ chk('  a changed row is not also counted as unchanged',
   await tick(EV[0], 'ZZE-001', 0);
 
   /*
+    AND EVANDER MARKS HIS SQUARE OF THE SAME OBJECTIVE AS MISSED.
+
+    This exists because without it the footing assertion below cannot
+    fail. The table used to print done / silent / ahead, and those three
+    do NOT add up - a square somebody marked N is in none of them. On
+    this sandbox, and on his machine today, `missed` is nought on every
+    single row, so done + silent + ahead happens to equal slots and an
+    assertion that they add up passes while the bug is present.
+
+    One N mark anywhere is the whole difference between a test of the
+    arithmetic and a test of this week's data.
+  */
+  await tick(EV[1], 'ZZE-001', 0, undefined, 'N');
+
+  /*
     AND SOMEBODY TICKS THE ONE NOBODY IS NAMED ON. Written straight in,
     because the route refuses a tick on an objective that is not yours -
     which is right, and is also how this state arises on a real machine:
@@ -2955,7 +2970,75 @@ chk('  a changed row is not also counted as unchanged',
     function; `done` is every tick, and the card's `overall.ticked` the
     same. Two readings of the same rows, which have to agree.
   */
+  /*
+    =====================================================================
+     EVERY LINE ADDS UP - done + notDone + upcoming === checks
+    =====================================================================
+
+    The table prints three numbers beside a figure that is their sum,
+    and says so underneath. If they ever stop adding up the screen is
+    lying in a way nobody can see: the three look plausible, the total
+    looks plausible, and only the subtraction gives it away.
+
+    It printed done / silent / ahead before, and a square marked N is
+    in NONE of those three - so the line quietly lost it. Evander's
+    missed mark above is what makes this assertion able to fail.
+  */
+  const evFoot = (evBoss.everyone.rows || []).filter(function (p) {
+    return p.done + p.notDone + p.upcoming !== p.slots;
+  });
+  chk('EVERY LINE OF THE TABLE ADDS UP TO ITS OWN CHECKS',
+      evFoot.length === 0,
+      JSON.stringify(evFoot.slice(0, 3).map(function (p) {
+        return { id: p.id, done: p.done, notDone: p.notDone,
+                 upcoming: p.upcoming, slots: p.slots };
+      })));
+
+  /*
+    AND THE FIXTURE REALLY DOES PRODUCE THE CASE. An assertion about
+    marked-missed squares is worth nothing on a database that has none,
+    and that is every database here until the line above was added.
+  */
+  const evMissed = (evBoss.everyone.rows || [])
+    .reduce(function (a, p) { return a + p.missed; }, 0);
+  chk('  and at least one square really is marked missed, or it proves nothing',
+      evMissed > 0, 'missed across the table: ' + evMissed);
+
+  /*
+    AND A MISSED SQUARE IS COUNTED AS NOT DONE, not quietly dropped.
+    notDone is "elapsed and not ticked", which has to hold whether the
+    reason was an N or nobody saying anything at all.
+  */
+  const evHim = (evBoss.everyone.rows || []).filter(function (p) {
+    return p.id === EV[1];
+  })[0];
+  chk('  and a square somebody marked missed counts as not done',
+      Boolean(evHim) && evHim.missed > 0 && evHim.notDone >= evHim.missed,
+      JSON.stringify(evHim && { id: evHim.id, missed: evHim.missed,
+                                notDone: evHim.notDone,
+                                silent: evHim.silent }));
+
   const evT = evBoss.everyone.total;
+
+  /* The total line is three sums, and it has to foot like every row. */
+  chk('  and so does the total line',
+      evT.done + evT.notDone + evT.upcoming === evT.slots,
+      JSON.stringify({ done: evT.done, notDone: evT.notDone,
+                       upcoming: evT.upcoming, slots: evT.slots }));
+
+  /*
+    AND THE TOTAL IS THE ROWS ADDED UP, for the two new columns as well.
+    total() sums a list of key names, and a column left off that list is
+    added nowhere and reads as NaN or nought - which looks like a figure
+    rather than like a fault.
+  */
+  const evAdd = (evBoss.everyone.rows || []).reduce(function (a, p) {
+    a.notDone += p.notDone; a.upcoming += p.upcoming; return a;
+  }, { notDone: 0, upcoming: 0 });
+  chk('  and both new columns are the rows added up, not left off the list',
+      evT.notDone === evAdd.notDone && evT.upcoming === evAdd.upcoming,
+      JSON.stringify({ total: [evT.notDone, evT.upcoming],
+                       rows: [evAdd.notDone, evAdd.upcoming] }));
   /*
     progressAll, NOT progress. The Everyone table sits under the Everyone
     tab's card, and that is the department's figure. `progress` is the

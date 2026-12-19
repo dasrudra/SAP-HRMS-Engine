@@ -2417,7 +2417,19 @@
     position: sticky; top: 0; z-index: 1;
   }
   th.r, td.r { text-align: right; }
-  tbody td {
+  /*
+    tfoot AND NOT ONLY tbody.
+
+    A total row was getting the browser's own 1px of padding while every
+    row above it had 16, so its figures sat fifteen pixels to the left of
+    the column they belong to. Nothing looked broken - the columns were
+    the right width and the heading lined up - the numbers simply did not
+    sit under their own headings, which is the one thing a total row is
+    for. It belongs here and not on the page that noticed it: a table's
+    three row groups are one treatment, and the next total row anywhere
+    should not have to find this out again.
+  */
+  tbody td, tfoot td {
     padding: 10px 16px; border-top: 1px solid var(--border);
     font-variant-numeric: tabular-nums;
   }

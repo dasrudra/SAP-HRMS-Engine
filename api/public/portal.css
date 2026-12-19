@@ -3783,6 +3783,15 @@
     text-anchor: middle; dominant-baseline: central;
     letter-spacing: -.02em; transform: none;
   }
+  /*
+    The ring's key sits beside it, so it centres itself in the column.
+    The month tile's sits under a full-width meter, so it does not: it
+    is a list of three lines and wants to start where the meter starts.
+  */
+  #objStats .obj-key.is-flat {
+    justify-content: flex-start; gap: 6px;
+    margin-top: 12px; flex: 1 1 auto;
+  }
   #objStats .obj-key {
     list-style: none; margin: 0; padding: 0; min-width: 0;
     display: grid; gap: 6px; font-size: 12.6px;
@@ -4971,32 +4980,115 @@
   }
 
 
-  .obj-all-pct { white-space: nowrap; min-width: 128px; }
-  .obj-all-pct b { font-size: 12.4px; }
+  /*
+    ---- THE NUMBERS ----
+
+    Tabular figures so a column of counts lines up digit over digit.
+    Without them 895 and 111 are different widths and the eye cannot
+    compare a column at a glance, which is the only reason the column
+    is there.
+
+    The numeric columns are held narrow on purpose. Left to themselves
+    they share the width equally with Person and a two-digit count ends
+    up with two hundred pixels of air around it, which pushes the
+    figures so far apart that nothing can be read across a row.
+  */
+  .obj-all-tb td.r, .obj-all-tb th.r {
+    font-variant-numeric: tabular-nums;
+    width: 78px;
+  }
+  .obj-all-who { width: auto; }
+
+  /* A zero is a fact, not a finding: it should not pull the eye. */
+  .obj-all-tb td.is-nil, .obj-all-pct b.is-nil { color: var(--ob-faint); }
+  /* The two that carry a reading wear it in the figure as well as the bar. */
+  .obj-all-tb td.is-done { color: var(--ob-accent); font-weight: 600; }
+  .obj-all-tb td.is-late { color: #b42318; font-weight: 600; }
+
+  /*
+    PERSON TAKES THE SLACK, NOT PROGRESS.
+
+    With auto layout the browser hands the spare width to whichever
+    columns have not claimed one, and that was Person AND Progress -
+    so the meter floated out on its own with three hundred pixels of
+    nothing between it and the figures it is a picture of. Naming a
+    width here leaves Person as the only column that can grow, which
+    is the one that should: it holds the names.
+  */
+  .obj-all-pct, .obj-all-tb th:last-child {
+    white-space: nowrap; width: 180px;
+  }
+  .obj-all-pct b { font-size: 12.4px; font-variant-numeric: tabular-nums; }
 
   .obj-all-bar {
-    display: inline-block; vertical-align: middle;
-    width: 74px; height: 7px; margin-right: 8px;
+    display: inline-flex; vertical-align: middle;
+    width: 118px; height: 8px; margin-right: 10px;
     background: var(--ob-line); border-radius: 99px; overflow: hidden;
   }
-  .obj-all-bar i { display: block; height: 100%; border-radius: 99px; }
   /*
-    Three tones and not a gradient. A gradient says every value is a
-    little different from the next; three say "fine", "slipping" and
-    "needs looking at", which is the only reading anybody acts on.
+    THE 2px GAP IS A BORDER, NOT A FLEX GAP. flex gap adds to the
+    segments' widths, and the three already come to exactly 100%, so
+    the last one would be pushed out of the bar. A right border in the
+    surface colour takes its 2px out of the segment that owns it, and
+    the arithmetic survives.
   */
-  .obj-all-bar.is-good i { background: #0d9488; }
-  .obj-all-bar.is-mid  i { background: #b45309; }
-  .obj-all-bar.is-low  i { background: #b42318; }
+  .obj-all-bar i {
+    display: block; height: 100%; box-sizing: border-box;
+    border-right: 2px solid var(--ob-paper);
+  }
+  .obj-all-bar i:last-child { border-right: 0; }
+  .obj-all-bar i.is-done { background: var(--ob-accent); }
+  .obj-all-bar i.is-late { background: #f04438; }
+  .obj-all-bar i.is-next { background: var(--ob-line-2); }
+
+  /*
+    ---- THE LEGEND ----
+
+    Above the table and not below it. A key printed under thirty-five
+    rows is read after the reader has already guessed, and a guess at
+    red is "bad" when what it means here is "this came round and nobody
+    did it" - which is the same thing only if you already knew.
+  */
+  .obj-all-key {
+    display: flex; flex-wrap: wrap; gap: 8px 10px;
+    margin: 2px 2px 14px; font-size: 12px;
+  }
+  /*
+    Each key is a chip, so the swatch, the name and what it means read
+    as one object. Loose on the page they ran together - "Done ticked
+    Not done came round" is one sentence to the eye.
+  */
+  .obj-all-key span {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 11px 5px 9px;
+    background: var(--ob-paper); border: 1px solid var(--ob-line);
+    border-radius: 99px; color: var(--ob-ink); font-weight: 600;
+  }
+  .obj-all-key i {
+    width: 10px; height: 10px; border-radius: 3px; flex: none;
+  }
+  .obj-all-key i.is-done { background: var(--ob-accent); }
+  .obj-all-key i.is-late { background: #f04438; }
+  .obj-all-key i.is-next { background: var(--ob-line-2); }
+  /*
+    --ob-dim and not --ob-faint: faint is #98a2b3, which is 2.5:1 on
+    this surface. It is legal for a disabled control and not for the
+    one line that says what the colour beside it means.
+  */
+  .obj-all-key em {
+    font-style: normal; font-weight: 400; color: var(--ob-dim);
+    padding-left: 2px;
+  }
 
   .obj-all-tb tfoot tr.is-total td {
     border-top: 2px solid var(--ob-line-2);
     background: var(--ob-paper);
     font-weight: 700;
   }
+  /* A total is the department, so it keeps its colour but not its alarm. */
+  .obj-all-tb tfoot tr.is-total td.is-late { color: #b42318; }
   /* The shared marker stripe is for a row you can act on; a total is not. */
   .obj-all-tb tfoot tr td:first-child::before { content: none; }
-  .obj-all-tb tfoot .obj-all-bar i { background: var(--ob-ink, #334155); }
 
   .obj-all-note {
     margin: 12px 2px 2px; font-size: 12px; line-height: 1.6;
@@ -5007,12 +5099,27 @@
   .obj-book-sec.is-top { margin-top: 4px; }
 
   @media (max-width: 720px) {
-    /* Squares and Not due are the two a phone can do without. */
+    /*
+      THREE GO, AND PROGRESS IS NOT ONE OF THEM.
+
+      Four columns and the meter did not fit in 390px, and what fell off
+      the right-hand edge was the meter - the one thing on the row that
+      can be read without reading. So Roles, Checks and Upcoming go:
+      Checks is the sum of the other three, Upcoming is the one nobody
+      has to act on, and Roles is context rather than a finding. All
+      three are still in the bar, and all of them come back on a screen
+      wide enough to hold them.
+    */
+    .obj-all-tb th:nth-child(2), .obj-all-tb tr td:nth-child(2),
     .obj-all-tb th:nth-child(3), .obj-all-tb tr td:nth-child(3),
     .obj-all-tb th:nth-child(6), .obj-all-tb tr td:nth-child(6) {
       display: none;
     }
-    .obj-all-bar { width: 44px; }
+    .obj-all-tb td, .obj-all-tb th { padding-left: 10px; padding-right: 10px; }
+    .obj-all-tb td.r, .obj-all-tb th.r { width: 52px; }
+    .obj-all-pct, .obj-all-tb th:last-child { width: 104px; }
+    .obj-all-bar { width: 58px; margin-right: 7px; }
+    .obj-all-key em { display: none; }
   }
 
   /*

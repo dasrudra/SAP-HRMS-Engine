@@ -3963,7 +3963,42 @@ async function main() {
       bars: tb.querySelectorAll('.obj-all-bar').length,
       headBg: getComputedStyle(tb.querySelector('th')).backgroundImage,
       chips: (document.getElementById('objFilters') || {}).innerHTML || '',
-      card: !document.getElementById('objBook').hidden
+      card: !document.getElementById('objBook').hidden,
+
+      /* the three numbers on each line, and the figure they add to */
+      foots: body.filter(function (tr) {
+        return num(tr, 3) + num(tr, 4) + num(tr, 5) !== num(tr, 2);
+      }).length,
+      footFoots: num(foot, 3) + num(foot, 4) + num(foot, 5) === num(foot, 2),
+
+      /* the meter: what it is made of, and whether it fills */
+      segs: Array.prototype.slice
+        .call(body[0].querySelectorAll('.obj-all-bar i'))
+        .map(function (i) {
+          return { cls: i.className, w: parseFloat(i.style.width),
+                   tip: i.title };
+        }),
+
+      /* the key above it, and what each swatch is painted */
+      keys: Array.prototype.slice
+        .call(document.querySelectorAll('.obj-all-key span'))
+        .map(function (x) {
+          const i = x.querySelector('i');
+          return { text: x.textContent.replace(/\s+/g, ' ').trim(),
+                   paint: i ? getComputedStyle(i).backgroundColor : '' };
+        }),
+      keyTell: (function () {
+        const em = document.querySelector('.obj-all-key em');
+        return em ? getComputedStyle(em).color : '';
+      })(),
+
+      /* does the total line sit under its own headings? */
+      bodyBarX: Math.round(body[0].querySelector('.obj-all-bar')
+        .getBoundingClientRect().left),
+      footBarX: Math.round(foot.querySelector('.obj-all-bar')
+        .getBoundingClientRect().left),
+      footPad: getComputedStyle(foot.children[0]).paddingLeft,
+      bodyPad: getComputedStyle(body[0].children[0]).paddingLeft
     };
   });
 
@@ -3971,8 +4006,120 @@ async function main() {
         JSON.stringify(ev && { rows: ev.rows, head: ev.head }));
   check('  with a column for each figure it reports',
         ev && ev.head.join('|') ===
-          'Person|Roles|Squares|Done|Not said|Not due|Progress',
+          'Person|Roles|Checks|Done|Not done|Upcoming|Progress',
         JSON.stringify(ev && ev.head));
+
+  /*
+    ---- THE THREE COLUMNS ADD UP TO THE ONE BESIDE THEM ----
+
+    The note under the table says they do. objective-test proves the
+    figures behind them add up; this proves the cells on the screen do,
+    which is a different question - a column read from the wrong field
+    would pass there and fail here.
+  */
+  check('  and Done, Not done and Upcoming add up to Checks on every line',
+        ev && ev.foots === 0, JSON.stringify(ev && { linesThatDoNot: ev.foots }));
+  check('  and on the total line', ev && ev.footFoots === true,
+        JSON.stringify(ev && ev.foot));
+
+  /*
+    ---- THE METER IS THE WHOLE LINE ----
+
+    Three segments, and they fill the track. It used to draw done alone,
+    which on a department that has recorded almost nothing is thirty-five
+    identical empty pills: a column carrying no information at all, while
+    the reading worth having - how much of what is left was DUE - is the
+    difference between the second segment and the third.
+  */
+  const segSum = ev && ev.segs.reduce(function (a, x) { return a + x.w; }, 0);
+  check('  THE METER IS SEGMENTED, NOT A SINGLE DONE BAR',
+        ev && ev.segs.length >= 2, JSON.stringify(ev && ev.segs));
+  check('  and its segments fill the track exactly',
+        ev && Math.abs(segSum - 100) < 0.05, 'segments add to ' + segSum);
+  check('  and each one says what it is and how many, on hover',
+        ev && ev.segs.every(function (x) {
+          return /^(Done|Not done|Upcoming) \d+ of \d+$/.test(x.tip);
+        }), JSON.stringify(ev && ev.segs.map(function (x) { return x.tip; })));
+
+  /*
+    IDENTITY IS NEVER COLOUR ALONE. The columns name the three, the key
+    above names them again beside the colour, and the hover gives the
+    count. A reader who cannot separate the two hues still has all of it.
+  */
+  /*
+    READ DEFENSIVELY. Taking the key away made this block end the whole
+    run with "Cannot read properties of undefined (reading 'text')" - a
+    crash, with no count and no sentence naming what had gone. The
+    mutation WAS noticed, as an unreadable stack rather than a finding,
+    and that is how a suite gets written off as broken instead of read.
+  */
+  const key = function (i) { return (ev && ev.keys[i]) || { text: '', paint: '' }; };
+  check('  and a key above the table names every colour in it',
+        ev && ev.keys.length === 3 &&
+        /^Done/.test(key(0).text) &&
+        /^Not done/.test(key(1).text) &&
+        /^Upcoming/.test(key(2).text),
+        JSON.stringify(ev && ev.keys.map(function (k) { return k.text; })));
+
+  /*
+    AND THE TWO THAT SIT AGAINST EACH OTHER ARE TOLD APART BY A READER
+    WHO CANNOT SEE RED AND GREEN.
+
+    Green on red is the pair a deuteranope loses, and these two share an
+    edge. The palette validator puts #12b76a against #f04438 at dE 6.4 -
+    inside the band that is only legal with a second encoding - and the
+    page's own indigo at 27.3. This asserts the colours ON SCREEN, not
+    the stylesheet: a rule that lost its cascade would still read green
+    here and nothing else would notice.
+  */
+  const rgb = function (c) {
+    const m = /(\d+),\s*(\d+),\s*(\d+)/.exec(c || '');
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const done = rgb(key(0).paint);
+  const late = rgb(key(1).paint);
+  check('  and Done is not a green sitting against the red beside it',
+        Boolean(done) && Boolean(late) &&
+        /* green is the failure: more green than red, and little blue */
+        !(done[1] > done[0] && done[1] > done[2] * 1.4) &&
+        /* and it is genuinely a different hue from Not done */
+        Math.abs(done[2] - late[2]) > 60,
+        JSON.stringify({ done: key(0).paint, notDone: key(1).paint }));
+
+  /*
+    AND THE LINE SAYING WHAT EACH COLOUR MEANS IS READABLE.
+    --ob-faint is #98a2b3, which is 2.58:1 on this surface. Legal for a
+    disabled control; not for the one line that explains the colour.
+  */
+  const tell = ev && rgb(ev.keyTell);
+  const lum = function (c) {
+    const f = c.map(function (v) {
+      v = v / 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2];
+  };
+  const contrast = tell ? (1.05 / (lum(tell) + 0.05)) : 0;
+  check('  and what each colour means is readable against the page',
+        contrast >= 4.5,
+        (ev && ev.keyTell) + ' is ' + contrast.toFixed(2) + ':1 on white');
+
+  /*
+    ---- THE TOTAL LINE SITS UNDER ITS OWN HEADINGS ----
+
+    app.css padded tbody td and said nothing about tfoot, so the total
+    row took the browser's own 1px and every figure on it sat fifteen
+    pixels left of the column it belongs to. Nothing looked broken - the
+    columns were the right width, the heading lined up - the numbers
+    simply were not under their headings, which is the one thing a total
+    row is for.
+  */
+  check('  AND THE TOTAL LINE IS PADDED LIKE THE ROWS ABOVE IT',
+        ev && ev.footPad === ev.bodyPad,
+        JSON.stringify(ev && { foot: ev.footPad, body: ev.bodyPad }));
+  check('  so its meter starts where every other meter starts',
+        ev && ev.bodyBarX === ev.footBarX,
+        JSON.stringify(ev && { body: ev.bodyBarX, foot: ev.footBarX }));
 
   /*
     THE LINE UNDER THE TABLE IS THE TABLE ADDED UP.
@@ -3994,6 +4141,132 @@ async function main() {
   check('  and its heading is the one every other table wears',
         ev && /linear-gradient/.test(ev.headBg) &&
         /47, 61, 82|2f3d52/.test(ev.headBg), ev && ev.headBg.slice(0, 60));
+
+  /*
+    ---- THE TILE'S TRACK IS THERE WHEN THERE IS NOTHING IN IT ----
+
+    objTile left the meter out when every segment was nought, and nought
+    is exactly when it is worth having: the card went to a bare number
+    over an empty half-card, which is how the two cards came to look
+    like one finished and one unfinished. An empty track is a sentence -
+    this much, none of it done.
+
+    Checked on whichever tile actually reads nought, and the check says
+    so loudly if none does rather than passing on a card that was never
+    the case this is about.
+  */
+  const readTiles = function () {
+    return p.evaluate(function () {
+      return Array.prototype.slice
+      .call(document.querySelectorAll('#objStats > .tile'))
+      /*
+        ONLY THE TILES objTile BUILDS. The card beside it is the ring,
+        written inline: it has a donut where this one has a meter and
+        has never had a .tile-bar, so sweeping it in here asserts that
+        a ring is a bar and fails on a page doing nothing wrong. A
+        .tile-value is what objTile puts there and the ring does not.
+      */
+      .filter(function (t) { return t.querySelector('.tile-value'); })
+      .map(function (t) {
+        const v = t.querySelector('.tile-value');
+        const bar = t.querySelector('.tile-bar');
+        const fills = bar
+          ? Array.prototype.slice.call(bar.querySelectorAll('i'))
+              .map(function (i) { return parseFloat(i.style.width) || 0; })
+          : [];
+        return {
+          label: (t.querySelector('.tile-label') || {}).textContent || '',
+          value: parseFloat((v ? v.textContent : '').replace(/[^0-9.]/g, '')),
+          track: Boolean(bar),
+          filled: fills.reduce(function (a, x) { return a + x; }, 0),
+          keys: Array.prototype.slice.call(t.querySelectorAll('.obj-key li'))
+            .map(function (li) {
+              return li.textContent.replace(/\s+/g, ' ').trim();
+            })
+        };
+      });
+    });
+  };
+
+  /*
+    BOTH SHEETS, because the tile that reads nought is whichever one has
+    nothing recorded, and which that is depends on the data. Looking at
+    one sheet and finding no empty tile would pass this check without
+    its case ever existing.
+  */
+  const tiles = await readTiles();
+  await p.evaluate(function () { window.__portalScreen.objShowSheet('plan'); });
+  await p.waitForTimeout(400);
+  const planTiles = await readTiles();
+  await p.evaluate(function () { window.__portalScreen.objShowSheet('all'); });
+  await p.waitForTimeout(400);
+
+  const seen = tiles.concat(planTiles);
+  const empties = seen.filter(function (t) { return !(t.filled > 0); });
+  check('  A TILE WITH NOTHING IN ITS METER STILL DRAWS THE TRACK',
+        empties.length > 0 && empties.every(function (t) { return t.track; }),
+        JSON.stringify(seen.map(function (t) {
+          return { label: t.label.trim(), filled: t.filled, track: t.track };
+        })));
+
+  /*
+    AND THE PAIR IS TWO OF THE SAME OBJECT. A number over an empty
+    half-card beside a ring with a key read as one finished card and one
+    unfinished one; they are the same question over two spans of time,
+    so they carry the same three rows.
+  */
+  const ringKeys = await p.evaluate(function () {
+    return Array.prototype.slice
+      .call(document.querySelectorAll('#objStats .obj-ring .obj-key li'))
+      .map(function (li) { return li.textContent.replace(/\s+/g, ' ').trim(); });
+  });
+  const threeRows = function (k) {
+    return k.length === 3 && /On time/.test(k[0]) &&
+           /Delayed/.test(k[1]) && /Not done/.test(k[2]);
+  };
+  check('  and both cards carry the same three rows, so they are one pair',
+        tiles.length === 1 && threeRows(tiles[0].keys) && threeRows(ringKeys),
+        JSON.stringify({ month: tiles.map(function (t) { return t.keys; }),
+                         ring: ringKeys }));
+
+  /*
+    ---- AND ON A PHONE, THE METER IS WHAT SURVIVES ----
+
+    Seven columns do not fit in 390px, so three are hidden. The first
+    attempt hid the wrong ones and what fell off the right-hand edge
+    was the meter - the one thing on the line that can be read without
+    reading. Checks is the sum of the other three, Upcoming is the one
+    nobody has to act on, and Roles is context; all three are still in
+    the bar.
+  */
+  const wide = p.viewportSize();
+  await p.setViewportSize({ width: 390, height: 900 });
+  await p.waitForTimeout(500);
+  const narrow = await p.evaluate(function () {
+    const d = document.documentElement;
+    const shown = [];
+    document.querySelectorAll('.obj-all-tb thead th').forEach(function (th) {
+      if (getComputedStyle(th).display !== 'none') {
+        shown.push(th.textContent.trim());
+      }
+    });
+    const pct = document.querySelector('.obj-all-tb tbody .obj-all-pct b');
+    return {
+      shown: shown, vw: d.clientWidth,
+      pctRight: pct ? Math.round(pct.getBoundingClientRect().right) : null,
+      sideways: d.scrollWidth > d.clientWidth
+    };
+  });
+  await p.setViewportSize(wide);
+  await p.waitForTimeout(500);
+
+  check('  ON A PHONE THE METER IS STILL WHOLLY ON SCREEN',
+        narrow.pctRight !== null && narrow.pctRight <= narrow.vw &&
+        narrow.sideways === false, JSON.stringify(narrow));
+  check('    and Person, Not done and Progress are what is kept',
+        ['Person', 'Not done', 'Progress'].every(function (h) {
+          return narrow.shown.indexOf(h) !== -1;
+        }) && narrow.shown.length < 7, JSON.stringify(narrow.shown));
 
   check('  the module chips are gone, because it is a list of people',
         ev && ev.chips === '', (ev && ev.chips || '').slice(0, 60));
