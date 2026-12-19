@@ -2977,14 +2977,63 @@ async function main() {
     const squares = document.querySelectorAll('[data-obj-tick="' + id + '"]');
     const n = squares.length;
     if (!n) return { noSquares: true, was: was };
+
+    /* one click: the note opens, ready to write, and NOTHING is marked */
     squares[0].click();
+    await new Promise(function (r) { setTimeout(r, 700); });
+    const mid = S.objTaskById(id);
+    /* THE SAVE BUTTON IS NOT THE PANEL. Reading a note shows no Save,
+       because there is nothing to save - so asking for the button is
+       asking "is it open AND editable", and the read view failed it
+       while behaving exactly as intended. The status line is the part
+       that is there either way. */
+    const isOpen = function () {
+      return Boolean(document.querySelector('[data-obj-nsay]') ||
+                     document.querySelector('[data-obj-note-keep]'));
+    };
+    const opened = {
+      panel: isOpen(),
+      box: Boolean(document.querySelector('[data-obj-nbox]')),
+      marks: mid.marks, states: mid.states
+    };
+
+    /* writing the note is what ticks it */
+    const box = document.querySelector('[data-obj-nbox]');
+    const save = document.querySelector('[data-obj-note-keep]');
+    if (!box || !save) return { was: was, opened: opened, noPanel: true };
+    box.value = 'WRX' + Date.now();
+    save.click();
     await new Promise(function (r) { setTimeout(r, 1800); });
 
     const after = S.objTaskById(id);
     const sq = document.querySelector('[data-obj-tick="' + id +
                                       '"][data-slot="0"]');
+
+    /* and a second click on a square that now HAS a note reads it back
+       rather than offering the box again */
+    /* RE-QUERY BETWEEN THE TWO CLICKS. Every render rebuilds the grid,
+       so the element held from before the first click is detached by
+       the time of the second and the click goes nowhere - the panel
+       read as closed and the assertion failed on a page behaving
+       perfectly. Also 700ms apart, not 400: two clicks inside the
+       browser's double-click window arrive as detail 2, which is the
+       edit gesture, not the read one. */
+    const sqa = document.querySelector('[data-obj-tick="' + id +
+                                       '"][data-slot="0"]');
+    sqa.click();                      /* closes the panel left open */
+    await new Promise(function (r) { setTimeout(r, 700); });
+    const sqb = document.querySelector('[data-obj-tick="' + id +
+                                       '"][data-slot="0"]');
+    sqb.click();                      /* opens it again, on a noted square */
+    await new Promise(function (r) { setTimeout(r, 700); });
+    const reading = {
+      panel: isOpen(),
+      box: Boolean(document.querySelector('[data-obj-nbox]')),
+      keep: Boolean(document.querySelector('[data-obj-note-keep]'))
+    };
+
     return {
-      was: was, squares: n,
+      was: was, squares: n, opened: opened, reading: reading,
       marks: after.marks, states: after.states, by: after.by,
       cls: sq ? sq.className : ''
     };
@@ -2992,7 +3041,28 @@ async function main() {
 
   check('a monthly objective has exactly one square, whatever month it is',
         ticked.squares === 1, JSON.stringify(ticked));
-  check('pressing it marks it, and the server says who',
+
+  /*
+    ---- THE NOTE IS WHAT TICKS IT, AND A CLICK ONLY OPENS THE NOTE ----
+
+    A square used to tick on a press, and the note was a thing you could
+    add afterwards if you remembered. Nobody did, so a green square said
+    only that somebody had clicked - and a green square that is not
+    evidence of a check is worse than an empty one, because it is
+    believed. The ITSM number IS the proof, so the square cannot go green
+    without it.
+
+    This also fixed what Nasir reported and nobody could explain: "after
+    posting it becomes white if I close by clicking". A press TOGGLED, so
+    clicking a square you had already posted against un-marked it. A
+    click opens the note now and never marks, which is why the first
+    thing asserted here is that nothing was marked by the click.
+  */
+  check('ONE CLICK OPENS THE NOTE AND MARKS NOTHING',
+        ticked.opened && ticked.opened.panel === true &&
+        ticked.opened.box === true && ticked.opened.marks === '.',
+        JSON.stringify(ticked.opened));
+  check('and saving the note is what marks it, with the server saying who',
         ticked.marks === 'Y' && ticked.by !== '',
         JSON.stringify({ was: ticked.was, marks: ticked.marks,
                          by: ticked.by }));
@@ -3008,12 +3078,26 @@ async function main() {
     square went green for the instant the optimistic redraw owned it and
     fell back to pending the moment the reply landed. Pressed it, nothing
     happened, and the tick really had been saved.
+
+    The note route now has to answer in that same shape, because saving
+    a note is what repaints the square. Nothing else carries the new
+    state back to the page.
   */
   check('THE REPLY IS A STRING OF STATES, not an array of words',
         typeof ticked.states === 'string' && ticked.states === 'y',
         JSON.stringify(ticked.states));
   check('so the square is drawn as done rather than falling back to pending',
         /\bis-y\b/.test(ticked.cls), ticked.cls);
+  /*
+    AND A SQUARE THAT ALREADY HAS A NOTE READS IT BACK. One click shows
+    what was written; the box only comes out on a double-click. Clicking
+    a posted square to see the number should not put you one keystroke
+    from changing it.
+  */
+  check('and clicking a square that has a note shows the note, not the box',
+        ticked.reading && ticked.reading.panel === true &&
+        ticked.reading.box === false && ticked.reading.keep === false,
+        JSON.stringify(ticked.reading));
 
   const objAfter = await p.evaluate(async function () {
     const res = await fetch('/api/objectives', {
@@ -3943,37 +4027,101 @@ async function main() {
   await p.evaluate(function () { window.__portalScreen.objShowSheet('all'); });
   await p.waitForTimeout(400);
 
+  /*
+    ---- READ THE ROW BY CLASS, NEVER BY COLUMN NUMBER ----
+
+    This block used to take its figures with tr.children[3], [4], [5].
+    The table went from seven columns to four and every one of those
+    indexes moved: the suite did not report a single finding about it,
+    it ENDED, with "cannot read properties of undefined" and no count -
+    so the twenty assertions below it never ran at all and the run still
+    printed a number that looked like a pass.
+
+    master-ui-test was bitten by exactly this a fortnight ago, when a
+    column was inserted in the middle of the people table. A position is
+    not a name. Everything here is found by the class it wears.
+  */
   const ev = await p.evaluate(function () {
     const tb = document.querySelector('.obj-all-tb');
     if (!tb) return null;
-    const num = function (tr, i) {
-      const td = tr.children[i];
-      return Number(String(td.textContent).replace(/[^0-9.]/g, '')) || 0;
+    const n = function (t) {
+      return Number(String(t == null ? '' : t).replace(/,/g, '')
+                      .replace(/[^0-9.]/g, '')) || 0;
     };
-    const body = Array.prototype.slice.call(tb.querySelectorAll('tbody tr'));
-    const foot = tb.querySelector('tfoot tr');
+    const txt = function (el, sel) {
+      const x = el.querySelector(sel);
+      return x ? x.textContent.replace(/\s+/g, ' ').trim() : '';
+    };
+    /* "20981024 . 41 roles . 895 checks" and "0 done . 153 upcoming" */
+    const line = function (tr) {
+      const who = txt(tr, '.obj-all-who .obj-all-sub');
+      const nd = txt(tr, '.obj-all-nd .obj-all-sub');
+      const r = /([\d,]+) roles?/.exec(who);
+      const c = /([\d,]+) checks?/.exec(who);
+      const d = /([\d,]+) done/.exec(nd);
+      const u = /([\d,]+) upcoming/.exec(nd);
+      return {
+        rank: n(txt(tr, '.obj-all-rk')),
+        name: txt(tr, '.obj-all-who b'),
+        roles: r ? n(r[1]) : null, checks: c ? n(c[1]) : null,
+        notDone: n(txt(tr, '.obj-all-nd b')),
+        done: d ? n(d[1]) : null, upcoming: u ? n(u[1]) : null,
+        pct: n(txt(tr, '.obj-all-pct b'))
+      };
+    };
+    const body = Array.prototype.slice.call(tb.querySelectorAll('tbody tr'))
+                   .map(line);
+    const footTr = tb.querySelector('tfoot tr');
+    const add = function (k) {
+      return body.reduce(function (t, x) { return t + x[k]; }, 0);
+    };
+    const bigEl = tb.querySelector('tbody tr .obj-all-nd b');
     return {
       head: Array.prototype.slice.call(tb.querySelectorAll('th'))
         .map(function (t) { return t.textContent.trim(); }),
       rows: body.length,
-      sumRoles: body.reduce(function (a, tr) { return a + num(tr, 1); }, 0),
-      sumDone: body.reduce(function (a, tr) { return a + num(tr, 3); }, 0),
-      footRoles: num(foot, 1),
-      footDone: num(foot, 3),
+      body: body,
+      foot: line(footTr),
+      footRank: txt(footTr, '.obj-all-rk'),
+      sums: { roles: add('roles'), done: add('done'),
+              notDone: add('notDone'), upcoming: add('upcoming'),
+              checks: add('checks') },
+
+      /* every line, and the total, must add up */
+      notFooting: body.filter(function (x) {
+        return x.done + x.notDone + x.upcoming !== x.checks;
+      }).length,
+      footFoots: footTr ? (line(footTr).done + line(footTr).notDone +
+                           line(footTr).upcoming === line(footTr).checks)
+                        : false,
+
+      /* worst first: the large figure must never climb */
+      outOfOrder: body.filter(function (x, i) {
+        return i > 0 && x.notDone > body[i - 1].notDone;
+      }).length,
+      ranksInOrder: body.every(function (x, i) { return x.rank === i + 1; }),
+
+      /* the one large figure wears ink, not the red of the bar */
+      bigPx: parseFloat(getComputedStyle(bigEl).fontSize),
+      bigInk: getComputedStyle(bigEl).color,
+      subPx: parseFloat(getComputedStyle(
+        tb.querySelector('tbody tr .obj-all-sub')).fontSize),
+
+      /* the word that stands in for the heading when the row stacks */
+      label: txt(tb.querySelector('tbody tr'), '.obj-all-ndl'),
+
       bars: tb.querySelectorAll('.obj-all-bar').length,
       headBg: getComputedStyle(tb.querySelector('th')).backgroundImage,
       chips: (document.getElementById('objFilters') || {}).innerHTML || '',
       card: !document.getElementById('objBook').hidden,
 
-      /* the three numbers on each line, and the figure they add to */
-      foots: body.filter(function (tr) {
-        return num(tr, 3) + num(tr, 4) + num(tr, 5) !== num(tr, 2);
-      }).length,
-      footFoots: num(foot, 3) + num(foot, 4) + num(foot, 5) === num(foot, 2),
-
       /* the meter: what it is made of, and whether it fills */
+      /* ONE ROW'S SEGMENTS. Reading "tbody tr .obj-all-bar i" and taking
+         the first three crosses into the next row the moment a row has
+         fewer than three - which is every row where nobody has ticked
+         anything, so the sum came to 184. */
       segs: Array.prototype.slice
-        .call(body[0].querySelectorAll('.obj-all-bar i'))
+        .call(tb.querySelector('tbody tr').querySelectorAll('.obj-all-bar i'))
         .map(function (i) {
           return { cls: i.className, w: parseFloat(i.style.width),
                    tip: i.title };
@@ -3993,34 +4141,95 @@ async function main() {
       })(),
 
       /* does the total line sit under its own headings? */
-      bodyBarX: Math.round(body[0].querySelector('.obj-all-bar')
+      bodyBarX: Math.round(tb.querySelector('tbody tr .obj-all-bar')
         .getBoundingClientRect().left),
-      footBarX: Math.round(foot.querySelector('.obj-all-bar')
+      footBarX: Math.round(footTr.querySelector('.obj-all-bar')
         .getBoundingClientRect().left),
-      footPad: getComputedStyle(foot.children[0]).paddingLeft,
-      bodyPad: getComputedStyle(body[0].children[0]).paddingLeft
+      bodyNdX: Math.round(tb.querySelector('tbody tr .obj-all-nd b')
+        .getBoundingClientRect().right),
+      footNdX: Math.round(footTr.querySelector('.obj-all-nd b')
+        .getBoundingClientRect().right)
     };
   });
 
   check('  and it draws a table of people', ev && ev.rows > 0,
         JSON.stringify(ev && { rows: ev.rows, head: ev.head }));
-  check('  with a column for each figure it reports',
-        ev && ev.head.join('|') ===
-          'Person|Roles|Checks|Done|Not done|Upcoming|Progress',
+  check('  with a heading for the rank, the person and the one figure',
+        ev && ev.head.join('|') === '#|Person|Not done|Progress',
         JSON.stringify(ev && ev.head));
 
   /*
-    ---- THE THREE COLUMNS ADD UP TO THE ONE BESIDE THEM ----
+    ---- IT IS A RANKING, SO THE FIGURE IT IS RANKED ON MUST DESCEND ----
+
+    The first version sorted on pct and drew notDone large, and with
+    nobody at anything but 0% the tie-break was the role count - so the
+    large figures came out 742, 452, 385, 318, 318, 639. Every number on
+    the screen was right and the list was not a ranking: a reader cannot
+    tell "sorted by something else" from "sorted wrong", and either way
+    stops trusting the order.
+  */
+  check('  AND THE LARGE FIGURE NEVER CLIMBS AS THE LIST GOES DOWN',
+        ev && ev.outOfOrder === 0,
+        JSON.stringify(ev && { climbs: ev.outOfOrder,
+          first6: ev.body.slice(0, 6).map(function (x) { return x.notDone; }) }));
+  check('  and the rank beside each name is its place in that order',
+        ev && ev.ranksInOrder === true,
+        JSON.stringify(ev && ev.body.slice(0, 4)
+          .map(function (x) { return x.rank; })));
+  check('  and the total line has no rank, because a department has none',
+        ev && ev.footRank === '', JSON.stringify(ev && ev.footRank));
+
+  /*
+    ---- THE THREE FIGURES ADD UP TO THE ONE BESIDE THEM ----
 
     The note under the table says they do. objective-test proves the
     figures behind them add up; this proves the cells on the screen do,
-    which is a different question - a column read from the wrong field
+    which is a different question - a figure read from the wrong field
     would pass there and fail here.
+
+    They are no longer three columns: notDone is the large figure and
+    done and upcoming are the small print under it, with checks in the
+    small print under the name. Parsed back out of those lines, so this
+    reads what a person reads.
   */
-  check('  and Done, Not done and Upcoming add up to Checks on every line',
-        ev && ev.foots === 0, JSON.stringify(ev && { linesThatDoNot: ev.foots }));
+  check('  and Not done, done and upcoming add up to checks on every line',
+        ev && ev.notFooting === 0 && ev.rows > 0,
+        JSON.stringify(ev && { linesThatDoNot: ev.notFooting,
+                               first: ev.body[0] }));
   check('  and on the total line', ev && ev.footFoots === true,
         JSON.stringify(ev && ev.foot));
+
+  /*
+    ---- THE FIGURE IS LARGE, AND THE WORKING IS NOT ----
+
+    The whole point of the shape he asked for: one figure to act on,
+    everything else demoted. Equal weight is the shape it replaced.
+  */
+  check('  AND THE FIGURE TO ACT ON IS DRAWN LARGER THAN ITS WORKING',
+        ev && ev.bigPx >= 18 && ev.subPx <= 12 && ev.bigPx >= ev.subPx * 1.6,
+        JSON.stringify(ev && { figure: ev.bigPx, working: ev.subPx }));
+
+  /*
+    AND IT WEARS INK, NOT THE RED OF THE BAR BESIDE IT. A figure in a
+    series colour means nothing to a reader who cannot see that colour,
+    and here the heading is what names it. Asserted on screen, because a
+    rule that lost its cascade would still read red and nothing else
+    would notice.
+  */
+  const inkRgb = /(\d+),\s*(\d+),\s*(\d+)/.exec((ev && ev.bigInk) || '');
+  check('  and it is in the page ink rather than the meter colour',
+        Boolean(inkRgb) && Number(inkRgb[1]) < 90 &&
+        Number(inkRgb[1]) <= Number(inkRgb[3]),
+        JSON.stringify(ev && ev.bigInk));
+
+  /*
+    AND THE WORD IS WRITTEN, NOT DRAWN. Below 560px the row stacks and
+    the headings go, so the figure carries "not done" beside it. In a
+    CSS ::after that would not be text: not read out, not searched, not
+    selected - and this tab is read by whoever has to chase the work.
+  */
+  check('  and the figure carries its name in text, for when the row stacks',
+        ev && /not done/i.test(ev.label), JSON.stringify(ev && ev.label));
 
   /*
     ---- THE METER IS THE WHOLE LINE ----
@@ -4042,7 +4251,7 @@ async function main() {
         }), JSON.stringify(ev && ev.segs.map(function (x) { return x.tip; })));
 
   /*
-    IDENTITY IS NEVER COLOUR ALONE. The columns name the three, the key
+    IDENTITY IS NEVER COLOUR ALONE. The figures name the three, the key
     above names them again beside the colour, and the hover gives the
     count. A reader who cannot separate the two hues still has all of it.
   */
@@ -4114,9 +4323,9 @@ async function main() {
     simply were not under their headings, which is the one thing a total
     row is for.
   */
-  check('  AND THE TOTAL LINE IS PADDED LIKE THE ROWS ABOVE IT',
-        ev && ev.footPad === ev.bodyPad,
-        JSON.stringify(ev && { foot: ev.footPad, body: ev.bodyPad }));
+  check('  AND THE TOTAL LINE IS DRAWN IN THE SAME COLUMNS AS THE ROWS',
+        ev && ev.bodyNdX === ev.footNdX,
+        JSON.stringify(ev && { body: ev.bodyNdX, foot: ev.footNdX }));
   check('  so its meter starts where every other meter starts',
         ev && ev.bodyBarX === ev.footBarX,
         JSON.stringify(ev && { body: ev.bodyBarX, foot: ev.footBarX }));
@@ -4129,9 +4338,11 @@ async function main() {
     above it and there is nothing on screen to say which is right.
   */
   check('  and the total line is the rows added up',
-        ev && ev.footRoles === ev.sumRoles && ev.footDone === ev.sumDone,
-        JSON.stringify(ev && { foot: [ev.footRoles, ev.footDone],
-                               rows: [ev.sumRoles, ev.sumDone] }));
+        ev && ev.foot.roles === ev.sums.roles &&
+        ev.foot.done === ev.sums.done &&
+        ev.foot.notDone === ev.sums.notDone &&
+        ev.foot.upcoming === ev.sums.upcoming,
+        JSON.stringify(ev && { foot: ev.foot, rows: ev.sums }));
 
   /*
     AND IT WEARS THE SYSTEM'S TABLE HEADING, which is defined once in

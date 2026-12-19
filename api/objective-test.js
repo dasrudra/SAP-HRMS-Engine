@@ -810,7 +810,13 @@ chk('  a changed row is not also counted as unchanged',
      VALUES ('ZZV-001', 'Named to two people', 'FI', 'RMG', false, 'Monthly',
              'VisOne / VisTwo', ''),
             ('ZZV-002', 'Named to nobody',     'FI', 'RMG', false, 'Monthly',
-             'Harrow', '')`);
+             'Harrow', ''),
+            /* Daily, so it HAS a closed slot behind it. A note written
+               late is what turns a square yellow, and a Monthly row in
+               the month on screen has exactly one slot, which is open -
+               so nothing with only those can tell green from yellow. */
+            ('ZZV-003', 'One a day for VisOne', 'FI', 'RMG', false, 'Daily',
+             'VisOne', '')`);
   await db.query(
     `INSERT INTO obj_person (short_name, employee_id, confirmed_by, confirmed_at)
      VALUES ('VisOne', $1, 'objective-test', now()),
@@ -875,13 +881,34 @@ chk('  a changed row is not also counted as unchanged',
     }
     return body;
   };
+  /*
+    ---- A SQUARE IS TICKED BY WRITING ITS NOTE ----
+
+    tick-task still exists and still takes N and '.', but it refuses Y.
+    The ITSM number IS the proof that a check happened, so a square that
+    can go green without one says only that somebody clicked - and a
+    green square that is not evidence is worse than an empty one,
+    because it is believed.
+
+    So this helper writes a note, which is what a person does, and only
+    reaches tick-task when a caller asks for a mark other than Y. Both
+    routes put the mark in the same place and both refuse a stranger
+    with the same sentence, so every assertion below reads the same -
+    through the path that is actually used.
+  */
   const tick = async function (id, objective, slot, role, mark) {
-    const r = await fetch(B + '/api/objectives/tick-task', {
-      method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, asMe(id, role)),
-      body: JSON.stringify({ task_id: objective, period: PERIOD,
-                             slot: slot, mark: mark || 'Y' })
-    });
+    const m = mark || 'Y';
+    const viaNote = m === 'Y';
+    const r = await fetch(
+      B + (viaNote ? '/api/objectives/note' : '/api/objectives/tick-task'), {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' },
+                               asMe(id, role)),
+        body: JSON.stringify(viaNote
+          ? { kind: obj.OBJ_KIND_TASK, ref_id: objective, period: PERIOD,
+              slot: slot, note: 'WRX' + Date.now() + '-' + slot }
+          : { task_id: objective, period: PERIOD, slot: slot, mark: m })
+      });
     return { status: r.status, body: await r.json() };
   };
   const shown = function (page) {
@@ -926,7 +953,8 @@ chk('  a changed row is not also counted as unchanged',
   const boss = await screen(VIS[2], 'MASTER');
 
   chk('A PERSON IS SHOWN THE ROLES THEY ARE NAMED ON',
-      shown(one).join(',') === 'ZZV-001,ZZV-002', JSON.stringify(shown(one)));
+      shown(one).join(',') === 'ZZV-001,ZZV-002,ZZV-003',
+      JSON.stringify(shown(one)));
 
   /*
     THE RULE THE WHOLE FEATURE EXISTS FOR. VIS THREE is in the same
@@ -1127,6 +1155,138 @@ chk('  a changed row is not also counted as unchanged',
       !/module/i.test(String(refused.body.error)),
       String(refused.body.error).slice(0, 80));
 
+  /*
+    =======================================================================
+     THE NOTE IS WHAT TICKS IT
+    =======================================================================
+
+    Nasir's rule, and the reason for it: the ITSM number IS the proof
+    that a check happened. A square that can go green without one says
+    only that somebody clicked, and a green square that is not evidence
+    is worse than an empty one, because it is believed.
+
+    Driven at the routes here. portal-ui-test drives the same rule
+    through the gestures - a click opens, a double-click edits - but a
+    page can only ever be as right as the routes under it, and the
+    colours are decided in objTaskState, which is equivalence-locked
+    and so cannot be changed to suit this.
+  */
+  const DAILY = 'ZZV-003';
+
+  /*
+    THIS BLOCK RUNS IN THE MONTH ON THE CALENDAR, NOT IN PERIOD.
+
+    PERIOD is a month that has finished, which is right for everything
+    else here and useless for this: in a closed month every slot has
+    closed, so there is no open square and nothing can be green. The
+    first version asked for slot 26 of a 26-slot November and the
+    server answered, correctly, that there is no such day.
+  */
+  const DAY_PERIOD = (function () {
+    const d = new Date();
+    const m = String(d.getMonth() + 1);
+    return d.getFullYear() + '-' + (m.length < 2 ? '0' + m : m);
+  })();
+  const dayNote = async function (slot, text) {
+    const r = await fetch(B + '/api/objectives/note', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             asMe(VIS[0])),
+      body: JSON.stringify({ kind: obj.OBJ_KIND_TASK, ref_id: DAILY,
+                             period: DAY_PERIOD, slot: slot,
+                             note: text === undefined ? 'WRX-note' : text })
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const dayState = function (body, slot) {
+    return String((body && body.states) || '').charAt(slot);
+  };
+
+  /* the open slot is the one that has not closed: elapsed counts the
+     CLOSED ones, so index `elapsed` is today and `elapsed - 1` is
+     yesterday. Getting this backwards reads a past slot as today and
+     the whole distinction this block exists for disappears. */
+  const elapsed = obj.objSlotsElapsed(DAY_PERIOD, 'Daily', new Date());
+  const daySlots = obj.objSlotCount(DAY_PERIOD, 'Daily');
+
+  /*
+    SAY SO RATHER THAN PASS. Run this outside October-March, or on a day
+    the calendar does not count as a working slot, and there is no open
+    square to write on - and every assertion below would pass vacuously
+    on a server that had stopped marking anything at all.
+  */
+  chk('THERE IS AN OPEN SQUARE TODAY TO WRITE AGAINST',
+      obj.objPeriods().indexOf(DAY_PERIOD) !== -1 && elapsed < daySlots,
+      DAY_PERIOD + ': slot ' + elapsed + ' of ' + daySlots +
+      (obj.objPeriods().indexOf(DAY_PERIOD) === -1
+        ? ' - outside the objective period' : ''));
+
+  const bare = await fetch(B + '/api/objectives/tick-task', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' },
+                           asMe(VIS[0])),
+    body: JSON.stringify({ task_id: DAILY, period: DAY_PERIOD,
+                           slot: elapsed, mark: 'Y' })
+  });
+  const bareBody = await bare.json();
+  chk('A SQUARE CANNOT BE TICKED WITHOUT ITS NOTE',
+      bare.status === 400, String(bare.status));
+  chk('  and the refusal says the note is what ticks it',
+      /note/i.test(String(bareBody.error)),
+      String(bareBody.error).slice(0, 80));
+
+  const onTime = await dayNote(elapsed);
+  chk('A NOTE ON TODAY MARKS IT, AND MARKS IT GREEN',
+      onTime.status === 200 && String(onTime.body.marks).charAt(elapsed) === 'Y' &&
+      dayState(onTime.body, elapsed) === 'y',
+      JSON.stringify({ status: onTime.status,
+                       mark: String(onTime.body.marks).charAt(elapsed),
+                       state: dayState(onTime.body, elapsed) }));
+
+  /*
+    AND THE REPLY IS THE SAME SHAPE AS THE LOAD. The page repaints the
+    square from this reply and from nothing else, so a reply that is
+    not a string of state characters leaves the square showing the
+    colour it had before the note was written.
+  */
+  chk('  and the reply carries the fresh state as a string, like the load',
+      typeof onTime.body.states === 'string' &&
+      onTime.body.states.length === String(onTime.body.marks).length,
+      JSON.stringify({ states: typeof onTime.body.states,
+                       lenStates: String(onTime.body.states).length,
+                       lenMarks: String(onTime.body.marks).length }));
+
+  if (elapsed > 0) {
+    const late = await dayNote(0);
+    chk('A NOTE ON A DAY THAT HAS PASSED MARKS IT YELLOW, NOT GREEN',
+        late.status === 200 && String(late.body.marks).charAt(0) === 'Y' &&
+        dayState(late.body, 0) === 'l',
+        JSON.stringify({ mark: String(late.body.marks).charAt(0),
+                         state: dayState(late.body, 0) }));
+
+    const cleared = await dayNote(0, '');
+    chk('  and taking that note away puts it back to red',
+        cleared.status === 200 &&
+        String(cleared.body.marks).charAt(0) === '.' &&
+        dayState(cleared.body, 0) === 'n',
+        JSON.stringify({ mark: String(cleared.body.marks).charAt(0),
+                         state: dayState(cleared.body, 0) }));
+  } else {
+    chk('A NOTE ON A DAY THAT HAS PASSED MARKS IT YELLOW, NOT GREEN',
+        false, 'no day has closed yet in ' + DAY_PERIOD + ' - cannot tell ' +
+               'green from yellow, so this says so rather than passing');
+  }
+
+  const gone = await dayNote(elapsed, '');
+  chk("AND CLEARING TODAY'S NOTE LEAVES IT UNMARKED, NOT MISSED",
+      gone.status === 200 && String(gone.body.marks).charAt(elapsed) === '.' &&
+      dayState(gone.body, elapsed) === '.',
+      JSON.stringify({ mark: String(gone.body.marks).charAt(elapsed),
+                       state: dayState(gone.body, elapsed) }));
+
+  await db.query("DELETE FROM obj_log WHERE ref_id LIKE 'ZZV-003%'");
+
+
   // ---- the department figure ------------------------------------------
   /*
     UNIQUE_ROLES SCORES A SMART MILESTONE, which is one shared square
@@ -1189,11 +1349,28 @@ chk('  a changed row is not also counted as unchanged',
       expanded.filter(function (t) { return t.id === 'ZZV-002'; }).length === 1,
       JSON.stringify(expanded.map(function (t) { return t.id; })));
 
+  /*
+    AND IT KEEPS THE OBJECTIVE'S OWN FIELDS, not a copy of the first
+    one's. This said "they are all Monthly", which held only while every
+    row in the fixture happened to be - a check on the fixture, not on
+    the expansion, and it failed the moment a Daily role was added for
+    a reason that had nothing to do with it. Each entry is now compared
+    against the objective it came from, which is the thing meant all
+    along and is true however the fixture grows.
+  */
   chk('  each expanded entry keeps the objective it came from',
-      expanded.every(function (t) {
-        return objRead.splitPairId(t.id).objectiveId.indexOf('ZZV-') === 0;
-      }) &&
-      expanded.every(function (t) { return t.frequency === 'Monthly'; }));
+      expanded.length > 0 && expanded.every(function (t) {
+        const from = objRead.splitPairId(t.id).objectiveId;
+        if (from.indexOf('ZZV-') !== 0) return false;
+        const src = allTasks.tasks.filter(function (x) {
+          return x.id === from;
+        })[0];
+        return Boolean(src) && t.frequency === src.frequency &&
+               t.group === src.group;
+      }),
+      JSON.stringify(expanded.map(function (t) {
+        return t.id + ':' + t.frequency;
+      })));
 
   /*
     A NOTE GOES ON THE SAME SQUARE AS THE TICK. On the shared row it
@@ -3176,16 +3353,31 @@ chk('  a changed row is not also counted as unchanged',
         { slots: evT.slots, done: evT.done, roles: evT.roles }));
 
   /*
-    FURTHEST BEHIND FIRST. Alphabetical would mean reading all thirty-six
-    to find the one that matters, which is the only reason the table is
-    opened.
+    FURTHEST BEHIND FIRST, AND "FURTHEST BEHIND" IS THE FIGURE THE SCREEN
+    DRAWS LARGE.
+
+    Alphabetical would mean reading all thirty-six to find the one that
+    matters, which is the only reason the table is opened. But this was
+    pct ascending while the row leads with notDone, and with nobody at
+    anything but 0% the tie-break was the role count - so the large
+    figures came out 742, 452, 385, 318, 318, 639. Every number on the
+    screen was right and the list was not a ranking: a reader cannot
+    tell "sorted by something else" from "sorted wrong", and either way
+    stops trusting the order.
+
+    pct is the tie-break under it and is still drawn on every row, so
+    the proportional reading is not lost, only moved off the top.
   */
-  const order = (evBoss.everyone.rows || []).map(function (p) { return p.pct; });
+  const order = (evBoss.everyone.rows || []).map(function (p) {
+    return { out: p.notDone, pct: p.pct };
+  });
   let sorted = true;
   for (let i = 1; i < order.length; i++) {
-    if (order[i] < order[i - 1]) sorted = false;
+    if (order[i].out > order[i - 1].out) sorted = false;
+    if (order[i].out === order[i - 1].out &&
+        order[i].pct < order[i - 1].pct) sorted = false;
   }
-  chk('THE TABLE LEADS WITH WHOEVER IS FURTHEST BEHIND', sorted,
+  chk('THE TABLE LEADS WITH WHOEVER HAS MOST OUTSTANDING', sorted,
       JSON.stringify(order.slice(0, 8)));
 
   await wipeEv();

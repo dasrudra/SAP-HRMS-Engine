@@ -133,7 +133,24 @@ function tally(tasks, byKey, periods, now) {
     return p;
   });
 
+  /*
+    ---- WORST FIRST MEANS MOST OUTSTANDING FIRST ----
+
+    notDone leads, not pct. The screen reads this list by its one large
+    figure, and a list whose headline figure jumps - 742, 452, 385, 639 -
+    is not a ranking, it is a table in a surprising order. Sorting on the
+    figure that is drawn large is what makes the order legible.
+
+    It is also the more useful of the two. pct answers "who is keeping up
+    with their own workload", which is a fair question and the wrong one
+    for a tab that exists to decide who to chase: 742 checks outstanding
+    needs somebody today, and 90 per cent of ten checks does not.
+
+    pct is still the tie-break under it, and still drawn on every row, so
+    the proportional reading is never lost - only moved off the top.
+  */
   rows.sort(function (a, b) {
+    if (a.notDone !== b.notDone) return b.notDone - a.notDone;
     if (a.pct !== b.pct) return a.pct - b.pct;
     if (a.roles !== b.roles) return b.roles - a.roles;
     return a.id < b.id ? -1 : 1;

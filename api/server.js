@@ -1861,6 +1861,32 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
     }
 
     /*
+      =====================================================================
+       THERE IS NO WAY TO TICK A SQUARE GREEN EXCEPT BY WRITING THE NOTE
+      =====================================================================
+
+      The note is the proof that the check happened, so the note is what
+      ticks the square - see the long note on /api/objectives/note. This
+      door stays open for the other two marks, because they are not
+      claims that anything was done:
+
+        N   checked, and it had not happened. A record, not a tick.
+        .   clearing a square, which the note route also does when the
+            note is removed.
+
+      Y is refused here rather than quietly turned into a note, because
+      a tick with no words behind it is the thing being got rid of, and
+      silently inventing an empty note for it would put the green back
+      with nothing to show for it.
+    */
+    if (mark === obj.OBJ_DONE) {
+      return res.status(400).json({ ok: false,
+        error: 'A square is ticked by writing its note, not on its own - ' +
+               'the note is the proof that it was checked. Click the ' +
+               'square, write the note and save it.' });
+    }
+
+    /*
       THE READ AND THE ARITHMETIC BOTH HAPPEN INSIDE THE LOCK.
 
       This function is handed to writeObjLog and called there, on the row
@@ -2141,6 +2167,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
     let slots;
+    /* hoisted: the reply needs it to score the row the note just ticked. */
+    let task = null;
 
     /*
       A NOTE GOES ON THE SAME SQUARE AS THE TICK IT EXPLAINS.
@@ -2170,7 +2198,6 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
     } else if (kind === obj.OBJ_KIND_TASK) {
       const all = await objRead.readObjTasks();
-      let task = null;
       all.tasks.forEach(function (t) { if (t.id === ref) task = t; });
       if (!task) {
         return res.status(404).json({ ok: false,
@@ -2208,6 +2235,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     }
 
     let saved = null;
+    let noteMarks = null;
     await objWrite.writeObjLog(period, kind, ref, function (had) {
       const notes = {};
       const hadNotes = (had && had.notes) || {};
@@ -2232,8 +2260,85 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
         };
       }
       saved = notes[key] || null;
-      return { notes: notes, noteSlot: slot };
+
+      /*
+        =================================================================
+         THE NOTE IS THE MARK. A SQUARE WITH NO NOTE IS NOT TICKED.
+        =================================================================
+
+        It used to be the other way round: one press ticked the square
+        and the note was a thing you could add afterwards, or not. So a
+        square could read green with nothing behind it - and the point
+        of the green is that somebody checked, which is a claim nobody
+        could check back. "Otherwise there will be no proof of checking."
+
+        So saving a note ticks the square, clearing it unticks it, and
+        there is no third way in. objTaskState then does the rest with
+        no change at all, because it already decides green from yellow
+        by WHEN the square was marked:
+
+            marked_at <= the end of its own period   ->  green
+            marked_at >  the end of its own period   ->  yellow
+
+        Which gives exactly the rule that was asked for, for free:
+
+          note written on the day            green
+          note written days later            yellow
+          note EDITED after the period ends  yellow - the clock is reset
+                                             on every save, because an
+                                             edit is a fresh claim about
+                                             when this was last looked at
+          note removed                       red, if the period has gone
+
+        A milestone is left alone: the SMART sheet records a value and a
+        status of its own, and its note explains that figure rather than
+        standing in for it.
+      */
+      if (kind !== obj.OBJ_KIND_TASK) return { notes: notes, noteSlot: slot };
+
+      const marks = obj.objMarksSet(
+        obj.objMarksRead(had ? had.marks : '', slots), slot,
+        text ? obj.OBJ_DONE : obj.OBJ_PENDING);
+
+      const markedAt = {};
+      const hadTimes = (had && had.marked_at) || {};
+      Object.keys(hadTimes).forEach(function (k) {
+        const n = Number(hadTimes[k]);
+        if (n > 0) markedAt[String(Number(k))] = n;
+      });
+      if (text) markedAt[key] = at; else delete markedAt[key];
+
+      noteMarks = { marks: marks, markedAt: markedAt };
+      return { notes: notes, noteSlot: slot,
+               marks: marks, markedAt: markedAt };
     }, { name: me.name, id: me.id }, noteOwner);
+
+    /*
+      AND THE REPLY CARRIES THE SQUARE'S NEW COLOUR.
+
+      The note now ticks the square, so the answer has to say what the
+      square has become - in the same shape the tick route replies in,
+      because the page applies both with the same list of keys. Without
+      it a note saves, the panel closes, and the square sits there the
+      colour it was until somebody reloads: the press looks like it did
+      nothing, which is the exact fault the single-row tick reply was
+      built to avoid.
+    */
+    if (noteMarks && task) {
+      const state = obj.objTaskState(task, noteMarks.marks, period,
+                                     new Date(), noteMarks.markedAt);
+      return res.json({
+        ok: true, kind: kind, id: ref, period: period, slot: slot,
+        note: saved,
+        marks: state.marks, slots: state.slots, elapsed: state.elapsed,
+        done: state.done, missed: state.missed, silent: state.silent,
+        marked: state.marked, late: state.late,
+        states: obj.objStateChars(state.cells),
+        times: obj.objCellTimes(state.cells),
+        open: state.open, onSchedule: state.onSchedule, due: state.due,
+        by: me.name, at: Date.now()
+      });
+    }
 
     res.json({ ok: true, kind: kind, id: ref, period: period, slot: slot,
                note: saved });

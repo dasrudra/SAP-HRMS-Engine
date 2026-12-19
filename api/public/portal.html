@@ -5112,10 +5112,36 @@
     }
 
     const t = all.total;
-    /* class "r" is app.css's own right-align; see th.r, td.r there. */
-    const cell = function (n, flag) {
-      return '<td class="r' + (n ? (flag ? ' ' + flag : '') : ' is-nil') +
-             '">' + n + '</td>';
+
+    /*
+      ---- RANKED, PERSON FIRST ----
+
+      The old shape was seven numeric columns of equal weight, and
+      reading it meant reading all seven before knowing whether anybody
+      needed chasing. A table of figures is not the same thing as a
+      table that answers a question.
+
+      The question this tab is opened to answer is "who is behind, and
+      by how much". So the row leads with the rank and the name, carries
+      ONE large number - the checks that came round and were not ticked -
+      and demotes everything else to the line underneath it. Roles,
+      checks, done and upcoming are all still here and still add up; they
+      are small because they are the working, not the answer.
+
+      It stays a <table> rather than becoming a list of cards. The rows
+      are compared against each other down a column, and only a table
+      keeps the names, the numbers and the meters on four straight
+      vertical lines when a name is long. Four columns instead of seven
+      is what makes that comparison possible by eye.
+    */
+
+    /* 12553 is a wall of digits; 12,553 is a number. Grouping is done
+       by hand rather than with toLocaleString, which follows whatever
+       locale the browser happens to be in and would put 12.553 in front
+       of somebody on a European machine - a different number. */
+    const num = function (n) {
+      return String(n == null ? 0 : n)
+        .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
     };
 
     /*
@@ -5127,7 +5153,7 @@
       of this table is invisible in it: of what has NOT been done, how
       much was due and how much has not come round yet?
 
-      Three segments, and they are the three columns beside them, so the
+      Three segments, and they are the three figures beside them, so the
       bar can be checked against the numbers rather than taken on trust:
 
           done      indigo - the page's own accent
@@ -5146,9 +5172,9 @@
       token here, so the table borrows a colour rather than inventing
       one.
 
-      Identity is never colour alone: every segment is a numbered column
-      in the same row, the legend sits above, and each segment carries
-      its own count on hover.
+      Identity is never colour alone: every segment is also a figure in
+      the same row, the legend sits above, and each segment carries its
+      own count on hover.
     */
     const seg = function (n, slots, cls, title) {
       if (!n || !slots) return '';
@@ -5157,18 +5183,33 @@
              title + ' ' + n + ' of ' + slots + '"></i>';
     };
 
-    const row = function (p, tag) {
+    /* The large figure is in the page's own ink, not in the red of the
+       bar beside it. A number that wears a series colour is a number
+       that means nothing to a reader who cannot see that colour; the
+       word NOT DONE under it is what says which number this is, and the
+       red is carried by the meter, where it is one of three. */
+    const row = function (p, rank) {
       const pct = p.slots
         ? Math.max(0, Math.min(100, Math.round((p.done / p.slots) * 100)))
         : 0;
-      return '<tr' + (tag ? ' class="' + tag + '"' : '') + '>' +
+      const sub = (p.id ? escapeHtml(p.id) + ' &middot; ' : '') +
+                  num(p.roles) + ' role' + (p.roles === 1 ? '' : 's') +
+                  ' &middot; ' + num(p.slots) + ' check' +
+                  (p.slots === 1 ? '' : 's');
+      return '<tr' + (rank ? '' : ' class="is-total"') + '>' +
+        '<td class="obj-all-rk">' + (rank || '') + '</td>' +
         '<td class="obj-all-who"><b>' + escapeHtml(p.name || p.id) + '</b>' +
-        /* on p.id, not p.name: the total line has a name and no id, and
-           was drawing an empty span under it. */
-        (p.id ? '<span class="obj-all-id">' + escapeHtml(p.id) +
-                '</span>' : '') + '</td>' +
-        cell(p.roles) + cell(p.slots) + cell(p.done, 'is-done') +
-        cell(p.notDone, 'is-late') + cell(p.upcoming) +
+        '<span class="obj-all-sub">' + sub + '</span></td>' +
+        '<td class="obj-all-nd"><b' + (p.notDone ? '' : ' class="is-nil"') +
+          '>' + num(p.notDone) + '</b>' +
+        /* The heading is what names this figure, and on a phone the
+           headings are gone - the row is stacked, so there is no column
+           for one to sit over. The word is written here rather than put
+           in a CSS ::after, because content drawn by a stylesheet is not
+           text: it is not read out, not searched and not selected. */
+        '<span class="obj-all-ndl">not done</span>' +
+        '<span class="obj-all-sub">' + num(p.done) + ' done &middot; ' +
+          num(p.upcoming) + ' upcoming</span></td>' +
         '<td class="obj-all-pct"><span class="obj-all-bar">' +
         seg(p.done, p.slots, 'is-done', 'Done') +
         seg(p.notDone, p.slots, 'is-late', 'Not done') +
@@ -5177,11 +5218,12 @@
         pct + '%</b></td></tr>';
     };
 
-    const th = function (name, why, right) {
-      return '<th' + (right ? ' class="r"' : '') + ' title="' + why +
-             '">' + name + '</th>';
+    const th = function (name, why, cls) {
+      return '<th' + (cls ? ' class="' + cls + '"' : '') + ' title="' +
+             why + '">' + name + '</th>';
     };
 
+    let rank = 0;
     return '<div class="obj-all">' +
       '<div class="obj-all-key">' +
         '<span><i class="is-done"></i>Done' +
@@ -5192,25 +5234,26 @@
           '<em>has not come round yet</em></span>' +
       '</div>' +
       '<table class="obj-all-tb"><thead><tr>' +
-      th('Person', 'Everybody named on at least one unique role') +
-      th('Roles', 'How many unique roles this person is named on', 1) +
-      th('Checks', 'Every time one of those roles has to be checked, ' +
+      th('#', 'Furthest behind first', 'obj-all-rk') +
+      th('Person', 'Everybody named on at least one unique role, with ' +
+                   'their id, how many unique roles they are named on, ' +
+                   'and how many times those roles have to be checked ' +
                    'from October to the month on screen. A role checked ' +
-                   'daily counts once per working day.', 1) +
-      th('Done', 'Checks that have been ticked', 1) +
+                   'daily counts once per working day.') +
       th('Not done', 'The check came round and nobody ticked it - ' +
-                     'either marked as missed, or left blank', 1) +
-      th('Upcoming', 'Has not come round yet', 1) +
-      th('Progress', 'Done, not done and upcoming, as a share of Checks') +
+                     'either marked as missed, or left blank. Underneath: ' +
+                     'how many were ticked, and how many have not come ' +
+                     'round yet.', 'obj-all-nd') +
+      th('Progress', 'Done, not done and upcoming, as a share of checks') +
       '</tr></thead><tbody>' +
-      all.rows.map(function (p) { return row(p, ''); }).join('') +
+      all.rows.map(function (p) { rank += 1; return row(p, rank); }).join('') +
       '</tbody><tfoot>' +
       row({ name: t.people + ' people', id: '', roles: t.roles,
             slots: t.slots, done: t.done, notDone: t.notDone,
-            upcoming: t.upcoming, pct: t.pct }, 'is-total') +
+            upcoming: t.upcoming }, 0) +
       '</tfoot></table>' +
-      '<p class="obj-all-note"><b>Done</b>, <b>Not done</b> and ' +
-      '<b>Upcoming</b> add up to <b>Checks</b> on every line.</p>' +
+      '<p class="obj-all-note"><b>Not done</b>, <b>done</b> and ' +
+      '<b>upcoming</b> add up to <b>checks</b> on every line.</p>' +
       '</div>';
   }
 
@@ -6191,8 +6234,8 @@
       '<div class="obj-up-body">' +
         '<div>' +
           '<label class="obj-fl">' + escapeHtml(objMonthName(data.period)) +
-            ' <i>press to mark, press again to change your mind &middot; ' +
-            'double-click one for its note</i></label>' +
+            ' <i>click one to write its note, which is what ticks it ' +
+            '&middot; double-click to change a note</i></label>' +
           '<div class="obj-days">' + cells + '</div>' +
           objNoteCount(notes) +
         '</div>' +
@@ -6371,64 +6414,21 @@
   }
 
 
-  /** The derived half of a row, kept so a cancelled press can undo itself. */
-  const OBJ_ROW_KEYS = ['marks', 'cells', 'done', 'missed', 'late', 'silent',
-                        'marked', 'onSchedule', 'due'];
+  /*
+    objTick, objTickSend and objRowSnapshot USED TO LIVE HERE.
 
-  function objRowSnapshot(t) {
-    const was = {};
-    OBJ_ROW_KEYS.forEach(function (k) {
-      was[k] = (k === 'cells')
-        ? (t.cells || []).map(function (c) {
-            return { slot: c.slot, state: c.state, at: c.at };
-          })
-        : t[k];
-    });
-    return was;
-  }
+    They were the one-click-marks path on a unique role: paint the
+    square, hold the mark back for a moment in case a second click
+    turned the press into a note, then send it. A click opens the note
+    now and the note is what marks the square, so there was nothing
+    left for any of the three to do - and leaving them would have left
+    a function that posts a tick the server refuses, for the next
+    person to find and wonder about.
 
-
-  function objTick(id, slot, mark) {
-    const task = objTaskById(id);
-    /*
-      HELD PER SQUARE, not per objective.
-
-      Per objective was wrong in the one case that matters most: catching
-      up on a week of a daily check means pressing five squares in a row on
-      the SAME row, and a per-row hold dropped four of them. What must not
-      happen twice is the same square - an impatient second press sends the
-      mark the button was drawn with, which undoes the first.
-    */
-    const held = objHeld('TASK', id, OBJ.period, slot);
-    if (!task || OBJ.sending[held] || OBJ.pending[held]) return;
-
-    const before = task.marks;
-    const was = objRowSnapshot(task);
-    const i = Number(slot);
-
-    // Paint it now. The server is the authority and will correct this in a
-    // moment, but the press has to look like it landed.
-    const ch = (mark === 'Y' || mark === 'N') ? mark : '.';
-    if (i >= 0 && i < task.marks.length) {
-      task.marks = task.marks.slice(0, i) + ch + task.marks.slice(i + 1);
-      objRecount(task);
-      renderObjStats(OBJ.data);
-      renderObjList(OBJ.data);
-    }
-
-    OBJ.pending[held] = {
-      undo: function () {
-        const t = objTaskById(id);
-        if (!t) return;
-        Object.keys(was).forEach(function (k) { t[k] = was[k]; });
-      },
-      timer: setTimeout(function () {
-        delete OBJ.pending[held];
-        objTickSend(id, slot, mark, before);
-      }, OBJ_DOUBLE)
-    };
-  }
-
+    The milestone press below still works the old way on purpose: the
+    SMART sheet records a value and a status, and its note explains
+    that figure rather than being the record itself.
+  */
 
   /**
    * The same press, on a SMART milestone's month.
@@ -6523,58 +6523,35 @@
 
 
   /** The half of a press that reaches the server, once nothing cancelled it. */
-  function objTickSend(id, slot, mark, before) {
-    const task = objTaskById(id);
-    const held = String(id) + '|' + String(slot);
-    if (!task || OBJ.sending[held]) return;
-
-    const i = Number(slot);
-    OBJ.sending[held] = true;
-
-    post('/api/objectives/tick-task',
-         { task_id: id, period: OBJ.period, slot: i, mark: mark })
-      .then(function (fresh) {
-        delete OBJ.sending[held];
-        if (fresh && fresh.id) {
-          ['marks', 'slots', 'elapsed', 'done', 'missed', 'silent',
-           'marked', 'late', 'states', 'times', 'open', 'onSchedule', 'due',
-           'by', 'at'].forEach(function (k) {
-            if (fresh[k] !== undefined) task[k] = fresh[k];
-          });
-          objExpand(task);
-        }
-        renderObjStats(OBJ.data);
-        renderObjList(OBJ.data);
-      })
-      .catch(function (err) {
-        delete OBJ.sending[held];
-        task.marks = before;
-        objRecount(task);
-        renderObjStats(OBJ.data);
-        renderObjList(OBJ.data);
-        objWarn(String(err && err.message || err));
-      });
-  }
-
-
   /**
-   * Opens the note on one period, which is what a second click means.
+   * Opens the note on one period, which is what a click means now.
    *
    * The note is state on the page rather than a thing that is fetched: the
    * month's notes came down with the month. Opening one is therefore
    * instant, which matters - a panel that took a round trip to tell you a
    * square has nothing written on it would not be worth the click.
    */
-  function objOpenNote(kind, ref, period, slot) {
+  function objOpenNote(kind, ref, period, slot, edit) {
     const now = OBJ.note;
-    // A second press on the square already being read closes it again.
-    if (now && now.kind === kind && now.ref === ref &&
-        now.period === period && now.slot === Number(slot)) {
+    const same = now && now.kind === kind && now.ref === ref &&
+                 now.period === period && now.slot === Number(slot);
+    /*
+      A SECOND PRESS CLOSES IT - UNLESS IT IS THE SECOND HALF OF A
+      DOUBLE-CLICK, which is asking to edit the panel the first half
+      just opened. Without that, double-clicking a square opened the
+      note and shut it again in the same gesture, and the square looked
+      like it had ignored the press.
+    */
+    if (same && !edit) {
       OBJ.note = null;
+    } else if (same) {
+      now.editing = true;
     } else {
       OBJ.note = {
         kind: kind, ref: ref, period: period, slot: Number(slot),
-        editing: false, draft: undefined, busy: false
+        /* nothing written yet opens ready to write; see objNotePanel,
+           where `editing` is already true when there is no note. */
+        editing: Boolean(edit), draft: undefined, busy: false
       };
     }
     renderObjList(OBJ.data);
@@ -6624,6 +6601,26 @@
         n.editing = false;
         n.draft = undefined;
         objKeepNote(n, (fresh && fresh.note) || null);
+        /*
+          AND THE SQUARE TAKES ITS NEW COLOUR FROM THE SAME ANSWER.
+
+          Saving the note is what ticks the square, so the reply carries
+          the whole row's state in the shape the tick reply uses, and it
+          is applied with the same list of keys. Without this the note
+          saved, the panel closed, and the square sat the colour it was
+          until somebody reloaded - the press looking like it had done
+          nothing, which is exactly what it was not.
+        */
+        const task = objTaskById(n.ref);
+        if (task && fresh && fresh.marks !== undefined) {
+          ['marks', 'slots', 'elapsed', 'done', 'missed', 'silent',
+           'marked', 'late', 'states', 'times', 'open', 'onSchedule',
+           'due', 'by', 'at'].forEach(function (k) {
+            if (fresh[k] !== undefined) task[k] = fresh[k];
+          });
+          objExpand(task);
+        }
+        renderObjStats(OBJ.data);
         renderObjList(OBJ.data);
       })
       .catch(function (err) {
@@ -6953,27 +6950,56 @@
         const kind = tick.getAttribute('data-kind') || 'TASK';
         const period = tick.getAttribute('data-period') || OBJ.period;
         /*
-          ONE CLICK MARKS, TWO OPEN THE NOTE.
+          ==============================================================
+           ON A UNIQUE ROLE, A CLICK OPENS THE NOTE. IT NEVER MARKS.
+          ==============================================================
 
-          Read off the click's own count rather than from a dblclick
+          One click used to tick the square there and then. Three things
+          came of that, and all three are gone with it:
+
+            - a square could go green with nothing written on it, and
+              the green is a claim that somebody checked
+            - clicking a square that was ALREADY ticked untickED it, so
+              going back to read a note you had just posted turned the
+              square white. Reported as "after posting its become white
+              if I close by clicking in Week or Date", and it was not a
+              rendering fault - the click really did clear it
+            - the mark had to be held back for a moment in case a second
+              click followed, so that the double-click could cancel it
+
+          Now the note is the only way in, so there is nothing to hold
+          and nothing a second click has to undo.
+
+            click         open the note. Nothing written yet, so it
+                          opens ready to write; something written, so
+                          it opens to be read
+            double-click  open it ready to change
+
+          THE SMART SHEET IS NOT THIS. A milestone carries a value and a
+          status of its own and its note explains that figure rather than
+          standing in for it, so a press there still marks, and still has
+          to be held back for the double-click.
+
+          The count is read off the click rather than from a dblclick
           listener, because the first click redraws the list - so the two
           clicks land on two different elements and the browser fires
           dblclick on their common ancestor, which is the whole list and
-          says nothing about which square was pressed. The count is the
-          browser's, worked out from when and where, and it survives the
-          element underneath being replaced.
+          says nothing about which square was pressed.
         */
+        if (kind !== 'PLAN') {
+          // data-mark is absent on a square nobody may record against.
+          // It still opens, because the notes on it can be read.
+          objOpenNote(kind, id, period, slot, e.detail >= 2);
+          return;
+        }
         if (e.detail >= 2) {
           objUnpress(objHeld(kind, id, period, slot));
           objOpenNote(kind, id, period, slot);
           return;
         }
-        // No mark to send: a counted milestone, or somebody who may read
-        // the notes but not record against them. The square still opens.
         const mark = tick.getAttribute('data-mark');
         if (!mark) return;
-        if (kind === 'PLAN') objPlanTick(id, period, mark);
-        else objTick(id, slot, mark);
+        objPlanTick(id, period, mark);
       }
     });
 
