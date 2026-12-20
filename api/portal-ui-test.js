@@ -445,7 +445,7 @@ async function main() {
     MEASURED AGAINST THE ROUTER'S OWN LIST, not against PORTED.
 
     PORTED is the tabs, and two pages have no tab: Knowledge Share is
-    reached from a button on Learnings and By-Weekly from a card on Links.
+    reached from a button on Learnings and Bi-Weekly from a card on Links.
     Checking against the tabs would call both of them unported and fail
     over two screens that work.
 
@@ -888,7 +888,7 @@ async function main() {
         JSON.stringify(cards.filter(function (c) {
           return !c.view && c.tag !== 'A'; })));
   /*
-    ONE ENTRY STAYS INSIDE. By-Weekly Meetings opens a page in the portal,
+    ONE ENTRY STAYS INSIDE. Bi-Weekly Meetings opens a page in the portal,
     so it is a button carrying a data-view and not an anchor with nothing
     in its href.
 
@@ -2714,11 +2714,42 @@ async function main() {
        VALUES ($1, 'Test', 'TEST-PRT monthly check', 'BASIS',
                'Infrastructure', false, 'Inserted by portal-ui-test.js',
                1, 'Checklist', 'MONTHLY', '', '')`, [OBJ_ID]);
+    /*
+      TWO MORE, IN OTHER GROUPS AND ON OTHER FREQUENCIES, so BOTH ROWS
+      OF FILTERS ARE DRAWN.
+
+      The frequency row only appears where there is more than one
+      frequency to choose between - renderObjFilters guards it, rightly
+      - so on a sandbox holding one monthly objective that row does not
+      exist, and the contrast check below measured a single chip and
+      declared the set legible. It was the selected `Any frequency`
+      chip, which only exists once this row does, that was being read
+      as white-on-white on the live machine. A check that cannot see
+      the control it is about is not a check.
+
+      Three groups and three frequencies also give the module row more
+      than one chip, so selected and unselected are both on screen.
+    */
+    await db.query(
+      `INSERT INTO obj_task (objective_id, category, objective_name, grp,
+                             area, kpi, description, target, method,
+                             frequency, owner, remarks)
+       VALUES ($1, 'Test', 'TEST-PRT weekly check', 'ABAP',
+               'Infrastructure', false, 'Inserted by portal-ui-test.js',
+               1, 'Checklist', 'WEEKLY', '', '')`, [OBJ_ID + '-W']);
+    await db.query(
+      `INSERT INTO obj_task (objective_id, category, objective_name, grp,
+                             area, kpi, description, target, method,
+                             frequency, owner, remarks)
+       VALUES ($1, 'Test', 'TEST-PRT quarterly check', 'SD',
+               'Infrastructure', false, 'Inserted by portal-ui-test.js',
+               1, 'Checklist', 'QUARTERLY', '', '')`, [OBJ_ID + '-Q']);
   }
 
   async function sweepObjective() {
-    await db.query('DELETE FROM obj_log  WHERE ref_id = $1', [OBJ_ID]);
-    await db.query('DELETE FROM obj_task WHERE objective_id = $1', [OBJ_ID]);
+    await db.query("DELETE FROM obj_log  WHERE ref_id LIKE $1", [OBJ_ID + '%']);
+    await db.query("DELETE FROM obj_task WHERE objective_id LIKE $1",
+                   [OBJ_ID + '%']);
     /*
       Everything in this file's category, whatever ids the server handed
       out - a created milestone is numbered OBJ-nnn from the highest there
@@ -2994,52 +3025,146 @@ async function main() {
         return Math.round(((Math.max(x, y) + 0.05) /
                            (Math.min(x, y) + 0.05)) * 100) / 100;
       };
+      const hex = function (c) {
+        return '#' + c.map(function (v) {
+          return Math.round(v).toString(16).padStart(2, '0');
+        }).join('');
+      };
       /*
-        THE COMMONEST COLOUR INSIDE THE ELEMENT, over a grid of points
-        within its own box. One sample near an edge is cheap and
-        wrong: these are all pills at border-radius 999px, so a point
-        three pixels in can land on the antialiased curve and come
-        back as a blend of the pill and whatever is behind it. That
-        read a count capsule at 4.35:1 against the 4.84:1 it is.
+        THE BACKGROUND OF EVERY ROW OF PIXELS IN THE ELEMENT, one
+        colour per row, taken as THE MEDIAN of that row by lightness.
 
-        Background wins a vote over area in every one of these - the
-        glyphs are a fifth of the smallest capsule here - and the mode
-        is immune to a stray edge pixel in a way an average is not.
+        WHAT WAS HERE BEFORE, AND WHY IT WAS WRONG. It took the
+        commonest colour over the whole box, reasoning that a
+        background covers more pixels than the glyphs on it. That is
+        true of a flat fill and FALSE OF A GRADIENT, which every pill
+        on this page is: eighteen rows of a vertical gradient are
+        eighteen DIFFERENT colours with a vote each, while the white
+        of the text is ONE colour collecting a vote from every row it
+        crosses. The text wins.
+
+        It did. The selected `Any frequency` chip is a solid indigo
+        pill - #5a4fdf at the top down to #3a30a8 at the bottom, white
+        label, plainly legible, and I have the screenshot. This read
+        its background as #ffffff and its ink as #ffffff and called it
+        1:1. On another machine, with a different label in the pill,
+        the same arithmetic read 1.41:1. It is decided by a handful of
+        pixels either way, which is no way to decide anything.
+
+        Within ONE row the background is one colour and the glyphs are
+        a minority of the width, so the median of the row IS the
+        background - no vote to split, and a stray antialiased pixel
+        cannot move a median. Then every row is measured and the WORST
+        is the answer, which is also the right question to ask of a
+        gradient: a pill that is legible at the top and not at the
+        bottom is not legible.
       */
-      const paintAt = function (el) {
+      const paintOf = function (el) {
         const r = el.getBoundingClientRect();
         if (r.width < 8 || r.height < 6) return null;
-        if (r.bottom < 0 || r.top > innerHeight) return null;
+        /*
+          WHOLLY ON SCREEN, AND NOTHING OVER IT. Partly on screen is
+          not good enough: the filter chips sat a few pixels inside
+          the bottom of a 720-tall window, BEHIND THE FOOTER BAR, and
+          what got measured was the footer - #fcf8f1, cream, against
+          the white label of a selected chip, 1.06:1. The chip itself
+          is indigo and perfectly legible. Three points across the
+          middle have to come back as this element or something
+          inside it, or it is not measured at all.
+        */
+        if (r.top < 0 || r.bottom > innerHeight) return null;
         if (r.left < 0 || r.right > innerWidth) return null;
-        const tally = {};
-        let best = null, bestN = 0;
+        const my = r.top + r.height / 2;
+        const clear = [0.25, 0.5, 0.75].every(function (at) {
+          const hit = document.elementFromPoint(
+            Math.round(r.left + r.width * at), Math.round(my));
+          return hit && (hit === el || el.contains(hit));
+        });
+        if (!clear) return null;
+        /*
+          THE BACKGROUND AREAS OF THE ELEMENT, counted in buckets of
+          32 per channel, keeping every bucket that covers a fifth of
+          it or more.
+
+          TWO WAYS TO GET THIS WRONG, AND BOTH HAPPENED HERE.
+
+          A straight mode over the box picks the TEXT whenever the
+          background is a gradient, because eighteen rows of a
+          gradient are eighteen colours with a vote each while the
+          white of the glyphs is one colour collecting from them all.
+          That is how a solid indigo pill with a white label was read
+          as white on white and called 1:1.
+
+          Measuring each row and taking the worst of them fixes that
+          and breaks something else: the middle-ranked pixel of a row
+          whose label covers half its width IS the edge of a letter,
+          and one such row condemns the element. A nav tab that
+          measures 12:1 came back at 1.91:1.
+
+          Buckets settle both. Every shade of one trough falls in one
+          bucket and outvotes the text outright, however the shades
+          are spread, and no single row can speak for the element.
+
+          WHAT THIS DOES NOT CATCH, said plainly: a background whose
+          OWN gradient runs from legible to unreadable, where the
+          unreadable end is the smaller half. Keeping every bucket
+          over a fifth and taking the worst would catch it, and that
+          was written, and a sweep then showed the extra code could
+          not fail - no surface on this page has a range anything
+          like wide enough to need it. An untested branch is worth
+          less than the paragraph warning about it, so it went, and
+          this is the paragraph.
+        */
         const x0 = r.left + r.width * 0.12, x1 = r.right - r.width * 0.12;
         const y0 = r.top + r.height * 0.18, y1 = r.bottom - r.height * 0.18;
+        const bins = {};
+        let seen = 0;
         for (let y = y0; y <= y1; y += 1) {
           for (let x = x0; x <= x1; x += 1) {
             const i = ((Math.round(y) * cv.width) + Math.round(x)) * 4;
-            const k = px[i] + ',' + px[i + 1] + ',' + px[i + 2];
-            tally[k] = (tally[k] || 0) + 1;
-            if (tally[k] > bestN) { bestN = tally[k]; best = k; }
+            const k = (px[i] >> 5) + ',' + (px[i + 1] >> 5) + ',' +
+                      (px[i + 2] >> 5);
+            const bin = bins[k] || (bins[k] = { n: 0, r: 0, g: 0, b: 0 });
+            bin.n += 1; bin.r += px[i]; bin.g += px[i + 1]; bin.b += px[i + 2];
+            seen += 1;
           }
         }
-        return best ? best.split(',').map(Number) : null;
+        if (!seen) return null;
+        let top = null;
+        Object.keys(bins).forEach(function (k) {
+          if (!top || bins[k].n > top.n) top = bins[k];
+        });
+        return top ? [top.r / top.n, top.g / top.n, top.b / top.n] : null;
+      };
+      /*
+        AND WHAT IT MEASURED, not only the number. A bare ratio sends
+        whoever reads the failure back to the machine to find out
+        which of the two colours moved; the ink and the paint say so
+        on the spot. That cost a round.
+      */
+      const inkOn = function (el, bg) {
+        const ink = inkOf(getComputedStyle(el).color, bg);
+        return { got: ratio(bg, ink), ink: hex(ink), paint: hex(bg) };
       };
       const scan = function (sel, inner) {
         const out = [];
         [].forEach.call(document.querySelectorAll(sel), function (el) {
           if (el.hidden) return;
-          const bg = paintAt(el);
-          if (bg) out.push({ what: (el.textContent || '').trim().slice(0, 14),
-                             on: el.classList.contains('is-on'),
-                             got: ratio(bg, inkOf(
-                               getComputedStyle(el).color, bg)) });
+          const bg = paintOf(el);
+          if (bg) {
+            const w = inkOn(el, bg);
+            out.push({ what: (el.textContent || '').trim().slice(0, 14),
+                       on: el.classList.contains('is-on'),
+                       ink: w.ink, paint: w.paint, got: w.got });
+          }
           const kid = inner ? el.querySelector(inner) : null;
-          const kbg = kid ? paintAt(kid) : null;
-          if (kbg) out.push({ what: (el.textContent || '').trim().slice(0, 9) + ' count',
-                              on: el.classList.contains('is-on'),
-                              got: ratio(kbg, inkOf(
-                                getComputedStyle(kid).color, kbg)) });
+          const kbg = kid ? paintOf(kid) : null;
+          if (kbg) {
+            const kw = inkOn(kid, kbg);
+            out.push({ what: (el.textContent || '').trim().slice(0, 9) + ' count',
+                       on: el.classList.contains('is-on'),
+                       ink: kw.ink, paint: kw.paint, got: kw.got });
+          }
         });
         return out;
       };
@@ -3063,9 +3188,19 @@ async function main() {
     has a second rule below 1500px, and the reason it needed changing
     was that the rule respecified its base colour.
   */
+  /*
+    AND TALL ENOUGH THAT EVERYTHING IS ON SCREEN AT ONCE. The two
+    controls are at the top of the page and the filter chips are most
+    of the way down it; in a 720-tall window the chips are off the
+    bottom and only the nav gets measured. Scrolling to them is the
+    other way to do it and takes the nav off the top instead, so the
+    window is made tall for the reading and put back after.
+  */
   const wasView = p.viewportSize();
+  await p.setViewportSize({ width: wasView.width, height: 1100 });
+  await p.waitForTimeout(700);
   const paintAtWidths = [await readPaint()];
-  await p.setViewportSize({ width: 1700, height: wasView.height });
+  await p.setViewportSize({ width: 1700, height: 1100 });
   await p.waitForTimeout(700);
   paintAtWidths.push(await readPaint());
   await p.setViewportSize(wasView);
@@ -3086,18 +3221,24 @@ async function main() {
   const tabWorst = worstInk(inkOnPaint.tabs);
   const chipWorst = worstInk(inkOnPaint.chips);
 
+  /*
+    AND THE FAILURE SAYS WHAT IT MEASURED. A bare ratio sends whoever
+    reads it back to the machine to find out which of the two colours
+    moved; the ink and the paint say so on the spot. This cost a round.
+  */
+  const said = function (w, rows) {
+    return w.got + ':1  ' + w.what + '  ink ' + (w.ink || '?') +
+           ' on ' + (w.paint || '?') + '   of ' + rows.length + ' measured';
+  };
   check('EVERY LABEL IN THE NAVIGATION READS ON THE WELL IT SITS ON',
         inkOnPaint.nav.length >= 6 && navWorst.got >= 4.5,
-        navWorst.got + ':1  ' + navWorst.what + '   of ' +
-        inkOnPaint.nav.length + ' measured');
+        said(navWorst, inkOnPaint.nav));
   check('  and every label and count on the sheet switch',
         inkOnPaint.tabs.length >= 4 && tabWorst.got >= 4.5,
-        tabWorst.got + ':1  ' + tabWorst.what + '   of ' +
-        inkOnPaint.tabs.length + ' measured');
+        said(tabWorst, inkOnPaint.tabs));
   check('  and every filter chip and the figure in it',
         inkOnPaint.chips.length >= 2 && chipWorst.got >= 4.5,
-        chipWorst.got + ':1  ' + chipWorst.what + '   of ' +
-        inkOnPaint.chips.length + ' measured');
+        said(chipWorst, inkOnPaint.chips));
   /*
     AND BOTH STATES ARE ON SCREEN TO BE MEASURED. A sweep of "every
     label" passes gloriously where every label happens to be the
@@ -4869,11 +5010,11 @@ async function main() {
 
   // =======================================================================
   console.log('');
-  console.log('  Knowledge Share, and By-Weekly');
+  console.log('  Knowledge Share, and Bi-Weekly');
   // =======================================================================
   /*
     BOTH OF THESE WERE REACHABLE-LOOKING AND NOT THERE. The Links page drew
-    a By-Weekly card and disabled it, which was honest; the Learnings page
+    a Bi-Weekly card and disabled it, which was honest; the Learnings page
     drew a "Knowledge Share portal" button that was not disabled and took
     you silently to Home, which was not.
 
@@ -5099,21 +5240,59 @@ async function main() {
           ' WHERE share_id = $1', [knShare.id])));
 
   /*
-    AND WITH THE TABLE GONE, THE REPLY SAYS WHICH FILE TO RUN. Renamed
-    rather than dropped, and put straight back - the point is the
-    sentence, not the schema.
+    AND WITH NOWHERE TO STORE IT, THE REPLY SAYS WHICH FILE TO RUN.
+
+    THIS USED TO RENAME knowledge_file AND PUT IT BACK, which was
+    wrong twice over.
+
+    It needed to OWN the table. pgAdmin runs db\26-knowledge-file.sql
+    signed in as postgres, so postgres owns it, while the server and
+    this suite connect as the API account - and Postgres refuses
+    ALTER TABLE to anyone but the owner. On the machine this is for,
+    the whole run stopped here with `must be owner of table
+    knowledge_file` and the four hundred assertions below it never
+    ran. It passed here only because this sandbox happens to connect
+    as the owner, which is the one thing about it that is not like
+    the real installation.
+
+    And a test has no business renaming a live table at all. The two
+    statements are a pair; a crash between them leaves Knowledge
+    Share broken with nothing on the screen saying why.
+
+    So the absence is made IN THIS PROCESS instead. content.js and
+    this file hold the same `db` object, so answering its one
+    existence query is enough to put addKnowledgeChunk down the path
+    where there is nowhere to put the bytes. Nothing is renamed,
+    nothing can be left renamed, and it needs no privilege at all.
   */
-  await db.query('ALTER TABLE knowledge_file RENAME TO knowledge_file_prt');
+  const knAuthor = (await db.query(
+    'SELECT author_id FROM knowledge WHERE share_id = $1',
+    [knShare.id]))[0] || {};
+  const realQuery = db.query;
   let noStore;
   try {
-    noStore = await sendChunk(knShare.id, 'prt-probe-2.pdf');
+    db.query = function (sql, args) {
+      if (/to_regclass/i.test(String(sql))) {
+        return Promise.resolve([{ ok: false }]);
+      }
+      return realQuery.call(db, sql, args);
+    };
+    noStore = await content.addKnowledgeChunk(
+      { share_id: knShare.id, uploadId: 'Uprtuinostore', index: 0, total: 1,
+        size: 8, name: 'prt-probe-2.pdf', mime: 'application/pdf',
+        data: Buffer.from('12345678').toString('base64') },
+      String(knAuthor.author_id || ''));
   } finally {
-    await db.query('ALTER TABLE knowledge_file_prt RENAME TO knowledge_file');
+    db.query = realQuery;
   }
   check('AND WITH NOWHERE TO STORE IT, THE REPLY NAMES THE FILE TO RUN',
-        noStore.body.ok === false &&
-        /26-knowledge-file\.sql/.test(noStore.body.message || ''),
+        noStore && noStore.ok === false &&
+        /26-knowledge-file\.sql/.test(noStore.message || ''),
         JSON.stringify(noStore).slice(0, 220));
+  check('  and the real table is untouched by asking',
+        (await db.query(
+          "SELECT to_regclass('public.knowledge_file') IS NOT NULL AS ok"
+        ))[0].ok === true);
 
   /*
     ================= WHAT A STORED FILE IS SHOWN WITH =================
@@ -6277,10 +6456,10 @@ async function main() {
           "SELECT count(*)::int AS n FROM knowledge WHERE title LIKE 'TEST-PRT %'"
         ))[0].n === 0);
 
-  /* ---- By-Weekly ---- */
+  /* ---- Bi-Weekly ---- */
   await p.evaluate(function () { window.__portalScreen.showView('links'); });
   await p.waitForTimeout(700);
-  check('the By-Weekly card on Links is a real card again',
+  check('the Bi-Weekly card on Links is a real card again',
         await p.evaluate(function () {
           const b = document.querySelector('[data-view="byweekly"]');
           return Boolean(b) && !b.disabled;
@@ -6306,7 +6485,7 @@ async function main() {
     });
   });
 
-  check('By-Weekly opens and draws one circle per section',
+  check('Bi-Weekly opens and draws one circle per section',
         (await where(p)).dataPage === 'byweekly' &&
         bw.length === (bwSrv.links || []).length && bw.length > 0,
         JSON.stringify({ drawn: bw.length,
