@@ -2971,6 +2971,24 @@ async function main() {
         return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
       };
       const num = function (c) { return (c || '').match(/[\d.]+/g).map(Number); };
+      /*
+        AND A TRANSLUCENT INK IS COMPOSITED BEFORE IT IS MEASURED.
+
+        Every label on these two wells is an rgba white - .92 here,
+        and nothing stops the next one being .34. Taking the first
+        three numbers out of the colour and calling it the ink
+        measures the colour the text is MADE OF rather than the colour
+        it is painted, so a label faded to a third of its weight
+        reports as pure white and sails through. It did: the sweep
+        quieted a count to rgba(255,255,255,.34) and nothing failed.
+      */
+      const inkOf = function (css, bg) {
+        const c = num(css);
+        if (c.length < 4 || c[3] >= 1) return c.slice(0, 3);
+        return [0, 1, 2].map(function (i) {
+          return c[3] * c[i] + (1 - c[3]) * bg[i];
+        });
+      };
       const ratio = function (a, b) {
         const x = lum(a), y = lum(b);
         return Math.round(((Math.max(x, y) + 0.05) /
@@ -3014,12 +3032,14 @@ async function main() {
           const bg = paintAt(el);
           if (bg) out.push({ what: (el.textContent || '').trim().slice(0, 14),
                              on: el.classList.contains('is-on'),
-                             got: ratio(bg, num(getComputedStyle(el).color)) });
+                             got: ratio(bg, inkOf(
+                               getComputedStyle(el).color, bg)) });
           const kid = inner ? el.querySelector(inner) : null;
           const kbg = kid ? paintAt(kid) : null;
           if (kbg) out.push({ what: (el.textContent || '').trim().slice(0, 9) + ' count',
                               on: el.classList.contains('is-on'),
-                              got: ratio(kbg, num(getComputedStyle(kid).color)) });
+                              got: ratio(kbg, inkOf(
+                                getComputedStyle(kid).color, kbg)) });
         });
         return out;
       };
@@ -3029,7 +3049,34 @@ async function main() {
     }, shot);
   };
 
-  const inkOnPaint = await readPaint();
+  /*
+    AT TWO WIDTHS, BECAUSE THE BAND IS NOT ONE COLOUR.
+
+    It is a three-stop gradient with a lit radial centred at 86%
+    across. Where the toggle lands on that depends on how wide the
+    window is, so a reading taken at one width measures one patch of
+    it - and at the default 1280 the toggle sits on the dark left half,
+    which is the easy case. On a 1700-wide window it moves out under
+    the lit corner, which is where the old film measured 2.46:1.
+
+    The narrower width also matters on its own account: the navigation
+    has a second rule below 1500px, and the reason it needed changing
+    was that the rule respecified its base colour.
+  */
+  const wasView = p.viewportSize();
+  const paintAtWidths = [await readPaint()];
+  await p.setViewportSize({ width: 1700, height: wasView.height });
+  await p.waitForTimeout(700);
+  paintAtWidths.push(await readPaint());
+  await p.setViewportSize(wasView);
+  await p.waitForTimeout(500);
+
+  const inkOnPaint = { nav: [], tabs: [], chips: [] };
+  paintAtWidths.forEach(function (one) {
+    inkOnPaint.nav = inkOnPaint.nav.concat(one.nav);
+    inkOnPaint.tabs = inkOnPaint.tabs.concat(one.tabs);
+    inkOnPaint.chips = inkOnPaint.chips.concat(one.chips);
+  });
   const worstInk = function (rows) {
     return rows.reduce(function (w, r) {
       return r.got < w.got ? r : w;
@@ -3068,6 +3115,68 @@ async function main() {
         JSON.stringify({ nav: inkOnPaint.nav.length,
                          tabs: inkOnPaint.tabs.length,
                          chips: inkOnPaint.chips.length }));
+  /*
+    AND BOTH WELLS DARKEN WHAT IS BEHIND THEM, RATHER THAN LIGHTEN IT.
+
+    This is the whole of why the labels read evenly now. A white film
+    takes its surface UP, so the control is a trough where the band is
+    dark and a smear where the band is light - one control, two
+    legibilities, and which one you get depends on the width of the
+    window. A dark translucent takes it DOWN wherever it lands.
+
+    Legibility alone does not catch this. On the dark navy the old film
+    still cleared the floor, so a check that only asks "can this be
+    read" passes a control that is pale at one width and deep at
+    another. What is asserted is the property: inside the well is
+    darker than immediately outside it.
+  */
+  const wellDepth = await (async function () {
+    const shot = (await p.screenshot({ fullPage: false })).toString('base64');
+    return p.evaluate(async function (b64) {
+      const bmp = await createImageBitmap(await (await fetch(
+        'data:image/png;base64,' + b64)).blob());
+      const cv = document.createElement('canvas');
+      cv.width = bmp.width; cv.height = bmp.height;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(bmp, 0, 0);
+      const px = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      const f = function (v) {
+        v /= 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      };
+      const at = function (x, y) {
+        const i = ((Math.round(y) * cv.width) + Math.round(x)) * 4;
+        return Math.round((0.2126 * f(px[i]) + 0.7152 * f(px[i + 1]) +
+                           0.0722 * f(px[i + 2])) * 1000) / 1000;
+      };
+      return ['.portal-nav', '.obj-toggle'].map(function (sel) {
+        const el = document.querySelector(sel);
+        if (!el) return { sel: sel, missing: true };
+        const r = el.getBoundingClientRect();
+        /*
+          ABOVE AND BELOW, AT THE SAME X, rather than left and right of
+          the left edge. The band changes colour across the page, and
+          the navigation lights its own two ends to say there is more
+          of the row off-screen - so a sample taken just inside the
+          left edge lands in that fade and reads brighter than the band
+          beside it, which is the fade doing its job.
+
+          Straight up from the same column: the band shifts by nothing
+          over a dozen pixels of height, and three pixels inside the
+          top is the well's own padding rather than a tab.
+        */
+        const x = r.left + r.width / 2;
+        return { sel: sel, inside: at(x, r.top + 3),
+                 outside: at(x, r.top - 9) };
+      });
+    }, shot);
+  })();
+  check('AND BOTH WELLS SINK INTO THE BAND RATHER THAN SITTING ON IT',
+        wellDepth.length === 2 && wellDepth.every(function (w) {
+          return !w.missing && w.inside < w.outside;
+        }),
+        JSON.stringify(wellDepth));
+
   /*
     AND NOTHING PRESSABLE IS DRAWN AS A DASHED OUTLINE. The frequency
     chips wore one to mark themselves out from the module row. Dashed
