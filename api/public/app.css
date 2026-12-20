@@ -43,6 +43,9 @@
     --page:      #f2f5f9;
     --surface:   #ffffff;
     --surface-2: #f7f9fc;   /* filter rows, table headers on light tables */
+    --row-blue:  #b8cdf0;   /* every table's second stripe */
+    --row-ring:  rgba(67, 56, 202, .55);
+    --row-glass: rgba(247, 250, 255, .85);
     --border:    #e2e8f1;
     --border-str:#cfdae8;
     --text:      #14202e;
@@ -2390,9 +2393,19 @@
     border-bottom: 1px solid var(--border);
   }
   .table-wrap.is-capped thead th {
-    position: sticky; top: 0; z-index: 2;
+    position: sticky; top: 0; z-index: 4;
   }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  /*
+    SEPARATE AND NOT COLLAPSE. Under border-collapse the cells share
+    their edges with the table, so a radius has nothing of its own to
+    round and the ring that appears on hover cannot have corners. The
+    spacing is nil, so not a pixel moves and the per-row top border
+    still reads as the single line between rows it always did.
+  */
+  table {
+    width: 100%; border-collapse: separate; border-spacing: 0;
+    font-size: 13px;
+  }
   /*
     ONE HEADING STYLE FOR EVERY TABLE IN THE SYSTEM.
 
@@ -2414,7 +2427,13 @@
     text-align: left; padding: 11px 16px; white-space: nowrap;
     font-size: 10px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
     border-bottom: 2px solid var(--table-head-rule, #b4561f);
-    position: sticky; top: 0; z-index: 1;
+    /*
+      ABOVE A LIFTED ROW. A row under the pointer raises itself so it
+      can come out from under its neighbours; in a scrolling table that
+      would put it over the sticky heading as well, and the heading has
+      to stay the thing you read the columns from.
+    */
+    position: sticky; top: 0; z-index: 3;
   }
   th.r, td.r { text-align: right; }
   /*
@@ -2433,18 +2452,115 @@
     padding: 10px 16px; border-top: 1px solid var(--border);
     font-variant-numeric: tabular-nums;
   }
+  /*
+    -------------------------------------------------------------------
+     DEEP BLUE AND WHITE, AND A ROW THAT LIFTS UNDER THE POINTER
+    -------------------------------------------------------------------
+
+    The stripe was #fafcfe, a white with a rumour of blue in it. It is
+    now the blue, and it is named, so every table in the system wears
+    the same two colours rather than one of them wearing a tint nobody
+    could see.
+
+    HOW DEEP THE BLUE CAN GO IS DECIDED BY THE INK ON IT, not by taste.
+    At #b8cdf0 the page's main text sits at 10.2:1 and the two
+    secondary inks, stepped up one level below, at 4.77:1 and 3.40:1 -
+    the second of which is BETTER than --text-mut on white is today
+    (3.04:1), so nothing anywhere reads worse than it did. One step
+    deeper, #aac4ee, puts the first of them at 4.33 and fails.
+  */
   tbody tr { transition: background .12s ease; }
-  tbody tr:nth-child(even) td { background: #fafcfe; }
-  tbody tr:hover td { background: var(--blue-050); }
-  /* Tracking a 9-column row is much easier with a marker at its start. */
-  tbody tr td:first-child { position: relative; }
-  tbody tr td:first-child::before {
-    content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
-    background: var(--blue-500);
-    transform: scaleY(0); transform-origin: center;
-    transition: transform .16s ease;
+  tbody tr:nth-child(odd) td { background: var(--surface); }
+  tbody tr:nth-child(even) td { background: var(--row-blue); }
+
+  /*
+    ---- AND INSIDE A TABLE EACH SECONDARY INK STEPS UP ONE ----
+
+    --text-dim is 5.48:1 on white and 3.40:1 on the blue, which is
+    below the floor for text. Rather than chase the ninety places that
+    use it, the TOKENS are redefined here, on the cell: everything
+    inside a row that asks for var(--text-dim) gets the darker value
+    and the rest of the system is untouched. Each one takes the value
+    of the level above it, so the three-step hierarchy survives and
+    both stripes read the same.
+  */
+  tbody td, tfoot td {
+    --text-dim: #475467;
+    --text-mut: #5a6b7d;
   }
-  tbody tr:hover td:first-child::before { transform: scaleY(1); }
+
+  /*
+    ---- THE ROOM FOR THE RING IS RESERVED, NOT CREATED ----
+
+    The ring is four 1px borders. Added on hover they would make the
+    row a pixel taller and two wider at the moment the pointer arrives,
+    and every row below would jump - so chasing a row down a list would
+    move it out from under the pointer. They are all here at rest, in
+    nothing, and hover only gives them a colour.
+
+    The 3px marker that used to appear at a row's start has gone with
+    them. It was there so a nine-column row could be tracked from its
+    left edge; a ring around the whole row is a stronger marker, and a
+    square-cornered block at left: 0 under a corner with an 11px radius
+    pokes out of it and reads as the ring having come apart.
+  */
+  tbody td { border-bottom: 1px solid transparent; }
+  tbody td:first-child { border-left: 1px solid transparent; }
+  tbody td:last-child { border-right: 1px solid transparent; }
+
+  /*
+    ---- IT LIFTS, IT RINGS, IT GLOWS ----
+
+    The glow is blue and not black: a grey drop shadow under a blue row
+    reads as dirt on the page, and the light these tables are lit by is
+    the same indigo as the accent.
+
+    z-index, because a lifted row has to come out from UNDER the two
+    rows beside it. Without it the shadow is drawn and then painted
+    over by whichever row comes later in the document, so the row above
+    keeps its hard edge and the lift only half happens. The sticky
+    heading sits above both.
+  */
+  tbody tr {
+    transition: box-shadow .17s ease, transform .17s ease,
+                background .12s ease;
+  }
+  tbody tr:hover {
+    position: relative; z-index: 2;
+    box-shadow: 0 12px 28px -8px rgba(30, 58, 138, .42),
+                0 3px 8px rgba(30, 58, 138, .16);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    tbody tr:hover { transform: translateY(-2px); }
+  }
+  /*
+    The glass: a pane of near-white laid over whichever stripe is under
+    it, blurred and lifted in saturation so the colour beneath shows
+    through as light rather than as paint. backdrop-filter is a
+    progressive nicety - where it is not supported the background alone
+    still reads as a lit row, so nothing depends on it.
+  */
+  tbody tr:hover td {
+    background: var(--row-glass);
+    -webkit-backdrop-filter: blur(10px) saturate(1.6);
+    backdrop-filter: blur(10px) saturate(1.6);
+    border-top-color: var(--row-ring);
+    border-bottom-color: var(--row-ring);
+  }
+  tbody tr:hover td:first-child {
+    border-left-color: var(--row-ring);
+    border-top-left-radius: 11px; border-bottom-left-radius: 11px;
+  }
+  tbody tr:hover td:last-child {
+    border-right-color: var(--row-ring);
+    border-top-right-radius: 11px; border-bottom-right-radius: 11px;
+  }
+  /*
+    AND THE ROW UNDER IT KEEPS ITS LINE OFF THE RING. The next row's
+    own top border would otherwise draw straight through the rounded
+    bottom edge of the lifted one.
+  */
+  tbody tr:hover + tr td { border-top-color: transparent; }
   /*
     Upload history cells. One upload can carry forty-three files, and printing
     them all made a row a thousand pixels tall. The cell shows the first name

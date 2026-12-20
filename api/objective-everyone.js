@@ -150,7 +150,6 @@ function tally(tasks, byKey, periods, now) {
     the proportional reading is never lost - only moved off the top.
   */
   rows.sort(function (a, b) {
-    if (a.notDone !== b.notDone) return b.notDone - a.notDone;
     if (a.pct !== b.pct) return a.pct - b.pct;
     if (a.roles !== b.roles) return b.roles - a.roles;
     return a.id < b.id ? -1 : 1;

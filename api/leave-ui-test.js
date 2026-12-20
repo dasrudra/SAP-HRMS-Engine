@@ -1386,6 +1386,67 @@ async function main() {
           figures.length + ' row(s); off: ' + JSON.stringify(wonky.slice(0, 3)));
 
     /*
+      AND IT WEARS THE SAME SKIN AS EVERY OTHER TABLE IN THE SYSTEM.
+
+      This is a different page, with a stylesheet of its own, and this
+      is the point of checking it here rather than only on the one
+      table the skin was designed against: leave.css used to set its
+      own warm cream stripe and its own hover, with ID selectors that
+      outrank anything app.css says. So a skin that looked right on
+      the objective table left these two tables untouched and nothing
+      failed.
+
+      THE NIL ZERO IS QUIET BY COLOUR AND NOT BY OPACITY. A faded cell
+      fades the stripe behind it too, and a row of seven of them cuts
+      a pale channel straight through the blue.
+    */
+    const evSkin = await page.evaluate(function () {
+      const rows = Array.prototype.slice.call(
+        document.querySelectorAll('#lvEveryone tbody tr'));
+      const r = rows[1], c = getComputedStyle(r);
+      const t = getComputedStyle(r.querySelector('td'));
+      const rgb = t.backgroundColor.match(/[\d.]+/g).map(Number);
+      const nil = document.querySelector('#lvEveryone td.lv-num.is-nil');
+      return {
+        even: t.backgroundColor, blueness: rgb[2] - rgb[0],
+        odd: getComputedStyle(rows[0].querySelector('td')).backgroundColor,
+        ring: getComputedStyle(r.children[0]).borderLeftColor,
+        lift: c.transform, glow: c.boxShadow,
+        nilOpacity: nil ? getComputedStyle(nil).opacity : null,
+        nilColor: nil ? getComputedStyle(nil).color : null
+      };
+    });
+    await page.hover('#lvEveryone tbody tr:nth-child(2)');
+    await page.waitForTimeout(450);
+    const evHover = await page.evaluate(function () {
+      const r = document.querySelectorAll('#lvEveryone tbody tr')[1];
+      const c = getComputedStyle(r);
+      return { ring: getComputedStyle(r.children[0]).borderLeftColor,
+               lift: c.transform, glow: c.boxShadow,
+               radius: getComputedStyle(r.children[0]).borderTopLeftRadius };
+    });
+    await page.mouse.move(2, 2);
+
+    check('AND IT WEARS THE SAME BLUE AND WHITE AS EVERY OTHER TABLE',
+          evSkin.odd === 'rgb(255, 255, 255)' &&
+          evSkin.even !== 'rgb(255, 255, 255)' &&
+          evSkin.blueness >= 24,
+          JSON.stringify({ odd: evSkin.odd, even: evSkin.even,
+                           blueness: evSkin.blueness }));
+    check('  and lifts, rings and glows under the pointer like the rest',
+          /, 0\)$/.test(evSkin.ring) &&
+          /, 0\.\d+\)$/.test(evHover.ring) &&
+          /matrix\(1, 0, 0, 1, 0, -\d/.test(evHover.lift) &&
+          evSkin.glow === 'none' && evHover.glow !== 'none' &&
+          parseFloat(evHover.radius) >= 6,
+          JSON.stringify({ rest: evSkin.ring, hover: evHover.ring,
+                           lift: evHover.lift, r: evHover.radius }));
+    check('  and a nil zero is quiet by its ink, never by opacity',
+          evSkin.nilColor !== null && evSkin.nilOpacity === '1',
+          JSON.stringify({ opacity: evSkin.nilOpacity,
+                           color: evSkin.nilColor }));
+
+    /*
       THE FILTERS AND THE SORTING ACTUALLY DO SOMETHING.
 
       Wiring them is a separate line from drawing them, and deleting

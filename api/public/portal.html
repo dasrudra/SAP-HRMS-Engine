@@ -5112,36 +5112,10 @@
     }
 
     const t = all.total;
-
-    /*
-      ---- RANKED, PERSON FIRST ----
-
-      The old shape was seven numeric columns of equal weight, and
-      reading it meant reading all seven before knowing whether anybody
-      needed chasing. A table of figures is not the same thing as a
-      table that answers a question.
-
-      The question this tab is opened to answer is "who is behind, and
-      by how much". So the row leads with the rank and the name, carries
-      ONE large number - the checks that came round and were not ticked -
-      and demotes everything else to the line underneath it. Roles,
-      checks, done and upcoming are all still here and still add up; they
-      are small because they are the working, not the answer.
-
-      It stays a <table> rather than becoming a list of cards. The rows
-      are compared against each other down a column, and only a table
-      keeps the names, the numbers and the meters on four straight
-      vertical lines when a name is long. Four columns instead of seven
-      is what makes that comparison possible by eye.
-    */
-
-    /* 12553 is a wall of digits; 12,553 is a number. Grouping is done
-       by hand rather than with toLocaleString, which follows whatever
-       locale the browser happens to be in and would put 12.553 in front
-       of somebody on a European machine - a different number. */
-    const num = function (n) {
-      return String(n == null ? 0 : n)
-        .replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    /* class "r" is app.css's own right-align; see th.r, td.r there. */
+    const cell = function (n, flag) {
+      return '<td class="r' + (n ? (flag ? ' ' + flag : '') : ' is-nil') +
+             '">' + n + '</td>';
     };
 
     /*
@@ -5153,7 +5127,7 @@
       of this table is invisible in it: of what has NOT been done, how
       much was due and how much has not come round yet?
 
-      Three segments, and they are the three figures beside them, so the
+      Three segments, and they are the three columns beside them, so the
       bar can be checked against the numbers rather than taken on trust:
 
           done      indigo - the page's own accent
@@ -5172,9 +5146,9 @@
       token here, so the table borrows a colour rather than inventing
       one.
 
-      Identity is never colour alone: every segment is also a figure in
-      the same row, the legend sits above, and each segment carries its
-      own count on hover.
+      Identity is never colour alone: every segment is a numbered column
+      in the same row, the legend sits above, and each segment carries
+      its own count on hover.
     */
     const seg = function (n, slots, cls, title) {
       if (!n || !slots) return '';
@@ -5183,33 +5157,18 @@
              title + ' ' + n + ' of ' + slots + '"></i>';
     };
 
-    /* The large figure is in the page's own ink, not in the red of the
-       bar beside it. A number that wears a series colour is a number
-       that means nothing to a reader who cannot see that colour; the
-       word NOT DONE under it is what says which number this is, and the
-       red is carried by the meter, where it is one of three. */
-    const row = function (p, rank) {
+    const row = function (p, tag) {
       const pct = p.slots
         ? Math.max(0, Math.min(100, Math.round((p.done / p.slots) * 100)))
         : 0;
-      const sub = (p.id ? escapeHtml(p.id) + ' &middot; ' : '') +
-                  num(p.roles) + ' role' + (p.roles === 1 ? '' : 's') +
-                  ' &middot; ' + num(p.slots) + ' check' +
-                  (p.slots === 1 ? '' : 's');
-      return '<tr' + (rank ? '' : ' class="is-total"') + '>' +
-        '<td class="obj-all-rk">' + (rank || '') + '</td>' +
+      return '<tr' + (tag ? ' class="' + tag + '"' : '') + '>' +
         '<td class="obj-all-who"><b>' + escapeHtml(p.name || p.id) + '</b>' +
-        '<span class="obj-all-sub">' + sub + '</span></td>' +
-        '<td class="obj-all-nd"><b' + (p.notDone ? '' : ' class="is-nil"') +
-          '>' + num(p.notDone) + '</b>' +
-        /* The heading is what names this figure, and on a phone the
-           headings are gone - the row is stacked, so there is no column
-           for one to sit over. The word is written here rather than put
-           in a CSS ::after, because content drawn by a stylesheet is not
-           text: it is not read out, not searched and not selected. */
-        '<span class="obj-all-ndl">not done</span>' +
-        '<span class="obj-all-sub">' + num(p.done) + ' done &middot; ' +
-          num(p.upcoming) + ' upcoming</span></td>' +
+        /* on p.id, not p.name: the total line has a name and no id, and
+           was drawing an empty span under it. */
+        (p.id ? '<span class="obj-all-id">' + escapeHtml(p.id) +
+                '</span>' : '') + '</td>' +
+        cell(p.roles) + cell(p.slots) + cell(p.done, 'is-done') +
+        cell(p.notDone, 'is-late') + cell(p.upcoming) +
         '<td class="obj-all-pct"><span class="obj-all-bar">' +
         seg(p.done, p.slots, 'is-done', 'Done') +
         seg(p.notDone, p.slots, 'is-late', 'Not done') +
@@ -5218,12 +5177,11 @@
         pct + '%</b></td></tr>';
     };
 
-    const th = function (name, why, cls) {
-      return '<th' + (cls ? ' class="' + cls + '"' : '') + ' title="' +
-             why + '">' + name + '</th>';
+    const th = function (name, why, right) {
+      return '<th' + (right ? ' class="r"' : '') + ' title="' + why +
+             '">' + name + '</th>';
     };
 
-    let rank = 0;
     return '<div class="obj-all">' +
       '<div class="obj-all-key">' +
         '<span><i class="is-done"></i>Done' +
@@ -5234,26 +5192,25 @@
           '<em>has not come round yet</em></span>' +
       '</div>' +
       '<table class="obj-all-tb"><thead><tr>' +
-      th('#', 'Furthest behind first', 'obj-all-rk') +
-      th('Person', 'Everybody named on at least one unique role, with ' +
-                   'their id, how many unique roles they are named on, ' +
-                   'and how many times those roles have to be checked ' +
+      th('Person', 'Everybody named on at least one unique role') +
+      th('Roles', 'How many unique roles this person is named on', 1) +
+      th('Checks', 'Every time one of those roles has to be checked, ' +
                    'from October to the month on screen. A role checked ' +
-                   'daily counts once per working day.') +
+                   'daily counts once per working day.', 1) +
+      th('Done', 'Checks that have been ticked', 1) +
       th('Not done', 'The check came round and nobody ticked it - ' +
-                     'either marked as missed, or left blank. Underneath: ' +
-                     'how many were ticked, and how many have not come ' +
-                     'round yet.', 'obj-all-nd') +
-      th('Progress', 'Done, not done and upcoming, as a share of checks') +
+                     'either marked as missed, or left blank', 1) +
+      th('Upcoming', 'Has not come round yet', 1) +
+      th('Progress', 'Done, not done and upcoming, as a share of Checks') +
       '</tr></thead><tbody>' +
-      all.rows.map(function (p) { rank += 1; return row(p, rank); }).join('') +
+      all.rows.map(function (p) { return row(p, ''); }).join('') +
       '</tbody><tfoot>' +
       row({ name: t.people + ' people', id: '', roles: t.roles,
             slots: t.slots, done: t.done, notDone: t.notDone,
-            upcoming: t.upcoming }, 0) +
+            upcoming: t.upcoming, pct: t.pct }, 'is-total') +
       '</tfoot></table>' +
-      '<p class="obj-all-note"><b>Not done</b>, <b>done</b> and ' +
-      '<b>upcoming</b> add up to <b>checks</b> on every line.</p>' +
+      '<p class="obj-all-note"><b>Done</b>, <b>Not done</b> and ' +
+      '<b>Upcoming</b> add up to <b>Checks</b> on every line.</p>' +
       '</div>';
   }
 

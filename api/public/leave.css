@@ -601,14 +601,24 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
    of undo rather than delete is that the entry is still THERE, and
    hiding it would make the two buttons the same button.
 */
-tr.is-undone > td { opacity: .55; }
+/*
+   QUIET BY ITS INK AND NOT BY OPACITY. This used to be opacity .55,
+   which was legible on a near-white stripe and is not on a blue one:
+   fading a cell fades its background toward the page as well as its
+   text, so the row and the words in it close on each other and the
+   pair measured 2.94:1 - the grey too light to read that the note
+   above says this must never become. The ink is a step down instead,
+   4.77:1 on the blue stripe and 7.69:1 on the white, against 10.2:1
+   for a row that still counts.
+*/
+tr.is-undone > td { color: var(--text-dim); }
 tr.is-undone .lv-dates,
 tr.is-undone .name,
 tr.is-undone .lv-num { text-decoration: line-through; }
 /* The tag and the buttons are the way out of the state, so they keep
    their full contrast while everything around them loses it. */
 tr.is-undone .lv-undone-tag,
-tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
+tr.is-undone .lv-acts { color: var(--text); text-decoration: none; }
 
 .lv-undone-tag {
   display: inline-block; vertical-align: 1px; margin-left: 5px;
@@ -709,13 +719,21 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
   be two places to change the next time and one of them would be
   missed.
 */
+/*
+  THE STRIPE AND THE HOVER COME FROM app.css NOW.
+
+  These two tables had their own warm zebra and their own hover tint,
+  from when this page was the only one with a treatment of its own.
+  Every table in the system wears the same blue-and-white stripe and
+  the same ring, lift and glow, so the local pair goes: one table
+  looking different from the rest is the thing the shared heading was
+  introduced to stop. The warm edge below each row stays - that is
+  this page's line colour, not its stripe.
+*/
 #lvLedger tbody td {
   padding: 11px 16px;
   border-top: 1px solid var(--lv-warm-edge);
-  background: #fff;
 }
-#lvLedger tbody tr:nth-child(even) td { background: var(--lv-warm); }
-#lvLedger tbody tr:hover td { background: #fdf4e9; }
 
 
 /* The date, with the day of the month given the weight. */
@@ -808,10 +826,7 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
 #lvEveryone tbody td {
   padding: 9px 12px;
   border-top: 1px solid var(--lv-warm-edge);
-  background: #fff;
 }
-#lvEveryone tbody tr:nth-child(even) td { background: var(--lv-warm); }
-#lvEveryone tbody tr:hover td { background: #fdf4e9; }
 #lvEveryone td.lv-num {
   text-align: right; font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -820,15 +835,36 @@ tr.is-undone .lv-acts { opacity: 1; text-decoration: none; }
   A ZERO IS FAINT, NOT ABSENT. Blanking it would make "no late arrivals"
   and "this column never arrived" look the same, and they are not.
 */
-#lvEveryone td.lv-num.is-nil { color: #bdb3a4; }
+/*
+  THE WARM INK STEPS UP INSIDE A TABLE ROW.
+
+  app.css gives every table a blue second stripe now, and this page's
+  warm grey was chosen against paper: #8a7560 is 4.34:1 on white and
+  2.72:1 on the blue, and the nil grey beside it 1.28:1 - an employee
+  number and a zero that cannot be read on every second line. The
+  token is redefined on the cell, so everything inside a row that asks
+  for it gets the darker value and the cards and labels on the rest of
+  the page are untouched.
+
+  The zero keeps its own colour and is still the quietest figure in the
+  column - warm brown against the near-black of a real number - but it
+  can be read now. NOT by opacity: opacity fades the whole cell, the
+  stripe behind it included, so seven faded cells in a row cut a pale
+  channel straight through the blue and the table looks striped the
+  wrong way.
+*/
+tbody td, tfoot td { --lv-warm-ink: #5e4f3f; }
+#lvEveryone td.lv-num.is-nil { color: var(--lv-warm-ink); }
 #lvEveryone td.lv-num.is-over { color: #b4231f; font-weight: 700; }
 #lvEveryone td b { font-weight: 700; }
 .lv-ev-id {
   display: block; font-size: 10px; color: var(--lv-warm-ink);
   font-variant-numeric: tabular-nums; margin-top: 1px;
 }
-/* Somebody who has left is kept, and visibly set back. */
-#lvEveryone tr.lv-gone td { opacity: .55; }
+/* Somebody who has left is kept, and visibly set back - by a quieter
+   ink, for the reason given against the undone row above, and the id
+   line under their name says `left` in words either way. */
+#lvEveryone tr.lv-gone td { color: var(--text-dim); }
 #lvEveryone thead th:nth-child(1) { width: 210px; }
 #lvEveryone thead th:nth-child(2) { width: 90px; }
 

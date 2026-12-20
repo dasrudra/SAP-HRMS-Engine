@@ -1198,6 +1198,100 @@ async function main() {
         /color:\s*#e8eef7/.test(headRule),
         headRule.replace(/\s+/g, ' ').trim().slice(0, 120) || '(no rule found)');
 
+  /*
+    AND ONE ROW SKIN, DEFINED ONCE, FOR THE SAME REASON.
+
+    The blue-and-white stripe and the ring-lift-glow on hover are in
+    app.css so that every table in the system wears them. The Annual
+    Leave tables are what proves the rule needs guarding: they carried
+    their own warm cream zebra and their own hover tint under
+    `#lvLedger` and `#lvEveryone` selectors, which outrank anything
+    app.css can say. The skin was right on the objective table, those
+    two were untouched, and not one test failed.
+
+    A ROW THAT CARRIES A CLASS IS NOT A STRIPE. `tr.lv-batch > td` is a
+    batch parent, deliberately a different kind of row, and it is meant
+    to look like one. What is forbidden is the generic form - every
+    second row, or every row under the pointer, or every cell - because
+    that is the shared skin being replaced rather than a kind of row
+    being marked.
+  */
+  const generic = function (sel) {
+    return sel.split(',').some(function (part) {
+      const bare = part
+        .replace(/:(hover|focus|active)\b/g, '')
+        .replace(/:(nth-child|nth-of-type|not)\([^)]*\)/g, '')
+        .replace(/:(first|last|only)-(child|of-type)\b/g, '')
+        .trim();
+      if (!/\b(tr|tbody)\b/.test(bare)) return false;
+      const last = bare.split(/[\s>+~]+/).filter(Boolean).pop() || '';
+      if (!/^(td|tr)$/.test(last)) return false;
+      /* and the row itself must be unidentified too */
+      return !/\btr[.#\[]/.test(bare);
+    });
+  };
+
+  const skins = [];
+  sheets.forEach(function (f) {
+    const text = fs.readFileSync(path.join(PUBLIC, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    const re = /([^{}]+)\{([^}]*)\}/g;
+    let m;
+    while ((m = re.exec(text))) {
+      if (!/\bbackground(-color)?\s*:/.test(m[2])) continue;
+      if (!generic(m[1])) continue;
+      skins.push(f + '  ' + m[1].replace(/\s+/g, ' ').trim().slice(0, 46));
+    }
+  });
+  check('NO PAGE DEFINES ITS OWN ROW STRIPE OR HOVER EITHER',
+        skins.length === 0, skins.slice(0, 4).join('   '));
+
+  /*
+    AND THE SHARED ONE IS WHAT WAS ASKED FOR: deep blue and white, a
+    ring, a lift and a glow. Checked in the source as well as in the
+    browser because the browser tests only ever read ONE table, and
+    what makes this skin global is that it is written without a page
+    or a component in its selector.
+  */
+  const rowBlue = (appCss.match(/--row-blue:\s*(#[0-9a-f]{6})/i) || [])[1];
+  const stripe = /tbody tr:nth-child\(even\) td \{[^}]*var\(--row-blue\)/
+                 .test(appCss);
+  const hover = (appCss.match(/\n\s*tbody tr:hover td \{[^}]*\}/) || [''])[0];
+  const lift = /tbody tr:hover \{[^}]*box-shadow:/.test(appCss);
+  let blueness = -1;
+  if (rowBlue) {
+    blueness = parseInt(rowBlue.slice(5, 7), 16) -
+               parseInt(rowBlue.slice(1, 3), 16);
+  }
+  check('  and the shared row skin is the blue, the ring and the glow',
+        stripe && blueness >= 24 && lift &&
+        /var\(--row-glass\)/.test(hover) &&
+        /backdrop-filter:\s*blur/.test(hover) &&
+        /border-top-color:\s*var\(--row-ring\)/.test(hover),
+        JSON.stringify({ blue: rowBlue, blueness: blueness, stripe: stripe,
+                         lift: lift, hover: hover.length > 0 }));
+
+  /*
+    AND NOTHING IS QUIETED WITH OPACITY INSIDE A ROW. A faded cell
+    fades what is behind it, the stripe included, so a column of
+    faded zeros cuts a pale channel through the blue. The fix is a
+    quieter ink, which leaves the stripe whole.
+  */
+  const faded = [];
+  sheets.concat(['app.css']).forEach(function (f) {
+    const text = fs.readFileSync(path.join(PUBLIC, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    const re = /([^{}]+)\{([^}]*)\}/g;
+    let m;
+    while ((m = re.exec(text))) {
+      if (!/\bopacity\s*:\s*0?\.\d/.test(m[2])) continue;
+      if (!/\btd\b/.test(m[1])) continue;
+      faded.push(f + '  ' + m[1].replace(/\s+/g, ' ').trim().slice(0, 40));
+    }
+  });
+  check('  and no cell in a row is quieted with opacity',
+        faded.length === 0, faded.slice(0, 4).join('   '));
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');

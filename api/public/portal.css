@@ -3588,9 +3588,6 @@
       and 7.7:1 on white, so it clears it on both. A striped table has
       two backgrounds and text has to survive the darker one.
     */
-    --ob-row: #b8cdf0;
-    --ob-ring: rgba(67, 56, 202, .55);
-    --ob-glass: rgba(247, 250, 255, .85);
 
     --ob-green: #12b76a;
     --ob-green-2: #32d583;
@@ -4973,6 +4970,26 @@
   .obj-all { padding: 2px 2px 4px; }
 
   /*
+    THIS TABLE'S OWN GREYS STEP UP ONE LEVEL TOO.
+
+    app.css does this for --text-dim and --text-mut on every table in
+    the system, because the second stripe is now a blue deep enough
+    that a pale grey has nothing to sit on. These four greys are
+    portal's own and have to be told separately.
+
+    They land on the SAME value, and that is not an oversight. On
+    #b8cdf0 only an ink at or below L 0.095 clears 4.5:1, so there is
+    no room for two distinct quiet greys - and this table only ever
+    uses one of them at a time. The employee number under a name and a
+    nil zero are both "quiet", and what makes them quiet here is being
+    grey where the figures are near-black, not being two greys.
+  */
+  .obj-all-tb tbody td, .obj-all-tb tfoot td {
+    --ob-faint: #475467;
+    --ob-dim: #475467;
+  }
+
+  /*
     NOTHING HERE STYLES THE HEADING, THE ZEBRA OR THE HOVER. All three
     come from app.css, which is where the system's one table treatment
     lives - the dark gradient with the warm rule under it that the Annual
@@ -4980,100 +4997,54 @@
     repeated it would be a table that stops looking right the day the
     shared rule changes, and deploy-test exists to catch exactly that.
   */
-  /*
-    CAPPED, BECAUSE THE SLACK ALL GOES TO ONE COLUMN.
-
-    Three of the four columns are narrow and fixed, so Person takes
-    whatever is left - and on a wide monitor that was six hundred pixels
-    for a name needing two hundred and fifty. The name and the figure it
-    belongs to sat half a screen apart and the row could not be read
-    across, which is the one thing a ranked list has to allow.
-
-    A list of names and one figure does not want the whole width. Full
-    width is for the SMART grid above it, which has a column per week.
-  */
   .obj-all-tb {
-    width: 100%; max-width: 880px; border-collapse: collapse;
+    width: 100%; border-collapse: collapse;
     font-size: 13px;
   }
   .obj-all-tb td { vertical-align: middle; }
 
   /*
-    ---- THE SMALL PRINT UNDER THE NAME ----
-
-    The id, the role count and the check count on one line beneath the
-    name rather than in three columns of their own. They are the working
-    behind the figure, not the figure: a reader scanning for who is
-    behind should pass over them, and a reader who stops on a row should
-    find them without going anywhere.
-
-    One line and not three, because the row is already two lines tall and
-    a third would halve how many people fit on a screen - and seeing
-    where somebody falls in the list is the whole point of ranking it.
+    The employee id under the name, not beside it. Beside it, the column
+    wraps on a long name and the two read as one string.
   */
-  .obj-all-sub {
-    display: block; margin-top: 2px;
-    font-size: 11px; color: var(--ob-dim);
+  .obj-all-id {
+    display: block; margin-top: 1px;
+    font-size: 11px; color: var(--ob-faint);
     font-variant-numeric: tabular-nums;
   }
+
 
   /*
-    ---- THE RANK ----
+    ---- THE NUMBERS ----
 
-    Dim, narrow and tabular. It is an index into the list, not a score:
-    it says where to look, and the figure beside the name says how bad.
-    Empty in the total row, because a department has no rank.
+    Tabular figures so a column of counts lines up digit over digit.
+    Without them 895 and 111 are different widths and the eye cannot
+    compare a column at a glance, which is the only reason the column
+    is there.
+
+    The numeric columns are held narrow on purpose. Left to themselves
+    they share the width equally with Person and a two-digit count ends
+    up with two hundred pixels of air around it, which pushes the
+    figures so far apart that nothing can be read across a row.
   */
-  /* --ob-dim and not --ob-faint. faint is #98a2b3, which is 2.6:1 on
-     this surface - legal for a disabled control, and not for a figure
-     a reader is meant to use to find their place in the list. It stays
-     secondary to the name by being small and grey, not by being faint
-     enough to disappear. */
-  .obj-all-rk {
-    width: 34px; text-align: right;
-    color: var(--ob-dim); font-size: 11.5px; font-weight: 600;
+  .obj-all-tb td.r, .obj-all-tb th.r {
     font-variant-numeric: tabular-nums;
-    padding-right: 2px !important;
+    width: 78px;
   }
-
-  /*
-    ---- THE ONE FIGURE THE TAB IS OPENED FOR ----
-
-    Large, in the page's own ink, with its own small print under it.
-    Tabular figures so a column of them lines up digit over digit:
-    without them 895 and 111 are different widths and the eye cannot
-    compare down the column, which is the only reason the column is
-    there.
-
-    It wears ink and not the red of the bar beside it. A figure in a
-    series colour means nothing to a reader who cannot see that colour,
-    and the column heading is what says which figure this is.
-  */
-  .obj-all-nd { text-align: right; width: 164px; }
-  .obj-all-nd b {
-    display: block; font-size: 20px; line-height: 1.1;
-    font-weight: 700; color: var(--ob-ink);
-    font-variant-numeric: tabular-nums;
-  }
-  /* "0 done . 153 upcoming" is one fact, and it broke after "153",
-     leaving a row two lines tall where its neighbours were one - enough
-     to stop a column being scannable. */
-  .obj-all-nd .obj-all-sub { white-space: nowrap; }
-  /* On a wide screen the column heading says "Not done", so the word
-     beside the figure would be the same thing said twice. */
-  .obj-all-ndl { display: none; }
   .obj-all-who { width: auto; }
 
+  /* A zero is a fact, not a finding: it should not pull the eye. */
+  .obj-all-tb td.is-nil, .obj-all-pct b.is-nil { color: var(--ob-faint); }
+  /* The two that carry a reading wear it in the figure as well as the bar. */
+  .obj-all-tb td.is-done { color: var(--ob-accent); font-weight: 600; }
   /*
-    A zero is a fact, not a finding: it should not pull the eye. It is
-    made quieter by losing its weight, NOT by fading to --ob-faint,
-    which is 2.6:1 - and while almost nobody has recorded anything,
-    "0%" is on nearly every row, so that would be most of this column
-    unreadable. A zero is still a figure somebody has to read.
+    A DEEPER RED THAN THE PILLS USE. #b42318 is the system's badge red
+    and it is 6.57:1 on paper, but these figures are bare text on the
+    row and it falls to 4.08:1 on the blue stripe. #a01f1f is the red
+    the rest of the app already uses for ink rather than for a chip,
+    and it clears the floor on both stripes.
   */
-  .obj-all-pct b.is-nil, .obj-all-nd b.is-nil {
-    color: var(--ob-dim); font-weight: 500;
-  }
+  .obj-all-tb td.is-late { color: #a01f1f; font-weight: 600; }
 
   /*
     PERSON TAKES THE SLACK, NOT PROGRESS.
@@ -5091,20 +5062,16 @@
   .obj-all-pct b { font-size: 12.4px; font-variant-numeric: tabular-nums; }
 
   /*
-    THE METER IS ON WHITE ON EVERY ROW, AND RINGED.
+    THE METER IS ON PAPER ON EVERY ROW, AND RINGED.
 
-    The three segments come to exactly 100%, so the track never shows -
-    but the UPCOMING segment is the palest grey in the system, and on
-    the blue stripe it has almost no edge against the row behind it. A
-    reader on an even row would see a bar that simply stops, with the
-    rest of its length indistinguishable from the table.
-
-    So the meter carries its own surface: 3px of paper all the way
-    round it, then a hairline. The pill is then on white on every row
-    of the table and the grey reads as the rest of a bar rather than as
-    the row behind it. The hairline is translucent black and not a
-    named line colour, so it darkens whatever is under it - barely
-    there on the white rows, a clear edge on the blue ones.
+    Its three segments come to exactly 100%, so the track never shows -
+    but the palest of them, Upcoming, is 1.09:1 against the blue
+    stripe. On every second row the bar would appear to stop at the red
+    and the rest of its length would be indistinguishable from the
+    table. So the meter carries its own surface: 3px of paper all the
+    way round it, then a hairline. The hairline is translucent black
+    rather than a named line colour, so it darkens whatever is under
+    it - barely there on the white rows, a clear edge on the blue.
   */
   .obj-all-bar {
     display: inline-flex; vertical-align: middle;
@@ -5173,6 +5140,8 @@
     background: var(--ob-paper);
     font-weight: 700;
   }
+  /* A total is the department, so it keeps its colour but not its alarm. */
+  .obj-all-tb tfoot tr.is-total td.is-late { color: #a01f1f; }
   /* The shared marker stripe is for a row you can act on; a total is not. */
   .obj-all-tb tfoot tr td:first-child::before { content: none; }
 
@@ -5181,219 +5150,31 @@
     color: var(--ob-dim);
   }
 
-  /*
-    =====================================================================
-     THE EVERYONE TABLE'S SKIN
-    =====================================================================
-
-    ONLY THIS TABLE. The heading is still the system's one table
-    treatment from app.css - the dark gradient with the rust rule under
-    it - and every other table in the system is untouched.
-
-    SEPARATE, NOT COLLAPSE. A collapsed table shares one border between
-    two rows, so a row cannot own a ring that appears under the pointer,
-    and a radius on the end cells has nothing to round. The spacing is
-    nil, so not a pixel moves; the per-row top border still reads as the
-    single line between rows that it did before.
-  */
-  .obj-all-tb { border-collapse: separate; border-spacing: 0; }
-
-  /*
-    ---- DEEP BLUE AND WHITE ----
-
-    app.css stripes every table with #fafcfe, which is a white with a
-    rumour of blue in it. This one is named, so it is the blue.
-  */
-  .obj-all-tb tbody tr:nth-child(odd) td { background: var(--ob-paper); }
-  .obj-all-tb tbody tr:nth-child(even) td { background: var(--ob-row); }
-  /* and the secondary ink that survives both backgrounds - see --ob-row */
-  .obj-all-tb .obj-all-sub,
-  .obj-all-tb .obj-all-rk,
-  .obj-all-tb .obj-all-ndl,
-  .obj-all-tb .obj-all-pct b.is-nil,
-  .obj-all-tb .obj-all-nd b.is-nil { color: var(--ob-mid); }
-
-  /*
-    ---- THE ROOM FOR THE RING IS RESERVED, NOT CREATED ----
-
-    The ring that appears on hover is four 1px borders. Adding them on
-    hover would make the row a pixel taller and two pixels wider at the
-    moment the pointer arrives, and every row below it would jump - so
-    chasing a row down the list would move it out from under the
-    pointer. They are all here at rest, in nothing, and hover only
-    gives them a colour.
-  */
-  .obj-all-tb tbody td {
-    border-bottom: 1px solid transparent;
-  }
-
-  /*
-    AND APP.CSS'S 3px START MARKER GOES. It exists so a nine-column row
-    can be tracked from its left edge; this row has four columns and a
-    whole ring around it, which is a stronger marker than a bar. Left
-    in, it is a square-cornered block sitting at left: 0 on a corner
-    with an 11px radius - it pokes out of the rounded edge, and reads
-    as the ring having come apart.
-  */
-  .obj-all-tb tbody tr td:first-child::before { content: none; }
-  .obj-all-tb tbody td:first-child { border-left: 1px solid transparent; }
-  .obj-all-tb tbody td:last-child { border-right: 1px solid transparent; }
-
-  /*
-    ---- IT LIFTS, IT RINGS, IT GLOWS ----
-
-    The glow is blue and not black: a grey drop shadow under a blue row
-    reads as dirt on the page, and the light this table is lit by is the
-    same indigo as its accent.
-
-    z-index, because a lifted row has to come out from UNDER the two
-    rows beside it. Without it the shadow is drawn and then painted over
-    by whichever row happens to come later in the document, so the row
-    above keeps its hard edge and the lift only half happens.
-  */
-  .obj-all-tb tbody tr {
-    transition: box-shadow .17s ease, transform .17s ease;
-  }
-  .obj-all-tb tbody tr:hover {
-    position: relative; z-index: 2;
-    box-shadow: 0 12px 28px -8px rgba(30, 58, 138, .42),
-                0 3px 8px rgba(30, 58, 138, .16);
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .obj-all-tb tbody tr:hover { transform: translateY(-2px); }
-  }
-  /*
-    The glass: a pane of near-white laid over whichever stripe is under
-    it, blurred and lifted in saturation so the colour beneath shows
-    through as light rather than as paint. backdrop-filter is a
-    progressive nicety - where it is not supported the background alone
-    still reads as a lit row, so nothing depends on it.
-  */
-  .obj-all-tb tbody tr:hover td {
-    background: var(--ob-glass);
-    -webkit-backdrop-filter: blur(10px) saturate(1.6);
-    backdrop-filter: blur(10px) saturate(1.6);
-    border-top-color: var(--ob-ring);
-    border-bottom-color: var(--ob-ring);
-  }
-  .obj-all-tb tbody tr:hover td:first-child {
-    border-left-color: var(--ob-ring);
-    border-top-left-radius: 11px; border-bottom-left-radius: 11px;
-  }
-  .obj-all-tb tbody tr:hover td:last-child {
-    border-right-color: var(--ob-ring);
-    border-top-right-radius: 11px; border-bottom-right-radius: 11px;
-  }
-  /*
-    AND THE ROW UNDER IT KEEPS ITS LINE OFF THE RING. The next row's own
-    top border would otherwise draw straight through the rounded bottom
-    edge of the lifted one.
-  */
-  .obj-all-tb tbody tr:hover + tr td { border-top-color: transparent; }
-
   /* The first heading of the preview does not want the usual 18px above. */
   .obj-book-sec.is-top { margin-top: 4px; }
 
   @media (max-width: 720px) {
     /*
-      NOTHING IS HIDDEN ANY MORE.
+      THREE GO, AND PROGRESS IS NOT ONE OF THEM.
 
-      The old seven-column table did not fit in 390px and three columns
-      had to go, the meter being the one thing that could not. Four
-      columns fit, and the three that used to be dropped are now the
-      small print under the name - so a narrow screen loses no figure at
-      all, it only loses some air around them.
+      Four columns and the meter did not fit in 390px, and what fell off
+      the right-hand edge was the meter - the one thing on the row that
+      can be read without reading. So Roles, Checks and Upcoming go:
+      Checks is the sum of the other three, Upcoming is the one nobody
+      has to act on, and Roles is context rather than a finding. All
+      three are still in the bar, and all of them come back on a screen
+      wide enough to hold them.
     */
+    .obj-all-tb th:nth-child(2), .obj-all-tb tr td:nth-child(2),
+    .obj-all-tb th:nth-child(3), .obj-all-tb tr td:nth-child(3),
+    .obj-all-tb th:nth-child(6), .obj-all-tb tr td:nth-child(6) {
+      display: none;
+    }
     .obj-all-tb td, .obj-all-tb th { padding-left: 10px; padding-right: 10px; }
-    .obj-all-rk { width: 24px; }
-    .obj-all-nd { width: 124px; }
-    .obj-all-nd b { font-size: 17px; }
+    .obj-all-tb td.r, .obj-all-tb th.r { width: 52px; }
     .obj-all-pct, .obj-all-tb th:last-child { width: 104px; }
     .obj-all-bar { width: 58px; margin-right: 7px; }
     .obj-all-key em { display: none; }
-  }
-
-  /*
-    ---- A PHONE GETS A STACK, NOT A SQUEEZE ----
-
-    Four columns in 390px leaves the name about 130px, and at that width
-    "Mr Ashraful Islam Surname10" is three lines with two more under it.
-    Every row became a five-line block and the ranking - the one thing
-    this list is for - could not be seen at all.
-
-    So below 560px the row stops being a row. The name takes the full
-    width, the figure sits under it with its name spelled out beside it,
-    and the meter runs the width of the card. Nothing is dropped: the
-    same five figures are on the phone as on the desktop.
-
-    The headings go, because a stacked row has no columns for them to
-    sit over. That is why the figure carries the words "not done" here
-    and not on the desktop, where the heading says it.
-
-    EVERY SELECTOR BELOW NAMES THE TABLE AS WELL AS THE CELL, and that
-    is not tidiness. ".obj-all-tb td" is one class and one element, so it
-    outranks a bare ".obj-all-pct": the first version of this block set
-    display:flex on cells that stayed display:block, and the meter came
-    out two pixels wide. app.css also holds
-    "tbody tr td:first-child { position: relative }" for the hover
-    stripe, which outranks a bare ".obj-all-rk" the same way and left
-    the rank sitting at the far right of the card.
-  */
-  @media (max-width: 560px) {
-    .obj-all-tb, .obj-all-tb tbody, .obj-all-tb tfoot,
-    .obj-all-tb tr, .obj-all-tb td { display: block; width: auto; }
-    .obj-all-tb thead { display: none; }
-    .obj-all-tb tr {
-      position: relative;
-      padding: 12px 14px 14px 38px;
-      border-top: 1px solid var(--border);
-    }
-    .obj-all-tb tr td { padding: 0 !important; border: 0 !important; }
-    /*
-      NO ZEBRA ON A CARD. app.css stripes alternate rows with
-      "tbody tr:nth-child(even) td", which paints the CELLS - and
-      stacked, the cells are different widths, so the stripe came out as
-      a pale rectangle behind the name that stopped halfway across the
-      row and read as a rendering fault. The stripe is not needed here
-      anyway: each row already has a rule above it and its own block of
-      white space, which is what the stripe exists to provide.
-    */
-    .obj-all-tb tbody tr:nth-child(even) td,
-    .obj-all-tb tbody tr:nth-child(odd) td { background: transparent; }
-    /* STACKED, THE STRIPE GOES ON THE ROW. The cells are different
-       widths once they are blocks, so painting them left a blue
-       rectangle that stopped halfway across the card. */
-    .obj-all-tb tbody tr:nth-child(even) { background: var(--ob-row); }
-    .obj-all-tb tbody tr:nth-child(odd) { background: var(--ob-paper); }
-    .obj-all-tb tbody tr:hover { border-radius: 12px; }
-    .obj-all-tb tbody tr:hover td { background: transparent; }
-    .obj-all-tb tr td.obj-all-rk {
-      position: absolute; left: 12px; top: 14px;
-      width: auto; text-align: left; padding-right: 0 !important;
-    }
-    .obj-all-tb tr td.obj-all-nd {
-      display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap;
-      text-align: left; width: auto; margin-top: 9px;
-    }
-    .obj-all-tb tr td.obj-all-nd b { display: inline; font-size: 19px; }
-    .obj-all-ndl {
-      display: inline; font-size: 11px; font-weight: 600;
-      text-transform: uppercase; letter-spacing: .04em;
-      color: var(--ob-dim);
-    }
-    .obj-all-nd .obj-all-sub {
-      display: inline; margin: 0 0 0 auto; white-space: nowrap;
-    }
-    .obj-all-tb tr td.obj-all-pct {
-      display: flex; align-items: center; gap: 10px;
-      width: auto; margin-top: 9px;
-    }
-    .obj-all-bar { width: auto; flex: 1 1 auto; margin-right: 0; }
-    .obj-all-key em { display: none; }
-    /* The stacked card draws its own top rule, so the total needs only
-       the heavier one - two borders on one edge reads as a mistake. */
-    .obj-all-tb tfoot tr.is-total td { border-top: 0 !important; }
-    .obj-all-tb tfoot tr.is-total { border-top: 2px solid var(--ob-line-2); }
   }
 
   /*

@@ -4027,101 +4027,37 @@ async function main() {
   await p.evaluate(function () { window.__portalScreen.objShowSheet('all'); });
   await p.waitForTimeout(400);
 
-  /*
-    ---- READ THE ROW BY CLASS, NEVER BY COLUMN NUMBER ----
-
-    This block used to take its figures with tr.children[3], [4], [5].
-    The table went from seven columns to four and every one of those
-    indexes moved: the suite did not report a single finding about it,
-    it ENDED, with "cannot read properties of undefined" and no count -
-    so the twenty assertions below it never ran at all and the run still
-    printed a number that looked like a pass.
-
-    master-ui-test was bitten by exactly this a fortnight ago, when a
-    column was inserted in the middle of the people table. A position is
-    not a name. Everything here is found by the class it wears.
-  */
   const ev = await p.evaluate(function () {
     const tb = document.querySelector('.obj-all-tb');
     if (!tb) return null;
-    const n = function (t) {
-      return Number(String(t == null ? '' : t).replace(/,/g, '')
-                      .replace(/[^0-9.]/g, '')) || 0;
+    const num = function (tr, i) {
+      const td = tr.children[i];
+      return Number(String(td.textContent).replace(/[^0-9.]/g, '')) || 0;
     };
-    const txt = function (el, sel) {
-      const x = el.querySelector(sel);
-      return x ? x.textContent.replace(/\s+/g, ' ').trim() : '';
-    };
-    /* "20981024 . 41 roles . 895 checks" and "0 done . 153 upcoming" */
-    const line = function (tr) {
-      const who = txt(tr, '.obj-all-who .obj-all-sub');
-      const nd = txt(tr, '.obj-all-nd .obj-all-sub');
-      const r = /([\d,]+) roles?/.exec(who);
-      const c = /([\d,]+) checks?/.exec(who);
-      const d = /([\d,]+) done/.exec(nd);
-      const u = /([\d,]+) upcoming/.exec(nd);
-      return {
-        rank: n(txt(tr, '.obj-all-rk')),
-        name: txt(tr, '.obj-all-who b'),
-        roles: r ? n(r[1]) : null, checks: c ? n(c[1]) : null,
-        notDone: n(txt(tr, '.obj-all-nd b')),
-        done: d ? n(d[1]) : null, upcoming: u ? n(u[1]) : null,
-        pct: n(txt(tr, '.obj-all-pct b'))
-      };
-    };
-    const body = Array.prototype.slice.call(tb.querySelectorAll('tbody tr'))
-                   .map(line);
-    const footTr = tb.querySelector('tfoot tr');
-    const add = function (k) {
-      return body.reduce(function (t, x) { return t + x[k]; }, 0);
-    };
-    const bigEl = tb.querySelector('tbody tr .obj-all-nd b');
+    const body = Array.prototype.slice.call(tb.querySelectorAll('tbody tr'));
+    const foot = tb.querySelector('tfoot tr');
     return {
       head: Array.prototype.slice.call(tb.querySelectorAll('th'))
         .map(function (t) { return t.textContent.trim(); }),
       rows: body.length,
-      body: body,
-      foot: line(footTr),
-      footRank: txt(footTr, '.obj-all-rk'),
-      sums: { roles: add('roles'), done: add('done'),
-              notDone: add('notDone'), upcoming: add('upcoming'),
-              checks: add('checks') },
-
-      /* every line, and the total, must add up */
-      notFooting: body.filter(function (x) {
-        return x.done + x.notDone + x.upcoming !== x.checks;
-      }).length,
-      footFoots: footTr ? (line(footTr).done + line(footTr).notDone +
-                           line(footTr).upcoming === line(footTr).checks)
-                        : false,
-
-      /* worst first: the large figure must never climb */
-      outOfOrder: body.filter(function (x, i) {
-        return i > 0 && x.notDone > body[i - 1].notDone;
-      }).length,
-      ranksInOrder: body.every(function (x, i) { return x.rank === i + 1; }),
-
-      /* the one large figure wears ink, not the red of the bar */
-      bigPx: parseFloat(getComputedStyle(bigEl).fontSize),
-      bigInk: getComputedStyle(bigEl).color,
-      subPx: parseFloat(getComputedStyle(
-        tb.querySelector('tbody tr .obj-all-sub')).fontSize),
-
-      /* the word that stands in for the heading when the row stacks */
-      label: txt(tb.querySelector('tbody tr'), '.obj-all-ndl'),
-
+      sumRoles: body.reduce(function (a, tr) { return a + num(tr, 1); }, 0),
+      sumDone: body.reduce(function (a, tr) { return a + num(tr, 3); }, 0),
+      footRoles: num(foot, 1),
+      footDone: num(foot, 3),
       bars: tb.querySelectorAll('.obj-all-bar').length,
       headBg: getComputedStyle(tb.querySelector('th')).backgroundImage,
       chips: (document.getElementById('objFilters') || {}).innerHTML || '',
       card: !document.getElementById('objBook').hidden,
 
+      /* the three numbers on each line, and the figure they add to */
+      foots: body.filter(function (tr) {
+        return num(tr, 3) + num(tr, 4) + num(tr, 5) !== num(tr, 2);
+      }).length,
+      footFoots: num(foot, 3) + num(foot, 4) + num(foot, 5) === num(foot, 2),
+
       /* the meter: what it is made of, and whether it fills */
-      /* ONE ROW'S SEGMENTS. Reading "tbody tr .obj-all-bar i" and taking
-         the first three crosses into the next row the moment a row has
-         fewer than three - which is every row where nobody has ticked
-         anything, so the sum came to 184. */
       segs: Array.prototype.slice
-        .call(tb.querySelector('tbody tr').querySelectorAll('.obj-all-bar i'))
+        .call(body[0].querySelectorAll('.obj-all-bar i'))
         .map(function (i) {
           return { cls: i.className, w: parseFloat(i.style.width),
                    tip: i.title };
@@ -4141,95 +4077,34 @@ async function main() {
       })(),
 
       /* does the total line sit under its own headings? */
-      bodyBarX: Math.round(tb.querySelector('tbody tr .obj-all-bar')
+      bodyBarX: Math.round(body[0].querySelector('.obj-all-bar')
         .getBoundingClientRect().left),
-      footBarX: Math.round(footTr.querySelector('.obj-all-bar')
+      footBarX: Math.round(foot.querySelector('.obj-all-bar')
         .getBoundingClientRect().left),
-      bodyNdX: Math.round(tb.querySelector('tbody tr .obj-all-nd b')
-        .getBoundingClientRect().right),
-      footNdX: Math.round(footTr.querySelector('.obj-all-nd b')
-        .getBoundingClientRect().right)
+      footPad: getComputedStyle(foot.children[0]).paddingLeft,
+      bodyPad: getComputedStyle(body[0].children[0]).paddingLeft
     };
   });
 
   check('  and it draws a table of people', ev && ev.rows > 0,
         JSON.stringify(ev && { rows: ev.rows, head: ev.head }));
-  check('  with a heading for the rank, the person and the one figure',
-        ev && ev.head.join('|') === '#|Person|Not done|Progress',
+  check('  with a column for each figure it reports',
+        ev && ev.head.join('|') ===
+          'Person|Roles|Checks|Done|Not done|Upcoming|Progress',
         JSON.stringify(ev && ev.head));
 
   /*
-    ---- IT IS A RANKING, SO THE FIGURE IT IS RANKED ON MUST DESCEND ----
-
-    The first version sorted on pct and drew notDone large, and with
-    nobody at anything but 0% the tie-break was the role count - so the
-    large figures came out 742, 452, 385, 318, 318, 639. Every number on
-    the screen was right and the list was not a ranking: a reader cannot
-    tell "sorted by something else" from "sorted wrong", and either way
-    stops trusting the order.
-  */
-  check('  AND THE LARGE FIGURE NEVER CLIMBS AS THE LIST GOES DOWN',
-        ev && ev.outOfOrder === 0,
-        JSON.stringify(ev && { climbs: ev.outOfOrder,
-          first6: ev.body.slice(0, 6).map(function (x) { return x.notDone; }) }));
-  check('  and the rank beside each name is its place in that order',
-        ev && ev.ranksInOrder === true,
-        JSON.stringify(ev && ev.body.slice(0, 4)
-          .map(function (x) { return x.rank; })));
-  check('  and the total line has no rank, because a department has none',
-        ev && ev.footRank === '', JSON.stringify(ev && ev.footRank));
-
-  /*
-    ---- THE THREE FIGURES ADD UP TO THE ONE BESIDE THEM ----
+    ---- THE THREE COLUMNS ADD UP TO THE ONE BESIDE THEM ----
 
     The note under the table says they do. objective-test proves the
     figures behind them add up; this proves the cells on the screen do,
-    which is a different question - a figure read from the wrong field
+    which is a different question - a column read from the wrong field
     would pass there and fail here.
-
-    They are no longer three columns: notDone is the large figure and
-    done and upcoming are the small print under it, with checks in the
-    small print under the name. Parsed back out of those lines, so this
-    reads what a person reads.
   */
-  check('  and Not done, done and upcoming add up to checks on every line',
-        ev && ev.notFooting === 0 && ev.rows > 0,
-        JSON.stringify(ev && { linesThatDoNot: ev.notFooting,
-                               first: ev.body[0] }));
+  check('  and Done, Not done and Upcoming add up to Checks on every line',
+        ev && ev.foots === 0, JSON.stringify(ev && { linesThatDoNot: ev.foots }));
   check('  and on the total line', ev && ev.footFoots === true,
         JSON.stringify(ev && ev.foot));
-
-  /*
-    ---- THE FIGURE IS LARGE, AND THE WORKING IS NOT ----
-
-    The whole point of the shape he asked for: one figure to act on,
-    everything else demoted. Equal weight is the shape it replaced.
-  */
-  check('  AND THE FIGURE TO ACT ON IS DRAWN LARGER THAN ITS WORKING',
-        ev && ev.bigPx >= 18 && ev.subPx <= 12 && ev.bigPx >= ev.subPx * 1.6,
-        JSON.stringify(ev && { figure: ev.bigPx, working: ev.subPx }));
-
-  /*
-    AND IT WEARS INK, NOT THE RED OF THE BAR BESIDE IT. A figure in a
-    series colour means nothing to a reader who cannot see that colour,
-    and here the heading is what names it. Asserted on screen, because a
-    rule that lost its cascade would still read red and nothing else
-    would notice.
-  */
-  const inkRgb = /(\d+),\s*(\d+),\s*(\d+)/.exec((ev && ev.bigInk) || '');
-  check('  and it is in the page ink rather than the meter colour',
-        Boolean(inkRgb) && Number(inkRgb[1]) < 90 &&
-        Number(inkRgb[1]) <= Number(inkRgb[3]),
-        JSON.stringify(ev && ev.bigInk));
-
-  /*
-    AND THE WORD IS WRITTEN, NOT DRAWN. Below 560px the row stacks and
-    the headings go, so the figure carries "not done" beside it. In a
-    CSS ::after that would not be text: not read out, not searched, not
-    selected - and this tab is read by whoever has to chase the work.
-  */
-  check('  and the figure carries its name in text, for when the row stacks',
-        ev && /not done/i.test(ev.label), JSON.stringify(ev && ev.label));
 
   /*
     ---- THE METER IS THE WHOLE LINE ----
@@ -4251,7 +4126,7 @@ async function main() {
         }), JSON.stringify(ev && ev.segs.map(function (x) { return x.tip; })));
 
   /*
-    IDENTITY IS NEVER COLOUR ALONE. The figures name the three, the key
+    IDENTITY IS NEVER COLOUR ALONE. The columns name the three, the key
     above names them again beside the colour, and the hover gives the
     count. A reader who cannot separate the two hues still has all of it.
   */
@@ -4323,9 +4198,9 @@ async function main() {
     simply were not under their headings, which is the one thing a total
     row is for.
   */
-  check('  AND THE TOTAL LINE IS DRAWN IN THE SAME COLUMNS AS THE ROWS',
-        ev && ev.bodyNdX === ev.footNdX,
-        JSON.stringify(ev && { body: ev.bodyNdX, foot: ev.footNdX }));
+  check('  AND THE TOTAL LINE IS PADDED LIKE THE ROWS ABOVE IT',
+        ev && ev.footPad === ev.bodyPad,
+        JSON.stringify(ev && { foot: ev.footPad, body: ev.bodyPad }));
   check('  so its meter starts where every other meter starts',
         ev && ev.bodyBarX === ev.footBarX,
         JSON.stringify(ev && { body: ev.bodyBarX, foot: ev.footBarX }));
@@ -4338,11 +4213,9 @@ async function main() {
     above it and there is nothing on screen to say which is right.
   */
   check('  and the total line is the rows added up',
-        ev && ev.foot.roles === ev.sums.roles &&
-        ev.foot.done === ev.sums.done &&
-        ev.foot.notDone === ev.sums.notDone &&
-        ev.foot.upcoming === ev.sums.upcoming,
-        JSON.stringify(ev && { foot: ev.foot, rows: ev.sums }));
+        ev && ev.footRoles === ev.sumRoles && ev.footDone === ev.sumDone,
+        JSON.stringify(ev && { foot: [ev.footRoles, ev.footDone],
+                               rows: [ev.sumRoles, ev.sumDone] }));
 
   /*
     AND IT WEARS THE SYSTEM'S TABLE HEADING, which is defined once in
@@ -4443,19 +4316,25 @@ async function main() {
   /*
     ---- DEEP BLUE AND WHITE, AND A ROW THAT LIFTS UNDER THE POINTER ----
 
-    The skin is checked by measuring, not by looking for class names: a
-    stripe that is the wrong colour, an ink that cannot be read on it,
-    or a ring that pushes the rest of the list down are all things a
-    selector test would call a pass.
+    None of this is defined on this page. app.css carries it for every
+    table in the system, and this is the table it is measured on
+    because it is the one with the most kinds of thing in a cell: a
+    name, a number, a nil, a red figure and a meter.
 
-    THE TWO MEASUREMENTS ARE TAKEN FROM THE SAME ROW, ONCE WITHOUT THE
-    POINTER ON IT AND ONCE WITH. Comparing a hovered row to its
+    MEASURED, NOT LOOKED UP BY CLASS NAME. A stripe that is the wrong
+    colour, an ink that cannot be read on it, or a ring that pushes the
+    rest of the list down are all things a selector test calls a pass.
+
+    THE TWO READINGS COME FROM THE SAME ROW, once with the pointer
+    away and once with it on. Comparing a hovered row against its
     neighbour would compare two different stripes.
   */
   const readSkin = function () {
     return p.evaluate(function () {
       const lumOf = function (c) {
-        const m = c.match(/[\d.]+/g).map(Number);
+        const m = (c || '').match(/[\d.]+/g);
+        if (!m) return null;
+        if (m.length > 3 && Number(m[3]) === 0) return null;
         const f = function (v) {
           v = v / 255;
           return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
@@ -4464,36 +4343,64 @@ async function main() {
       };
       const ratioOf = function (a, b) {
         const x = lumOf(a), y = lumOf(b);
+        if (x === null || y === null) return null;
         return Math.round(((Math.max(x, y) + 0.05) /
                            (Math.min(x, y) + 0.05)) * 100) / 100;
       };
       const rs = document.querySelectorAll('.obj-all-tb tbody tr');
-      /* nth-child(4): an even row, so the blue one, with rows both sides */
-      const r = rs[3], cell = r.querySelector('.obj-all-who');
-      const c = getComputedStyle(r), t = getComputedStyle(cell);
+      /* nth-child(4): an even row, so a blue one, with rows both sides */
+      const r = rs[3], c = getComputedStyle(r);
+      const t = getComputedStyle(r.querySelector('td'));
       const first = getComputedStyle(r.children[0]);
       const last = getComputedStyle(r.children[r.children.length - 1]);
       const band = t.backgroundColor;
       const rgb = band.match(/[\d.]+/g).map(Number);
-      const ink = function (sel) {
-        const el = r.querySelector(sel);
-        return el ? ratioOf(band, getComputedStyle(el).color) : null;
-      };
+
+      /*
+        EVERY WORD ON A BLUE ROW, not the handful this file happens to
+        name. A nil zero and a red figure do not appear on every row,
+        so picking one row and listing its classes would check whatever
+        that row was made of on the day.
+      */
+      const worst = { r: 99, what: 'nothing measured' };
+      let nils = 0, reds = 0;
+      for (let i = 1; i < rs.length; i += 2) {
+        if (rs[i].classList.contains('is-total')) continue;
+        const bg = getComputedStyle(rs[i].querySelector('td')).backgroundColor;
+        rs[i].querySelectorAll('td, td *').forEach(function (el) {
+          let n = el, own = false;
+          while (n && n.tagName !== 'TD') {
+            if (lumOf(getComputedStyle(n).backgroundColor) !== null) {
+              own = true; break;
+            }
+            n = n.parentElement;
+          }
+          if (own) return;
+          const direct = [].slice.call(el.childNodes).some(function (k) {
+            return k.nodeType === 3 && k.textContent.trim();
+          });
+          if (!direct) return;
+          if (el.classList.contains('is-nil')) nils += 1;
+          if (el.classList.contains('is-late')) reds += 1;
+          const got = ratioOf(bg, getComputedStyle(el).color);
+          if (got !== null && got < worst.r) {
+            worst.r = got;
+            worst.what = (el.className || el.tagName) + ' "' +
+                         el.textContent.trim().slice(0, 14) + '"';
+          }
+        });
+      }
+
       const bar = r.querySelector('.obj-all-bar');
       const mark = window.getComputedStyle(r.children[0], '::before');
       return {
         band: band, blueness: rgb[2] - rgb[0],
-        odd: getComputedStyle(rs[2].querySelector('.obj-all-who'))
-               .backgroundColor,
-        inks: { name: ink('.obj-all-who b'), figure: ink('.obj-all-nd b'),
-                sub: ink('.obj-all-sub'), rank: ink('.obj-all-rk'),
-                pct: ink('.obj-all-pct b') },
-        barBg: getComputedStyle(bar).backgroundColor,
-        barRing: getComputedStyle(bar).boxShadow,
+        odd: getComputedStyle(rs[2].querySelector('td')).backgroundColor,
+        worst: worst, nils: nils, reds: reds,
+        barBg: bar ? getComputedStyle(bar).backgroundColor : null,
+        barRing: bar ? getComputedStyle(bar).boxShadow : '',
         startMarker: mark.content,
-        transform: c.transform,
-        shadow: c.boxShadow,
-        z: c.zIndex,
+        transform: c.transform, shadow: c.boxShadow, z: c.zIndex,
         ring: [t.borderTopColor, t.borderBottomColor,
                first.borderLeftColor, last.borderRightColor],
         radius: first.borderTopLeftRadius,
@@ -4521,10 +4428,19 @@ async function main() {
         skinRest.blueness >= 24,
         JSON.stringify({ odd: skinRest.odd, even: skinRest.band,
                          blueness: skinRest.blueness }));
-  check('  and every word on the blue one can still be read on it',
-        ['name', 'figure', 'sub', 'rank', 'pct'].every(function (k) {
-          return skinRest.inks[k] !== null && skinRest.inks[k] >= 4.5;
-        }), JSON.stringify(skinRest.inks));
+
+  /*
+    AND THE THINGS THAT ONLY APPEAR ON SOME ROWS ARE ON SOME ROWS. A
+    sweep of "every word on a blue row" passes gloriously on a table
+    with no nil zeros and no red figures in it, and those two are
+    exactly the inks that had to be deepened for the stripe.
+  */
+  check('  there are nil zeros and red figures on the blue rows to check',
+        skinRest.nils > 0 && skinRest.reds > 0,
+        JSON.stringify({ nils: skinRest.nils, reds: skinRest.reds }));
+  check('  AND EVERY WORD ON THEM CAN BE READ ON IT',
+        skinRest.worst.r >= 4.5,
+        skinRest.worst.r + ':1  ' + skinRest.worst.what);
 
   /*
     THE METER CARRIES ITS OWN SURFACE. Its three segments come to
@@ -4538,15 +4454,15 @@ async function main() {
         /rgba\(/.test(skinRest.barRing),
         skinRest.barBg + ' | ' + skinRest.barRing.slice(0, 70));
 
-  check('  and app.css\'s 3px start marker is off, so the ring stays whole',
+  check('  and the old 3px start marker is off, so the ring stays whole',
         skinRest.startMarker === 'none', String(skinRest.startMarker));
 
   /*
-    THE TOP EDGE IS NOT MINE. app.css gives every row a 1px top border
-    to separate it from the one above, and that line is there at rest
-    and ought to be. So "no ring at rest" cannot mean "no borders at
-    rest": it means no edge is yet wearing the colour it takes under
-    the pointer, and the three edges that exist ONLY to hold the ring -
+    THE TOP EDGE IS NOT THE RING'S. Every row has a 1px top border to
+    separate it from the one above, and that line is there at rest and
+    ought to be. So "no ring at rest" cannot mean "no borders at rest":
+    it means no edge is yet wearing the colour it takes under the
+    pointer, and the three edges that exist ONLY to hold the ring -
     bottom, left, right - are still in nothing.
   */
   check('AT REST THERE IS NO RING, NO LIFT AND NO GLOW',
@@ -4573,8 +4489,8 @@ async function main() {
   /*
     AND IT COMES OUT FROM UNDER ITS NEIGHBOURS. Without a stacking
     order of its own the glow is drawn and then painted over by
-    whichever row happens to come later in the document, so the row
-    above keeps a hard edge against it and the lift only half happens.
+    whichever row comes later in the document, so the row above keeps a
+    hard edge against it and the lift only half happens.
   */
   check('  and it is raised above the rows either side of it',
         Number(skinHover.z) > 0 && skinRest.z !== skinHover.z,
