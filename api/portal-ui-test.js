@@ -4441,6 +4441,158 @@ async function main() {
                          ring: ringKeys }));
 
   /*
+    ---- DEEP BLUE AND WHITE, AND A ROW THAT LIFTS UNDER THE POINTER ----
+
+    The skin is checked by measuring, not by looking for class names: a
+    stripe that is the wrong colour, an ink that cannot be read on it,
+    or a ring that pushes the rest of the list down are all things a
+    selector test would call a pass.
+
+    THE TWO MEASUREMENTS ARE TAKEN FROM THE SAME ROW, ONCE WITHOUT THE
+    POINTER ON IT AND ONCE WITH. Comparing a hovered row to its
+    neighbour would compare two different stripes.
+  */
+  const readSkin = function () {
+    return p.evaluate(function () {
+      const lumOf = function (c) {
+        const m = c.match(/[\d.]+/g).map(Number);
+        const f = function (v) {
+          v = v / 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]);
+      };
+      const ratioOf = function (a, b) {
+        const x = lumOf(a), y = lumOf(b);
+        return Math.round(((Math.max(x, y) + 0.05) /
+                           (Math.min(x, y) + 0.05)) * 100) / 100;
+      };
+      const rs = document.querySelectorAll('.obj-all-tb tbody tr');
+      /* nth-child(4): an even row, so the blue one, with rows both sides */
+      const r = rs[3], cell = r.querySelector('.obj-all-who');
+      const c = getComputedStyle(r), t = getComputedStyle(cell);
+      const first = getComputedStyle(r.children[0]);
+      const last = getComputedStyle(r.children[r.children.length - 1]);
+      const band = t.backgroundColor;
+      const rgb = band.match(/[\d.]+/g).map(Number);
+      const ink = function (sel) {
+        const el = r.querySelector(sel);
+        return el ? ratioOf(band, getComputedStyle(el).color) : null;
+      };
+      const bar = r.querySelector('.obj-all-bar');
+      const mark = window.getComputedStyle(r.children[0], '::before');
+      return {
+        band: band, blueness: rgb[2] - rgb[0],
+        odd: getComputedStyle(rs[2].querySelector('.obj-all-who'))
+               .backgroundColor,
+        inks: { name: ink('.obj-all-who b'), figure: ink('.obj-all-nd b'),
+                sub: ink('.obj-all-sub'), rank: ink('.obj-all-rk'),
+                pct: ink('.obj-all-pct b') },
+        barBg: getComputedStyle(bar).backgroundColor,
+        barRing: getComputedStyle(bar).boxShadow,
+        startMarker: mark.content,
+        transform: c.transform,
+        shadow: c.boxShadow,
+        z: c.zIndex,
+        ring: [t.borderTopColor, t.borderBottomColor,
+               first.borderLeftColor, last.borderRightColor],
+        radius: first.borderTopLeftRadius,
+        height: Math.round(r.getBoundingClientRect().height),
+        nextTop: Math.round(rs[4].getBoundingClientRect().top)
+      };
+    });
+  };
+
+  await p.evaluate(function () {
+    document.querySelector('.obj-all-key').scrollIntoView({ block: 'start' });
+  });
+  await p.mouse.move(2, 2);
+  await p.waitForTimeout(250);
+  const skinRest = await readSkin();
+  await p.hover('.obj-all-tb tbody tr:nth-child(4)');
+  await p.waitForTimeout(450);
+  const skinHover = await readSkin();
+  await p.mouse.move(2, 2);
+  await p.waitForTimeout(250);
+
+  check('THE ROWS ARE A NAMED BLUE AND WHITE, TURN AND TURN ABOUT',
+        skinRest.odd === 'rgb(255, 255, 255)' &&
+        skinRest.band !== 'rgb(255, 255, 255)' &&
+        skinRest.blueness >= 24,
+        JSON.stringify({ odd: skinRest.odd, even: skinRest.band,
+                         blueness: skinRest.blueness }));
+  check('  and every word on the blue one can still be read on it',
+        ['name', 'figure', 'sub', 'rank', 'pct'].every(function (k) {
+          return skinRest.inks[k] !== null && skinRest.inks[k] >= 4.5;
+        }), JSON.stringify(skinRest.inks));
+
+  /*
+    THE METER CARRIES ITS OWN SURFACE. Its three segments come to
+    exactly 100%, so the palest of them - Upcoming - would otherwise be
+    bounded by nothing but the stripe behind it, which is the same
+    lightness. On the blue rows the bar would appear to stop at the red.
+  */
+  check('  THE METER IS ON PAPER AND RINGED, ON WHICHEVER STRIPE IT LANDS',
+        skinRest.barBg === 'rgb(255, 255, 255)' &&
+        /rgb\(255, 255, 255\)/.test(skinRest.barRing) &&
+        /rgba\(/.test(skinRest.barRing),
+        skinRest.barBg + ' | ' + skinRest.barRing.slice(0, 70));
+
+  check('  and app.css\'s 3px start marker is off, so the ring stays whole',
+        skinRest.startMarker === 'none', String(skinRest.startMarker));
+
+  /*
+    THE TOP EDGE IS NOT MINE. app.css gives every row a 1px top border
+    to separate it from the one above, and that line is there at rest
+    and ought to be. So "no ring at rest" cannot mean "no borders at
+    rest": it means no edge is yet wearing the colour it takes under
+    the pointer, and the three edges that exist ONLY to hold the ring -
+    bottom, left, right - are still in nothing.
+  */
+  check('AT REST THERE IS NO RING, NO LIFT AND NO GLOW',
+        skinRest.ring.every(function (c, i) {
+          return c !== skinHover.ring[i];
+        }) &&
+        skinRest.ring.slice(1).every(function (c) {
+          return /, 0\)$/.test(c);
+        }) &&
+        (skinRest.transform === 'none' ||
+         /matrix\(1, 0, 0, 1, 0, 0\)/.test(skinRest.transform)) &&
+        skinRest.shadow === 'none',
+        JSON.stringify({ rest: skinRest.ring, hover: skinHover.ring[0],
+                         t: skinRest.transform,
+                         s: skinRest.shadow.slice(0, 40) }));
+  check('  AND UNDER THE POINTER ALL THREE ARRIVE AT ONCE',
+        skinHover.ring.every(function (c) { return /, 0\.\d+\)$/.test(c); }) &&
+        /matrix\(1, 0, 0, 1, 0, -\d/.test(skinHover.transform) &&
+        skinHover.shadow !== 'none' &&
+        parseFloat(skinHover.radius) >= 6,
+        JSON.stringify({ ring: skinHover.ring[0], t: skinHover.transform,
+                         r: skinHover.radius,
+                         s: skinHover.shadow.slice(0, 40) }));
+  /*
+    AND IT COMES OUT FROM UNDER ITS NEIGHBOURS. Without a stacking
+    order of its own the glow is drawn and then painted over by
+    whichever row happens to come later in the document, so the row
+    above keeps a hard edge against it and the lift only half happens.
+  */
+  check('  and it is raised above the rows either side of it',
+        Number(skinHover.z) > 0 && skinRest.z !== skinHover.z,
+        JSON.stringify({ rest: skinRest.z, hover: skinHover.z }));
+
+  /*
+    AND IT COSTS NOTHING IN LAYOUT. Four borders added on hover would
+    make the row a pixel taller at the moment the pointer reaches it,
+    and every row below would jump - so chasing a row down the list
+    would move it out from under the pointer.
+  */
+  check('  and the row below does not move when it does',
+        skinHover.height === skinRest.height &&
+        skinHover.nextTop === skinRest.nextTop,
+        JSON.stringify({ rest: [skinRest.height, skinRest.nextTop],
+                         hover: [skinHover.height, skinHover.nextTop] }));
+
+  /*
     ---- AND ON A PHONE, THE METER IS WHAT SURVIVES ----
 
     Seven columns do not fit in 390px, so three are hidden. The first

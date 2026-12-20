@@ -3575,6 +3575,23 @@
     --ob-band-3: #4f46e5;
     --ob-accent: #4338ca;
 
+    /*
+      ---- THE EVERYONE TABLE'S OWN BLUE ----
+
+      Deep enough in hue to read as blue rather than as another grey,
+      light enough in value to carry black text at 13.4:1.
+
+      IT FORCED ONE OTHER CHANGE. The small print in that table was
+      --ob-dim #667085, which is 4.97:1 on white and only 3.7:1 on this
+      - so the id, the role count and the percentage would all have
+      fallen under the floor on every other row. --ob-mid is 5.8:1 here
+      and 7.7:1 on white, so it clears it on both. A striped table has
+      two backgrounds and text has to survive the darker one.
+    */
+    --ob-row: #b8cdf0;
+    --ob-ring: rgba(67, 56, 202, .55);
+    --ob-glass: rgba(247, 250, 255, .85);
+
     --ob-green: #12b76a;
     --ob-green-2: #32d583;
     --ob-amber: #f79009;
@@ -5073,10 +5090,28 @@
   }
   .obj-all-pct b { font-size: 12.4px; font-variant-numeric: tabular-nums; }
 
+  /*
+    THE METER IS ON WHITE ON EVERY ROW, AND RINGED.
+
+    The three segments come to exactly 100%, so the track never shows -
+    but the UPCOMING segment is the palest grey in the system, and on
+    the blue stripe it has almost no edge against the row behind it. A
+    reader on an even row would see a bar that simply stops, with the
+    rest of its length indistinguishable from the table.
+
+    So the meter carries its own surface: 3px of paper all the way
+    round it, then a hairline. The pill is then on white on every row
+    of the table and the grey reads as the rest of a bar rather than as
+    the row behind it. The hairline is translucent black and not a
+    named line colour, so it darkens whatever is under it - barely
+    there on the white rows, a clear edge on the blue ones.
+  */
   .obj-all-bar {
     display: inline-flex; vertical-align: middle;
     width: 118px; height: 8px; margin-right: 10px;
-    background: var(--ob-line); border-radius: 99px; overflow: hidden;
+    background: var(--ob-paper); border-radius: 99px; overflow: hidden;
+    box-shadow: 0 0 0 3px var(--ob-paper),
+                0 0 0 4px rgba(16, 24, 40, .14);
   }
   /*
     THE 2px GAP IS A BORDER, NOT A FLEX GAP. flex gap adds to the
@@ -5146,6 +5181,116 @@
     color: var(--ob-dim);
   }
 
+  /*
+    =====================================================================
+     THE EVERYONE TABLE'S SKIN
+    =====================================================================
+
+    ONLY THIS TABLE. The heading is still the system's one table
+    treatment from app.css - the dark gradient with the rust rule under
+    it - and every other table in the system is untouched.
+
+    SEPARATE, NOT COLLAPSE. A collapsed table shares one border between
+    two rows, so a row cannot own a ring that appears under the pointer,
+    and a radius on the end cells has nothing to round. The spacing is
+    nil, so not a pixel moves; the per-row top border still reads as the
+    single line between rows that it did before.
+  */
+  .obj-all-tb { border-collapse: separate; border-spacing: 0; }
+
+  /*
+    ---- DEEP BLUE AND WHITE ----
+
+    app.css stripes every table with #fafcfe, which is a white with a
+    rumour of blue in it. This one is named, so it is the blue.
+  */
+  .obj-all-tb tbody tr:nth-child(odd) td { background: var(--ob-paper); }
+  .obj-all-tb tbody tr:nth-child(even) td { background: var(--ob-row); }
+  /* and the secondary ink that survives both backgrounds - see --ob-row */
+  .obj-all-tb .obj-all-sub,
+  .obj-all-tb .obj-all-rk,
+  .obj-all-tb .obj-all-ndl,
+  .obj-all-tb .obj-all-pct b.is-nil,
+  .obj-all-tb .obj-all-nd b.is-nil { color: var(--ob-mid); }
+
+  /*
+    ---- THE ROOM FOR THE RING IS RESERVED, NOT CREATED ----
+
+    The ring that appears on hover is four 1px borders. Adding them on
+    hover would make the row a pixel taller and two pixels wider at the
+    moment the pointer arrives, and every row below it would jump - so
+    chasing a row down the list would move it out from under the
+    pointer. They are all here at rest, in nothing, and hover only
+    gives them a colour.
+  */
+  .obj-all-tb tbody td {
+    border-bottom: 1px solid transparent;
+  }
+
+  /*
+    AND APP.CSS'S 3px START MARKER GOES. It exists so a nine-column row
+    can be tracked from its left edge; this row has four columns and a
+    whole ring around it, which is a stronger marker than a bar. Left
+    in, it is a square-cornered block sitting at left: 0 on a corner
+    with an 11px radius - it pokes out of the rounded edge, and reads
+    as the ring having come apart.
+  */
+  .obj-all-tb tbody tr td:first-child::before { content: none; }
+  .obj-all-tb tbody td:first-child { border-left: 1px solid transparent; }
+  .obj-all-tb tbody td:last-child { border-right: 1px solid transparent; }
+
+  /*
+    ---- IT LIFTS, IT RINGS, IT GLOWS ----
+
+    The glow is blue and not black: a grey drop shadow under a blue row
+    reads as dirt on the page, and the light this table is lit by is the
+    same indigo as its accent.
+
+    z-index, because a lifted row has to come out from UNDER the two
+    rows beside it. Without it the shadow is drawn and then painted over
+    by whichever row happens to come later in the document, so the row
+    above keeps its hard edge and the lift only half happens.
+  */
+  .obj-all-tb tbody tr {
+    transition: box-shadow .17s ease, transform .17s ease;
+  }
+  .obj-all-tb tbody tr:hover {
+    position: relative; z-index: 2;
+    box-shadow: 0 12px 28px -8px rgba(30, 58, 138, .42),
+                0 3px 8px rgba(30, 58, 138, .16);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .obj-all-tb tbody tr:hover { transform: translateY(-2px); }
+  }
+  /*
+    The glass: a pane of near-white laid over whichever stripe is under
+    it, blurred and lifted in saturation so the colour beneath shows
+    through as light rather than as paint. backdrop-filter is a
+    progressive nicety - where it is not supported the background alone
+    still reads as a lit row, so nothing depends on it.
+  */
+  .obj-all-tb tbody tr:hover td {
+    background: var(--ob-glass);
+    -webkit-backdrop-filter: blur(10px) saturate(1.6);
+    backdrop-filter: blur(10px) saturate(1.6);
+    border-top-color: var(--ob-ring);
+    border-bottom-color: var(--ob-ring);
+  }
+  .obj-all-tb tbody tr:hover td:first-child {
+    border-left-color: var(--ob-ring);
+    border-top-left-radius: 11px; border-bottom-left-radius: 11px;
+  }
+  .obj-all-tb tbody tr:hover td:last-child {
+    border-right-color: var(--ob-ring);
+    border-top-right-radius: 11px; border-bottom-right-radius: 11px;
+  }
+  /*
+    AND THE ROW UNDER IT KEEPS ITS LINE OFF THE RING. The next row's own
+    top border would otherwise draw straight through the rounded bottom
+    edge of the lifted one.
+  */
+  .obj-all-tb tbody tr:hover + tr td { border-top-color: transparent; }
+
   /* The first heading of the preview does not want the usual 18px above. */
   .obj-book-sec.is-top { margin-top: 4px; }
 
@@ -5213,7 +5358,15 @@
       anyway: each row already has a rule above it and its own block of
       white space, which is what the stripe exists to provide.
     */
-    .obj-all-tb tbody tr:nth-child(even) td { background: transparent; }
+    .obj-all-tb tbody tr:nth-child(even) td,
+    .obj-all-tb tbody tr:nth-child(odd) td { background: transparent; }
+    /* STACKED, THE STRIPE GOES ON THE ROW. The cells are different
+       widths once they are blocks, so painting them left a blue
+       rectangle that stopped halfway across the card. */
+    .obj-all-tb tbody tr:nth-child(even) { background: var(--ob-row); }
+    .obj-all-tb tbody tr:nth-child(odd) { background: var(--ob-paper); }
+    .obj-all-tb tbody tr:hover { border-radius: 12px; }
+    .obj-all-tb tbody tr:hover td { background: transparent; }
     .obj-all-tb tr td.obj-all-rk {
       position: absolute; left: 12px; top: 14px;
       width: auto; text-align: left; padding-right: 0 !important;

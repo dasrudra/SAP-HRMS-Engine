@@ -1,6 +1,6 @@
 {
- "at": "2026-12-19 11:21:56 UTC",
- "commit": "fc03e5e Name the Everyone columns for what they are, and make the line add up",
+ "at": "2026-12-20 03:17:47 UTC",
+ "commit": "ec5f92c The note is what ticks a square, and Everyone becomes a ranking",
  "files": {
   "api/accounts-test.js": "005e428d34da5b7e",
   "api/accounts.js": "67674bb3003048f6",
@@ -77,7 +77,7 @@
   "api/photos-test.js": "d7bcd17dfcf4b132",
   "api/photos.js": "30b84390c66d2ad0",
   "api/portal-content.js": "85cdd8775cb500a8",
-  "api/portal-ui-test.js": "57c8dfe62cbdc2d5",
+  "api/portal-ui-test.js": "b19398affa31d4a5",
   "api/preview.js": "94921393a429feb5",
   "api/public/app.css": "d179c32220e78c9e",
   "api/public/compare.html": "de26c4b6a72c2fd4",
@@ -91,7 +91,7 @@
   "api/public/leave.html": "a8ee5f90ba17e1fc",
   "api/public/master.html": "f24c8cf28b3f3e85",
   "api/public/messenger.js": "baafd7774edc2fef",
-  "api/public/portal.css": "9dbf10f46c5dd6a6",
+  "api/public/portal.css": "532e3e40743db30e",
   "api/public/portal.html": "e17e6b98c3d5d10b",
   "api/public/report.js": "eb812b068baf6363",
   "api/public/shell.js": "2501ccab5d22494c",
