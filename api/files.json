@@ -1,6 +1,6 @@
 {
- "at": "2026-12-20 04:20:21 UTC",
- "commit": "f70900c The Everyone table reads as blue and white, and lifts under the pointer",
+ "at": "2026-12-20 04:26:35 UTC",
+ "commit": "9fd598b Every table in the system is deep blue and white, and lifts under the pointer",
  "files": {
   "api/accounts-test.js": "005e428d34da5b7e",
   "api/accounts.js": "67674bb3003048f6",
@@ -67,7 +67,7 @@
   "api/objective-book.js": "d29bb5a60be8d3a3",
   "api/objective-everyone.js": "6ddd43b874fc5770",
   "api/objective-roles.js": "c45e6ce5fdf1d762",
-  "api/objective-test.js": "556f8055cb345b89",
+  "api/objective-test.js": "2b5d85053cd8b83b",
   "api/objectives-read.js": "89b95fb2acda22ae",
   "api/objectives-test.js": "3629796beda6478b",
   "api/objectives-write.js": "0eb2aed72a8ced81",

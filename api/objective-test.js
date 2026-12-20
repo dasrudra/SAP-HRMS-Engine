@@ -3353,32 +3353,46 @@ chk('  a changed row is not also counted as unchanged',
         { slots: evT.slots, done: evT.done, roles: evT.roles }));
 
   /*
-    FURTHEST BEHIND FIRST, AND "FURTHEST BEHIND" IS THE FIGURE THE SCREEN
-    DRAWS LARGE.
+    FURTHEST BEHIND FIRST.
 
     Alphabetical would mean reading all thirty-six to find the one that
-    matters, which is the only reason the table is opened. But this was
-    pct ascending while the row leads with notDone, and with nobody at
-    anything but 0% the tie-break was the role count - so the large
-    figures came out 742, 452, 385, 318, 318, 639. Every number on the
-    screen was right and the list was not a ranking: a reader cannot
-    tell "sorted by something else" from "sorted wrong", and either way
-    stops trusting the order.
+    matters, which is the only reason the table is opened.
 
-    pct is the tie-break under it and is still drawn on every row, so
-    the proportional reading is not lost, only moved off the top.
+    AND THE TIE-BREAK IS WHAT ACTUALLY ORDERS IT TODAY. Nobody is at
+    anything but 0% yet, so sorting on the proportion decides nothing
+    at all and every row would be in whatever order the query returned
+    them. Under it: more roles first, because somebody carrying forty
+    objectives at 0% is further behind than somebody carrying three,
+    and then the ID, so that two people with the same load do not swap
+    places between one reading and the next.
+
+    So all three are checked, and the middle one is checked on the data
+    as it is rather than on data where the first one has already
+    settled the matter - which is the whole of the table's order on his
+    machine.
   */
   const order = (evBoss.everyone.rows || []).map(function (p) {
-    return { out: p.notDone, pct: p.pct };
+    return { pct: p.pct, roles: p.roles, id: p.id };
   });
-  let sorted = true;
+  let sorted = true, tied = 0;
   for (let i = 1; i < order.length; i++) {
-    if (order[i].out > order[i - 1].out) sorted = false;
-    if (order[i].out === order[i - 1].out &&
-        order[i].pct < order[i - 1].pct) sorted = false;
+    const a = order[i - 1], b = order[i];
+    if (b.pct < a.pct) sorted = false;
+    if (b.pct === a.pct) {
+      tied += 1;
+      if (b.roles > a.roles) sorted = false;
+      if (b.roles === a.roles && b.id < a.id) sorted = false;
+    }
   }
-  chk('THE TABLE LEADS WITH WHOEVER HAS MOST OUTSTANDING', sorted,
+  chk('THE TABLE LEADS WITH WHOEVER IS FURTHEST BEHIND', sorted,
       JSON.stringify(order.slice(0, 8)));
+  /*
+    A list where no two people are level never exercises the tie-break,
+    and a list where everybody is level never exercises the first key.
+  */
+  chk('  and there are people level with each other to order under it',
+      tied > 0 && tied < order.length - 1,
+      tied + ' tied pair(s) of ' + (order.length - 1));
 
   await wipeEv();
 
