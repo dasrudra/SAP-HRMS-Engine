@@ -1373,6 +1373,74 @@ async function main() {
   check('  and not by a class the markup puts on one either',
         classOut.length === 0, classOut.slice(0, 3).join('   '));
 
+  /*
+    ================ NO TEST RESHAPES A LIVE TABLE ================
+
+    A suite may write rows, and does. It may not ALTER, DROP, TRUNCATE
+    or CREATE one of this system's own tables.
+
+    TWO REASONS, AND THE FIRST ONLY SHOWS UP ON THE REAL MACHINE.
+    Every migration is run from pgAdmin signed in as postgres, so
+    postgres owns every table; the server and these suites connect as
+    the API account. Postgres allows ALTER and DROP to the OWNER and
+    nobody else, so a test that reshapes a table runs perfectly in a
+    sandbox that happens to connect as the owner and dies on the
+    installation with `must be owner of table`. portal-ui-test did,
+    renaming knowledge_file to prove a sentence, and took the four
+    hundred assertions below it down with it.
+
+    The second reason holds even where it is allowed: a rename is two
+    statements, and a crash between them leaves the system broken
+    with nothing on any screen saying why.
+
+    AGAINST THE RUNNABLE LINES ONLY - the comment you are reading
+    names every one of those verbs, and the explanation of a rule
+    must not be able to break it.
+  */
+  /*
+    EVERY TABLE THIS SYSTEM CREATES, read out of db\\*.sql rather than
+    out of the database - this suite reads files and nothing else, and
+    a static check that needs a server running is a check people stop
+    running. migrations.js knows only the eight that a route reports
+    on, and `team`, `account` and `obj_task` are not among them.
+  */
+  const sqlDir = path.join(__dirname, '..', 'db');
+  const appTables = [];
+  fs.readdirSync(sqlDir)
+    .filter(function (f) { return /\.sql$/.test(f); })
+    .forEach(function (f) {
+      const sql = fs.readFileSync(path.join(sqlDir, f), 'utf8');
+      const re = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?(?:public\.)?"?([a-z_][a-z0-9_]*)/gi;
+      let m;
+      while ((m = re.exec(sql))) {
+        const t = m[1].toLowerCase();
+        if (appTables.indexOf(t) === -1) appTables.push(t);
+      }
+    });
+  const DDL = /^\s*(ALTER|DROP|TRUNCATE|CREATE)\s+(TABLE|INDEX|VIEW|SEQUENCE)\s+(IF\s+(NOT\s+)?EXISTS\s+)?"?(?:public\.)?"?([a-z_][a-z0-9_]*)/i;
+  const reshapes = [];
+  fs.readdirSync(__dirname)
+    .filter(function (f) { return /-test\.js$/.test(f); })
+    .forEach(function (f) {
+      const bare = fs.readFileSync(path.join(__dirname, f), 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/^\s*\/\/.*$/gm, ' ');
+      const strings = bare.match(/(['"`])(?:\\.|(?!\1)[\s\S])*\1/g) || [];
+      strings.forEach(function (lit) {
+        const m = DDL.exec(lit.slice(1, -1));
+        if (!m) return;
+        if (appTables.indexOf(m[5].toLowerCase()) === -1) return;
+        reshapes.push(f + '  ' + lit.slice(1, -1).trim().slice(0, 48));
+      });
+    });
+  check('NO TEST ALTERS, DROPS OR TRUNCATES ONE OF THIS SYSTEM\'S TABLES',
+        reshapes.length === 0, reshapes.slice(0, 4).join('   '));
+  check('  and it knows the tables, this system\'s own among them',
+        appTables.length >= 20 &&
+        ['team', 'account', 'obj_task', 'knowledge_file'].every(function (t) {
+          return appTables.indexOf(t) !== -1;
+        }), appTables.length + ' known');
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');

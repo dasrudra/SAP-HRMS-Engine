@@ -102,7 +102,7 @@ const LEARN_BUSINESS = ['RMG', 'MG'];
  * out in the path", which is why the four meeting decks live in a table
  * and these do not.
  *
- * `view` instead of `url` means it does not leave the portal. By-Weekly
+ * `view` instead of `url` means it does not leave the portal. Bi-Weekly
  * Meetings opens the page of four section buttons rather than a site, for
  * exactly that reason.
  *
@@ -123,7 +123,7 @@ const PORTAL_LINKS = [
   { name: 'Groupware & ITSM',
     url: 'https://gw2.youngone.com/covicore/login.do',
     hero: 'Open Groupware & ITSM', row: 2 },
-  { name: 'By-Weekly Meetings', view: 'byweekly' },
+  { name: 'Bi-Weekly Meetings', view: 'byweekly' },
   { name: 'TVL Knowledge Base',
     url: 'https://youngone0.sharepoint.com/sites/KnowledgeBase' },
   { name: 'YO PABX', url: 'https://www.youngonectg.com/' },
@@ -244,7 +244,7 @@ async function faqEntries() {
 
 
 // ---------------------------------------------------------------------------
-// By-Weekly
+// Bi-Weekly
 // ---------------------------------------------------------------------------
 /**
  * An address the page may put in an href, or ''.   [ByWeekly.gs:142]

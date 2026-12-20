@@ -12,7 +12,7 @@
  * WHY THE PAGE LOOKED BROKEN WHEN IT WAS NOT
  * ---------------------------------------------------------------------------
  *
- * The By-Weekly page draws a circle per section whether or not that section
+ * The Bi-Weekly page draws a circle per section whether or not that section
  * has an address, and a section with none says "no link yet" rather than
  * vanishing - ByWeekly.gs is explicit that "a button that silently
  * disappeared would just look like the page was wrong".

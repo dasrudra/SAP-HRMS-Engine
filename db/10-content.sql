@@ -1,5 +1,5 @@
 -- ===========================================================================
--- 10-content.sql - the FAQ, By-Weekly, Knowledge and Learn tabs as tables.
+-- 10-content.sql - the FAQ, Bi-Weekly, Knowledge and Learn tabs as tables.
 -- ===========================================================================
 --
 -- HOW TO RUN: all of it, in one go. Press F5. Safe to run again.

@@ -262,11 +262,11 @@ async function main() {
 
   /*
     THE ONE ENTRY THAT DOES NOT LEAVE THE PORTAL. The four addresses behind
-    By-Weekly Meetings are personal OneDrive links, so the button opens the
+    Bi-Weekly Meetings are personal OneDrive links, so the button opens the
     page of section buttons rather than a site.
   */
-  const bw = links.filter(function (l) { return l.name === 'By-Weekly Meetings'; })[0];
-  check('By-Weekly Meetings is a view, not a URL',
+  const bw = links.filter(function (l) { return l.name === 'Bi-Weekly Meetings'; })[0];
+  check('Bi-Weekly Meetings is a view, not a URL',
         Boolean(bw) && bw.view === 'byweekly' && bw.url === undefined,
         JSON.stringify(bw));
   check('no entry carries an address the page could not follow',
