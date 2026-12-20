@@ -294,13 +294,22 @@
        it. */
     padding: 5px 11px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, .13);
-    border: 1px solid rgba(255, 255, 255, .24);
+    /*
+      THE SAME WELL AS THE SHEET TOGGLE ON THE BAND BELOW IT. The two
+      are the same control - a row of labels with one of them open -
+      and they sat one above the other in two different design
+      languages: a pale film that lightens here, a dark trough there.
+      A dark translucent for both, so each is the same depth wherever
+      on its gradient it lands, and the page reads as one thing.
+    */
+    background: rgba(13, 24, 56, .34);
+    border: 1px solid rgba(255, 255, 255, .20);
     -webkit-backdrop-filter: blur(16px) saturate(150%);
     backdrop-filter: blur(16px) saturate(150%);
     box-shadow:
-      0 8px 28px rgba(5, 20, 56, .22),
-      inset 0 1px 0 rgba(255, 255, 255, .34);
+      0 8px 28px rgba(5, 20, 56, .26),
+      inset 0 1px 3px rgba(4, 12, 34, .38),
+      inset 0 1px 0 rgba(255, 255, 255, .16);
   }
   .portal-nav::-webkit-scrollbar { height: 0; width: 0; }
 
@@ -313,7 +322,7 @@
        inside it and takes the whole declaration down with it. See the note
        on .portal-cta for what that cost. */
     font-family: inherit; font-size: 13px; line-height: 1; font-weight: 600;
-    color: rgba(255, 255, 255, .80);
+    color: rgba(255, 255, 255, .92);
     white-space: nowrap;
     border-radius: 999px;
     cursor: pointer;
@@ -342,8 +351,12 @@
   */
   .portal-tab.is-on {
     color: var(--navy-900);
-    background: #fff;
-    box-shadow: 0 2px 10px rgba(5, 20, 56, .20);
+    /* Lifted out of the well, like the sheet toggle's: a flat fill in a
+       flat trough is two shapes, and the shade plus the shadow are what
+       make one of them read as being in front of the other. */
+    background: linear-gradient(180deg, #ffffff 0%, #eef2fb 100%);
+    box-shadow: inset 0 1px 0 #fff,
+                0 4px 12px -2px rgba(5, 20, 56, .45);
   }
 
   /* The one tab that leaves the portal: white on the glass, so it reads as a
@@ -2173,13 +2186,28 @@
       position: static; transform: none;
       order: 3; width: 100%; max-width: none;
     }
+    /*
+      THE SCROLL SHADOWS KEEP THE WELL UNDER THEM.
+
+      This shorthand respecifies every layer, the base colour included,
+      so it quietly put the pale film back under 1500px while the rule
+      above it had moved to a dark well - one control with two looks
+      depending on how wide the window happened to be. The ends still
+      fade, which is what says there is more of the row off-screen;
+      they fade over the same dark base now.
+
+      And the fade is no longer white: a .22 white wash over the well
+      took the first tab's label to 5.45:1 where the rest of the row
+      read at 8 to 10. The light now comes from the same indigo the
+      band is lit by, which lifts the end without washing it out.
+    */
     .portal-nav {
       background:
-        linear-gradient(to right, rgba(255, 255, 255, .22) 30%, rgba(255, 255, 255, 0)) left / 26px 100% no-repeat local,
-        linear-gradient(to left,  rgba(255, 255, 255, .22) 30%, rgba(255, 255, 255, 0)) right / 26px 100% no-repeat local,
-        radial-gradient(farthest-side at 0 50%, rgba(3, 14, 40, .3), rgba(3, 14, 40, 0)) left / 12px 100% no-repeat scroll,
-        radial-gradient(farthest-side at 100% 50%, rgba(3, 14, 40, .3), rgba(3, 14, 40, 0)) right / 12px 100% no-repeat scroll,
-        rgba(255, 255, 255, .13);
+        linear-gradient(to right, rgba(129, 140, 248, .30) 30%, rgba(129, 140, 248, 0)) left / 26px 100% no-repeat local,
+        linear-gradient(to left,  rgba(129, 140, 248, .30) 30%, rgba(129, 140, 248, 0)) right / 26px 100% no-repeat local,
+        radial-gradient(farthest-side at 0 50%, rgba(3, 14, 40, .42), rgba(3, 14, 40, 0)) left / 12px 100% no-repeat scroll,
+        radial-gradient(farthest-side at 100% 50%, rgba(3, 14, 40, .42), rgba(3, 14, 40, 0)) right / 12px 100% no-repeat scroll,
+        rgba(13, 24, 56, .34);
     }
   }
 
@@ -3656,30 +3684,63 @@
   }
 
   /* ---------------- the two-sheet toggle ---------------- */
+  /*
+    A WELL THAT DARKENS, NOT A FILM THAT LIGHTENS.
+
+    This sat at rgba(255,255,255,.13) over a band that runs from #272465
+    at one end to a lit #6d70f0 at the other. At the dark end that is a
+    fine trough; where the tabs actually sit, under the light radial, it
+    put the unselected labels at 2.46:1 - which is what "washed out"
+    looks like when it is measured.
+
+    A dark translucent instead. It takes whatever is behind it DOWN, so
+    the well is the same depth wherever on the gradient it lands: the
+    labels read at 6.3:1 under the lit corner and 13.4:1 at the dark
+    end, rather than ranging from legible to not.
+  */
   .obj-toggle {
-    display: inline-flex; padding: 4px; border-radius: 12px;
-    background: rgba(255, 255, 255, .13);
-    border: 1px solid rgba(255, 255, 255, .22);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+    display: inline-flex; padding: 4px; border-radius: 13px;
+    background: rgba(17, 14, 58, .40);
+    border: 1px solid rgba(255, 255, 255, .16);
+    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(16px) saturate(150%);
+    box-shadow: inset 0 1px 3px rgba(10, 8, 40, .45),
+                0 1px 0 rgba(255, 255, 255, .10);
   }
   .obj-tab {
     font: inherit; font-size: 13px; font-weight: 580; cursor: pointer;
-    padding: 9px 18px; border-radius: 9px; border: 0; background: none;
-    color: rgba(255, 255, 255, .76);
+    padding: 9px 18px; border-radius: 10px; border: 0; background: none;
+    color: rgba(255, 255, 255, .92);
     display: flex; align-items: center; gap: 8px; white-space: nowrap;
-    transition: background .15s ease, color .15s ease;
+    transition: background .15s ease, color .15s ease,
+                box-shadow .15s ease;
   }
-  .obj-tab:hover { color: #fff; }
+  .obj-tab:hover { color: #fff; background: rgba(255, 255, 255, .10); }
+  /*
+    AND THE SELECTED ONE IS LIFTED OUT OF IT. A flat white fill in a
+    flat trough is two rectangles; the shade down the pill and the
+    shadow under it are what make it read as the one in front.
+  */
   .obj-tab.is-on {
-    background: #fff; color: #312e81; font-weight: 640;
-    box-shadow: 0 2px 8px rgba(23, 20, 70, .35);
+    background: linear-gradient(180deg, #ffffff 0%, #eef0ff 100%);
+    color: #312e81; font-weight: 640;
+    box-shadow: inset 0 1px 0 #fff,
+                0 4px 12px -2px rgba(10, 8, 40, .55);
   }
+  .obj-tab.is-on:hover { background: linear-gradient(180deg, #fff 0%, #e8ebff 100%); }
+  /*
+    THE COUNT IS A DARK CAPSULE AND NOT A PALE ONE. At .18 white on the
+    well it measured 4.0:1 - an eleven-pixel figure that half the band
+    swallowed. Sunk into the well instead, it reads at 11.7:1 and looks
+    like part of the same recess.
+  */
   .obj-tab u {
     text-decoration: none; font-size: 11px; font-weight: 700;
-    padding: 1px 6px; border-radius: 20px;
-    background: rgba(255, 255, 255, .18);
+    font-variant-numeric: tabular-nums;
+    padding: 1px 7px; border-radius: 20px;
+    background: rgba(13, 10, 50, .45); color: #fff;
   }
-  .obj-tab.is-on u { background: rgba(49, 46, 129, .11); color: #312e81; }
+  .obj-tab.is-on u { background: rgba(49, 46, 129, .13); color: #312e81; }
 
   .obj-new {
     font: inherit; font-size: 13px; font-weight: 620; cursor: pointer;
@@ -3853,41 +3914,85 @@
   }
   .obj-hint { font-size: 12.6px; color: var(--ob-dim); }
   .obj-filters {
-    margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap;
+    margin-left: auto; display: flex; gap: 7px; flex-wrap: wrap;
   }
+  /*
+    A CHIP IS A WORD AND A FIGURE, AND THEY ARE NOT THE SAME THING.
+
+    `Weight 20 - 7` in one run of type makes the reader separate the
+    weight from the count by punctuation, and a row of nine of them is
+    a row of nine sums to do. The figure sits in a capsule of its own
+    instead, in tabular numerals so the digits line up down the row.
+  */
   .obj-filter {
-    font: inherit; font-size: 11.8px; font-weight: 580; cursor: pointer;
-    padding: 6px 12px; border-radius: 999px;
-    border: 1px solid var(--ob-line-2); background: var(--ob-paper);
+    font: inherit; font-size: 11.8px; font-weight: 600; cursor: pointer;
+    padding: 5px 11px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 7px;
+    border: 1px solid #e4e7ec;
+    background: linear-gradient(180deg, #fff 0%, #f7f8fc 100%);
     color: var(--ob-mid);
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
     transition: transform .13s ease, background .13s ease,
-                border-color .13s ease, box-shadow .13s ease;
+                border-color .13s ease, box-shadow .13s ease,
+                color .13s ease;
+  }
+  .obj-filter i {
+    font-style: normal; font-size: 10.5px; font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    padding: 1px 6px; border-radius: 999px;
+    background: #eef1f6; color: #5a6b7d;
   }
   .obj-filter:hover {
-    background: #f4f6ff; border-color: #a4bcfd; color: var(--ob-ink);
+    background: linear-gradient(180deg, #fff 0%, #eef2ff 100%);
+    border-color: #a4bcfd; color: var(--ob-ink);
     transform: translateY(-1px);
+    box-shadow: 0 4px 10px -4px rgba(67, 56, 202, .35);
   }
+  /*
+    ONE ACCENT FOR SELECTED, AND ONLY ONE.
+
+    The frequency row used to light up #5925dc where the module row
+    lights up #4338ca, to say they were different questions. Those two
+    measure dE 4.7 apart in normal vision and 2.8 under deuteranopia -
+    which is to say they are the same colour, carrying a distinction
+    nobody can see. Selected is one idea, so it is one colour, and
+    what separates the two questions is the rule between them.
+  */
   .obj-filter.is-on {
-    background: var(--ob-accent); border-color: var(--ob-accent);
-    color: #fff; font-weight: 640;
-    box-shadow: 0 3px 10px -3px rgba(67, 56, 202, .5);
+    background: linear-gradient(180deg, #5b50e0 0%, var(--ob-accent) 100%);
+    border-color: #3a30a8; color: #fff; font-weight: 650;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22),
+                0 4px 12px -3px rgba(67, 56, 202, .55);
   }
-  .obj-filter.is-on:hover { background: #3b32b5; }
+  .obj-filter.is-on i { background: rgba(13, 10, 60, .30); color: #fff; }
+  .obj-filter.is-on:hover {
+    background: linear-gradient(180deg, #4f44d6 0%, #3b32b5 100%);
+    border-color: #332a95;
+  }
   /*
     Frequency sits on its own row, in its own key, because it is a
     different question from module - and the two narrow each other rather
-    than replacing each other.
+    than replacing each other. The break was a bare line feed, and two
+    rows of identical chips butted together read as one row that wrapped;
+    it draws the line it was describing now.
+
+    NOT A DASHED BORDER, which is what the frequency chips used to wear
+    to mark themselves out. Dashed on a control says unavailable in every
+    other place a reader has met it, so the row that is always pressable
+    was the one drawn as though it were not.
   */
-  .obj-filter-break { flex-basis: 100%; height: 0; }
-  .obj-filter.is-freq {
-    border-style: dashed;
+  .obj-filter-break {
+    flex-basis: 100%; height: 1px; margin: 5px 0 1px;
+    /*
+      Faded at both ends. The row is a flex line, so it is as wide as
+      the space the chips may wrap into rather than as wide as the
+      chips themselves - a hard rule runs on past the last one and
+      reads as the edge of a box that is not there.
+    */
+    background: linear-gradient(90deg,
+      rgba(16, 24, 40, 0) 0%, var(--ob-line-2) 22%,
+      var(--ob-line-2) 78%, rgba(16, 24, 40, 0) 100%);
   }
-  .obj-filter.is-freq.is-on {
-    border-style: solid;
-    background: #5925dc; border-color: #5925dc;
-    box-shadow: 0 3px 10px -3px rgba(89, 37, 220, .5);
-  }
-  .obj-filter.is-freq.is-on:hover { background: #4c1fbd; }
 
   /* ---------------- a card ---------------- */
   .obj-card {

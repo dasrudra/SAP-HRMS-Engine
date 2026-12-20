@@ -4987,8 +4987,7 @@
       });
 
       let html = '<button class="obj-filter' +
-        (OBJ.weight === 'ALL' ? ' is-on' : '') + '" data-weight="ALL">All ' +
-        all + '</button>';
+        (OBJ.weight === 'ALL' ? ' is-on' : '') + '" data-weight="ALL">All<i>' + all + '</i></button>';
 
       // Heaviest first - that is the order somebody asking this question
       // wants, and it is stable regardless of what weights the sheet uses.
@@ -4998,8 +4997,8 @@
         .forEach(function (w) {
           html += '<button class="obj-filter' +
             (String(OBJ.weight) === String(w) ? ' is-on' : '') +
-            '" data-weight="' + w + '">Weight ' + w + ' &middot; ' +
-            byWeight[w] + '</button>';
+            '" data-weight="' + w + '">Weight ' + w +
+            '<i>' + byWeight[w] + '</i></button>';
         });
 
       box.innerHTML = html;
@@ -5012,8 +5011,7 @@
     });
 
     let html = '<button class="obj-filter' +
-      (OBJ.group === 'ALL' ? ' is-on' : '') + '" data-group="ALL">All ' +
-      data.tasks.count + '</button>';
+      (OBJ.group === 'ALL' ? ' is-on' : '') + '" data-group="ALL">All<i>' + data.tasks.count + '</i></button>';
 
     // EAS first, when there is one to put first - it is the only chip most
     // people ever press. It says EAS rather than Mine because on this page
@@ -5023,8 +5021,7 @@
     const mine = (data.tasks.list || []).filter(function (t) { return t.mine; });
     if (mine.length) {
       html += '<button class="obj-filter' +
-        (OBJ.group === 'MINE' ? ' is-on' : '') + '" data-group="MINE">EAS ' +
-        mine.length + '</button>';
+        (OBJ.group === 'MINE' ? ' is-on' : '') + '" data-group="MINE">EAS<i>' + mine.length + '</i></button>';
     }
 
     (data.tasks.groups || []).forEach(function (g) {
@@ -5041,8 +5038,8 @@
       const label = (g === 'All') ? 'KPI' : g;
       html += '<button class="obj-filter' +
         (OBJ.group === g ? ' is-on' : '') + '" data-group="' +
-        escapeHtml(g) + '">' + escapeHtml(label) + ' ' + counts[g] +
-        '</button>';
+        escapeHtml(g) + '">' + escapeHtml(label) +
+        '<i>' + counts[g] + '</i></button>';
     });
 
     /*
@@ -5081,7 +5078,8 @@
       found.forEach(function (f) {
         html += '<button class="obj-filter is-freq' +
           (OBJ.freq === f ? ' is-on' : '') + '" data-freq="' +
-          escapeHtml(f) + '">' + escapeHtml(f) + ' ' + freqs[f] + '</button>';
+          escapeHtml(f) + '">' + escapeHtml(f) +
+          '<i>' + freqs[f] + '</i></button>';
       });
     }
 

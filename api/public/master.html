@@ -720,20 +720,21 @@
       return '<td class="name">' + id + '</td>' +
              '<td>' + cell('name', a.fullName, 'not given') + '</td>' +
              '<td>' + rolePill(a.role) + '</td>' +
-             '<td class="master-actions">' + leaveCell + '</td>' +
+             '<td class="master-actions"><div class="btn-row">' +
+               leaveCell + '</div></td>' +
              '<td>' + status + '</td>' +
              '<td>' + cell('email', a.email,
                            alerted ? 'add one to be emailed'
                                    : 'not used for a viewer', 'email') +
                       mailNote + '</td>' +
              '<td>' + escapeHtml(whenText(a.lastSignIn)) + '</td>' +
-             '<td class="master-actions">' +
+             '<td class="master-actions"><div class="btn-row">' +
                (a.role !== 'ADMIN' && a.role !== 'MASTER'
                  ? make('admin', 'Make admin') : '') +
                (a.role === 'ADMIN' ? make('viewer', 'Remove admin') : '') +
                make('reset', 'Reset password') +
                make('remove', 'Remove', 'btn-danger-ghost') +
-             '</td>';
+             '</div></td>';
     });
 
     wireMasterActions();

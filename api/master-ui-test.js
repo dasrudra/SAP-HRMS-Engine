@@ -324,6 +324,51 @@ async function main() {
         master && admin && viewer && waiting,
         JSON.stringify([master, admin, viewer, waiting].map(Boolean)));
 
+  /*
+    EVERY CELL IS AS TALL AS ITS ROW.
+
+    `display: flex` on a <td> takes it out of the table's layout: it
+    stops being a table-cell box and is sized to its own content, so it
+    no longer stretches to the row it is in. The Action cell here came
+    out 46px in a 78px row, and the 32px under it was painted by
+    nothing - which on a near-white stripe is a gap nobody can see and
+    on a blue one is a white block cut out of the row.
+
+    MEASURED AND NOT READ OUT OF THE STYLESHEET. The cause was one
+    declaration this time; the symptom is geometry, and geometry is
+    what makes the hole. A height check catches the next cause too.
+
+    AND ON A ROW THAT IS ACTUALLY TALL. Every cell matches the row when
+    every cell holds one line - the hole only exists where something
+    else in the row has made it taller than the buttons. The email
+    column carries a note under the address, so the rows here are two
+    lines; the check refuses to pass on a table where none of them is.
+  */
+  const cellFit = await p.evaluate(function () {
+    const rows = Array.prototype.slice.call(
+      document.querySelectorAll('#masterTable tbody tr'));
+    const out = { rows: rows.length, tall: 0, short: [] };
+    rows.forEach(function (tr) {
+      const h = Math.round(tr.getBoundingClientRect().height);
+      const oneLine = Math.round(parseFloat(getComputedStyle(tr).fontSize) * 2.2);
+      if (h > oneLine + 16) out.tall += 1;
+      Array.prototype.forEach.call(tr.children, function (td, i) {
+        const ch = Math.round(td.getBoundingClientRect().height);
+        if (h - ch > 1) {
+          out.short.push({ col: i, cls: td.className || '-',
+                           cell: ch, row: h });
+        }
+      });
+    });
+    return out;
+  });
+  check('EVERY CELL IS AS TALL AS THE ROW IT IS IN',
+        cellFit.rows > 0 && cellFit.short.length === 0,
+        JSON.stringify(cellFit.short.slice(0, 3)) + ' of ' +
+        cellFit.rows + ' row(s)');
+  check('  and some of these rows are more than one line, or it proves nothing',
+        cellFit.tall > 0, cellFit.tall + ' tall of ' + cellFit.rows);
+
   check('THE ROLE IS A WORD, NOT A DATABASE VALUE',
         master.role === 'Master' && admin.role === 'Admin' &&
         viewer.role === 'Viewer',

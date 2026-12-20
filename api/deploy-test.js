@@ -1292,6 +1292,87 @@ async function main() {
   check('  and no cell in a row is quieted with opacity',
         faded.length === 0, faded.slice(0, 4).join('   '));
 
+  /*
+    AND NO CELL IS TAKEN OUT OF THE TABLE'S LAYOUT.
+
+    `display: flex` on a <td> stops it being a table-cell box. It is
+    then sized to its own content and no longer stretches to the height
+    of the row it sits in, so a row whose other cells are two lines tall
+    has a hole under that one, painted by nothing at all. The Accounts
+    page had the Action cell at 46px in a 78px row.
+
+    Invisible while the stripe was a near-white - a gap showing the page
+    through #fafcfe is a gap nobody can see - and a white block cut out
+    of a blue row the moment the stripe was deepened. The flex belongs
+    on a wrapper inside the cell, which lays the buttons out and leaves
+    the cell a cell.
+  */
+  const DISPLAY_OK = ['table-cell', 'table-row', 'table', 'table-column',
+                      'table-header-group', 'table-row-group',
+                      'table-footer-group', 'contents', 'none', 'revert',
+                      'initial', 'inherit', 'unset'];
+  const outOfTable = [];
+  sheets.concat(['app.css']).forEach(function (f) {
+    const text = fs.readFileSync(path.join(PUBLIC, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    const re = /([^{}]+)\{([^}]*)\}/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const d = /(?:^|;)\s*display\s*:\s*([a-z-]+)/.exec(m[2]);
+      if (!d || DISPLAY_OK.indexOf(d[1]) !== -1) continue;
+      m[1].split(',').forEach(function (part) {
+        const bits = part.trim().split(/[\s>+~]+/).filter(Boolean);
+        const last = bits[bits.length - 1] || '';
+        if (!/^(td|th)\b/.test(last)) return;
+        outOfTable.push(f + '  ' + part.trim().slice(0, 36) +
+                        '  display:' + d[1]);
+      });
+    }
+  });
+  check('NO STYLESHEET TAKES A CELL OUT OF THE TABLE LAYOUT',
+        outOfTable.length === 0, outOfTable.slice(0, 4).join('   '));
+
+  /*
+    AND THE CLASSES THAT NAME CELLS ARE CHECKED TOO. .master-actions is
+    not spelt `td` anywhere in the stylesheet, so a rule on the class
+    alone slips past the check above - which is exactly the form the
+    bug took. Any class the markup puts on a <td> is resolved back to
+    the cell it is on.
+  */
+  const cellClasses = {};
+  fs.readdirSync(PUBLIC).filter(function (f) { return /\.html$/.test(f); })
+    .forEach(function (f) {
+      const html = fs.readFileSync(path.join(PUBLIC, f), 'utf8');
+      const re = /<(?:td|th)[^>]*class="([^"]+)"/g;
+      let m;
+      while ((m = re.exec(html))) {
+        m[1].split(/\s+/).forEach(function (c) {
+          if (c && !/[^a-z0-9_-]/i.test(c)) cellClasses[c] = true;
+        });
+      }
+    });
+  const classOut = [];
+  sheets.concat(['app.css']).forEach(function (f) {
+    const text = fs.readFileSync(path.join(PUBLIC, f), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    const re = /([^{}]+)\{([^}]*)\}/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const d = /(?:^|;)\s*display\s*:\s*([a-z-]+)/.exec(m[2]);
+      if (!d || DISPLAY_OK.indexOf(d[1]) !== -1) continue;
+      m[1].split(',').forEach(function (part) {
+        const bits = part.trim().split(/[\s>+~]+/).filter(Boolean);
+        const last = (bits[bits.length - 1] || '').trim();
+        const one = /^\.([a-z0-9_-]+)$/i.exec(last);
+        if (!one || !cellClasses[one[1]]) return;
+        classOut.push(f + '  ' + last + '  display:' + d[1] +
+                      '  (the markup puts it on a cell)');
+      });
+    }
+  });
+  check('  and not by a class the markup puts on one either',
+        classOut.length === 0, classOut.slice(0, 3).join('   '));
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');

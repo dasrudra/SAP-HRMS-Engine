@@ -2922,7 +2922,7 @@ async function main() {
   const manyFreqs = Object.keys(freqs).length > 1;
 
   check('the module filters are there, counting what is in the list',
-        objTask.filters.some(function (f) { return /^All \d+$/.test(f); }),
+        objTask.filters.some(function (f) { return /^All\s*\d+$/.test(f); }),
         JSON.stringify(objTask.filters));
   check(manyFreqs
           ? 'and the frequency row too, because there is more than one'
@@ -2932,6 +2932,157 @@ async function main() {
           : !objTask.filters.some(function (f) { return /frequency/i.test(f); }),
         JSON.stringify({ frequencies: Object.keys(freqs),
                          filters: objTask.filters }));
+
+  /*
+    ---- EVERY LABEL ON THE TWO WELLS CAN BE READ ----
+
+    MEASURED OFF THE RENDERED PIXELS, which for these two controls is
+    the only honest way to do it. The nav and the sheet toggle are
+    translucent troughs over a gradient with two radials lit across it,
+    and their pills are gradients: getComputedStyle reports the colour
+    a translucent fill is MADE OF rather than the colour it becomes,
+    and reports a gradient's backgroundColor as transparent. A walk up
+    the tree reading those numbers sails straight past the pill and
+    compares the selected tab's indigo ink against the dark well
+    beneath it. It came back at 1.6:1 on a tab that is plainly legible.
+
+    WHAT THIS CAUGHT: the toggle was a rgba(255,255,255,.13) film, which
+    LIGHTENS whatever it is on. At the dark end of the band that is a
+    trough; where the tabs actually sit, under the lit corner, it put
+    the unselected labels at 2.46:1 and their counts at 4.0:1. Both
+    wells darken now, so each is the same depth wherever on its
+    gradient it lands rather than ranging from legible to not.
+  */
+  const readPaint = async function () {
+    const shot = (await p.screenshot({ fullPage: false })).toString('base64');
+    return p.evaluate(async function (b64) {
+      const bmp = await createImageBitmap(await (await fetch(
+        'data:image/png;base64,' + b64)).blob());
+      const cv = document.createElement('canvas');
+      cv.width = bmp.width; cv.height = bmp.height;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(bmp, 0, 0);
+      const px = ctx.getImageData(0, 0, cv.width, cv.height).data;
+      const f = function (v) {
+        v /= 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      };
+      const lum = function (c) {
+        return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+      };
+      const num = function (c) { return (c || '').match(/[\d.]+/g).map(Number); };
+      const ratio = function (a, b) {
+        const x = lum(a), y = lum(b);
+        return Math.round(((Math.max(x, y) + 0.05) /
+                           (Math.min(x, y) + 0.05)) * 100) / 100;
+      };
+      /*
+        THE COMMONEST COLOUR INSIDE THE ELEMENT, over a grid of points
+        within its own box. One sample near an edge is cheap and
+        wrong: these are all pills at border-radius 999px, so a point
+        three pixels in can land on the antialiased curve and come
+        back as a blend of the pill and whatever is behind it. That
+        read a count capsule at 4.35:1 against the 4.84:1 it is.
+
+        Background wins a vote over area in every one of these - the
+        glyphs are a fifth of the smallest capsule here - and the mode
+        is immune to a stray edge pixel in a way an average is not.
+      */
+      const paintAt = function (el) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 6) return null;
+        if (r.bottom < 0 || r.top > innerHeight) return null;
+        if (r.left < 0 || r.right > innerWidth) return null;
+        const tally = {};
+        let best = null, bestN = 0;
+        const x0 = r.left + r.width * 0.12, x1 = r.right - r.width * 0.12;
+        const y0 = r.top + r.height * 0.18, y1 = r.bottom - r.height * 0.18;
+        for (let y = y0; y <= y1; y += 1) {
+          for (let x = x0; x <= x1; x += 1) {
+            const i = ((Math.round(y) * cv.width) + Math.round(x)) * 4;
+            const k = px[i] + ',' + px[i + 1] + ',' + px[i + 2];
+            tally[k] = (tally[k] || 0) + 1;
+            if (tally[k] > bestN) { bestN = tally[k]; best = k; }
+          }
+        }
+        return best ? best.split(',').map(Number) : null;
+      };
+      const scan = function (sel, inner) {
+        const out = [];
+        [].forEach.call(document.querySelectorAll(sel), function (el) {
+          if (el.hidden) return;
+          const bg = paintAt(el);
+          if (bg) out.push({ what: (el.textContent || '').trim().slice(0, 14),
+                             on: el.classList.contains('is-on'),
+                             got: ratio(bg, num(getComputedStyle(el).color)) });
+          const kid = inner ? el.querySelector(inner) : null;
+          const kbg = kid ? paintAt(kid) : null;
+          if (kbg) out.push({ what: (el.textContent || '').trim().slice(0, 9) + ' count',
+                              on: el.classList.contains('is-on'),
+                              got: ratio(kbg, num(getComputedStyle(kid).color)) });
+        });
+        return out;
+      };
+      return { nav: scan('.portal-tab', null),
+               tabs: scan('.obj-tab', 'u'),
+               chips: scan('.obj-filter', 'i') };
+    }, shot);
+  };
+
+  const inkOnPaint = await readPaint();
+  const worstInk = function (rows) {
+    return rows.reduce(function (w, r) {
+      return r.got < w.got ? r : w;
+    }, { got: 99, what: 'nothing measured' });
+  };
+  const navWorst = worstInk(inkOnPaint.nav);
+  const tabWorst = worstInk(inkOnPaint.tabs);
+  const chipWorst = worstInk(inkOnPaint.chips);
+
+  check('EVERY LABEL IN THE NAVIGATION READS ON THE WELL IT SITS ON',
+        inkOnPaint.nav.length >= 6 && navWorst.got >= 4.5,
+        navWorst.got + ':1  ' + navWorst.what + '   of ' +
+        inkOnPaint.nav.length + ' measured');
+  check('  and every label and count on the sheet switch',
+        inkOnPaint.tabs.length >= 4 && tabWorst.got >= 4.5,
+        tabWorst.got + ':1  ' + tabWorst.what + '   of ' +
+        inkOnPaint.tabs.length + ' measured');
+  check('  and every filter chip and the figure in it',
+        inkOnPaint.chips.length >= 2 && chipWorst.got >= 4.5,
+        chipWorst.got + ':1  ' + chipWorst.what + '   of ' +
+        inkOnPaint.chips.length + ' measured');
+  /*
+    AND BOTH STATES ARE ON SCREEN TO BE MEASURED. A sweep of "every
+    label" passes gloriously where every label happens to be the
+    selected one, and the selected and unselected labels sit on
+    opposite surfaces - white pill, dark well - so one proves nothing
+    about the other.
+  */
+  const bothWays = function (rows) {
+    return rows.some(function (r) { return r.on; }) &&
+           rows.some(function (r) { return !r.on; });
+  };
+  check('  and each of the three has a selected and an unselected one in it',
+        bothWays(inkOnPaint.nav) && bothWays(inkOnPaint.tabs) &&
+        bothWays(inkOnPaint.chips),
+        JSON.stringify({ nav: inkOnPaint.nav.length,
+                         tabs: inkOnPaint.tabs.length,
+                         chips: inkOnPaint.chips.length }));
+  /*
+    AND NOTHING PRESSABLE IS DRAWN AS A DASHED OUTLINE. The frequency
+    chips wore one to mark themselves out from the module row. Dashed
+    on a control says unavailable everywhere else a reader has met it,
+    so the row that is always pressable was the one drawn as if it
+    were not.
+  */
+  const dashes = await p.evaluate(function () {
+    return [].filter.call(
+      document.querySelectorAll('.obj-filter, .obj-tab, .portal-tab'),
+      function (b) { return /dashed|dotted/.test(getComputedStyle(b).borderStyle); })
+      .map(function (b) { return b.textContent.trim().slice(0, 16); });
+  });
+  check('  and no chip or tab is drawn as a dashed outline',
+        dashes.length === 0, dashes.slice(0, 4).join(' / '));
 
   // ---- the month stepper ----
   const stepped = await p.evaluate(async function (periods) {

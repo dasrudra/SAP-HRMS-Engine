@@ -3066,7 +3066,23 @@
     a menu: there are only ever three or four of them and a menu would hide
     the destructive one behind the same click as the harmless ones.
   */
-  .master-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  /*
+    THE FLEX GOES ON A WRAPPER AND NOT ON THE CELL.
+
+    `display: flex` on a <td> takes it out of the table's layout: it
+    stops being a table-cell box and is sized to its own content, so
+    it no longer stretches to the height of the row it is in. On the
+    Accounts page the Action cell came out 46px tall in a 78px row,
+    leaving 32px below it painted by nothing at all.
+
+    Invisible for as long as the stripe was a near-white: a gap
+    showing the page through #fafcfe is a gap you cannot see. On the
+    blue stripe it reads as a white block cut out of the row, which is
+    how it was found.
+  */
+  .master-actions > .btn-row {
+    display: flex; flex-wrap: wrap; gap: 6px;
+  }
 
   /* The New logins switch, sitting in the Give someone access row at the far
      end of it. The same question as the box beside it - who is allowed to
