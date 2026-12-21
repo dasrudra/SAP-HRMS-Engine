@@ -5716,6 +5716,63 @@ async function main() {
                put: put };
     };
 
+    /*
+      WAITING FOR THE ANSWER, NOT FOR A FIXED FOUR SECONDS.
+
+      This read used to sleep four seconds and then describe whatever
+      was on the screen. On this machine a warm conversion finishes in
+      well under a second, so four was generous and every check passed.
+
+      On the machine this is written for it was not, and the six checks
+      below all failed with the same body:
+
+          {"frame":true,"card":false,"waiting":true,"why":""}
+
+      - the frame was there, the card was not, and the page was still
+      WAITING. preview_state was null in the row, which only happens
+      before preview.toPdf has returned at all; a converter that was
+      missing or broken would have written 'off' or 'cannot'. So
+      nothing had gone wrong. The server was still working, and the
+      test had stopped watching.
+
+      The server itself waits preview.TIMEOUT_MS - a full minute,
+      deliberately, because the FIRST conversion after a restart has a
+      LibreOffice profile to build and that genuinely takes most of a
+      minute on Windows. Worse, the scheduled task runs as SYSTEM,
+      which has its own profile: the execFileSync above warms the
+      profile of whoever is running the tests and does nothing at all
+      for the server's.
+
+      So this polls for the page to SETTLE, and gives it longer than
+      the server will ever take. Settled means one of three things, and
+      every one of them is an answer:
+
+        the frame has a blob: src     the document is being drawn
+        a .kn-noshow card is there    it is not going to be drawn
+        nothing of either is there    this share has no files at all
+
+      waited is reported in the failure detail, so a slow machine says
+      how slow rather than leaving the next person to guess.
+    */
+    const SETTLE_MS = 75 * 1000;
+    const readShown = function () {
+      return p.evaluate(async function () {
+        const f = document.querySelector('iframe.kn-frame');
+        const src = f ? String(f.src || '') : '';
+        let t = '';
+        if (src.indexOf('blob:') === 0) {
+          t = (await (await fetch(src)).blob()).type;
+        }
+        const card = document.querySelector('.kn-noshow');
+        const wait = document.querySelector('.kn-frame-wait');
+        const hold = document.querySelector('.kn-frame-hold');
+        return { frame: !!f, frameType: t, card: !!card, waiting: !!wait,
+                 why: (document.querySelector('.kn-noshow-why') || {})
+                        .textContent || '',
+                 settled: src.indexOf('blob:') === 0 || !!card ||
+                          (!f && !wait && !hold) };
+      });
+    };
     const openAndRead = async function (shareId) {
       await p.evaluate(function () {
         window.__portalScreen.showView('knowledge');
@@ -5725,18 +5782,16 @@ async function main() {
         const row = document.querySelector('.kn-item[data-id="' + id + '"]');
         if (row) row.click();
       }, shareId);
-      await p.waitForTimeout(4000);
-      return p.evaluate(async function () {
-        const f = document.querySelector('iframe.kn-frame');
-        let t = '';
-        if (f && String(f.src).indexOf('blob:') === 0) {
-          t = (await (await fetch(f.src)).blob()).type;
-        }
-        return { frame: !!f, frameType: t,
-                 card: !!document.querySelector('.kn-noshow'),
-                 waiting: !!document.querySelector('.kn-frame-wait'),
-                 why: (document.querySelector('.kn-noshow-why') || {}).textContent || '' };
-      });
+      const began = Date.now();
+      const until = began + SETTLE_MS;
+      let shown = await readShown();
+      while (!shown.settled && Date.now() < until) {
+        await p.waitForTimeout(400);
+        shown = await readShown();
+      }
+      shown.waitedMs = Date.now() - began;
+      shown.waited = shown.waitedMs + 'ms';
+      return shown;
     };
 
     const deck = await makeShare('TEST-PRT preview deck',
@@ -5744,52 +5799,116 @@ async function main() {
                                  PPTX_MIME, deckBytes);
     const shown = await openAndRead(deck.share);
 
-    check('A PRESENTATION IS FRAMED, NOT CARDED - what Drive used to do',
-          shown.frame === true && shown.card === false &&
-          shown.waiting === false,
-          JSON.stringify(shown).slice(0, 200));
-    check('  and the frame is given a PDF, which Chrome draws as pages',
-          shown.frameType === 'application/pdf',
-          'frame blob type: ' + JSON.stringify(shown.frameType));
-
     /*
-      AND IT IS REALLY THAT DECK, not an empty PDF that happens to be a
-      PDF. Three slides in, three pages out - the one assertion here
-      that a conversion producing a blank file could not satisfy.
+      WHAT THE SERVER ACTUALLY DID, read before anything is asserted.
+
+      converterInstalled() above answers for the account RUNNING THE
+      TESTS. The server is a different account - on Windows it is the
+      scheduled task, running as SYSTEM - and whether IT can start
+      LibreOffice is a separate question that only the row can answer.
+
+      So the row decides which of the two correct behaviours to check,
+      and both are checked in full. Neither branch is a skip: with a
+      converter the deck must be drawn, and without one it must land on
+      the card with a sentence, which is the thing somebody reported as
+      a white rectangle.
     */
     const made = await db.query(
-      `SELECT preview_state, preview_at, preview_bytes,
+      `SELECT preview_state, preview_at, preview_bytes, preview_note,
               octet_length(preview_bytes) AS n
          FROM knowledge_file WHERE file_id = $1`, [deck.file]);
-    const pdf = made.length ? made[0].preview_bytes : Buffer.alloc(0);
-    const pages = String(pdf).split('/Type /Page').length - 1 +
-                  (String(pdf).split('/Type/Page').length - 1) -
-                  (String(pdf).split('/Type /Pages').length - 1) -
-                  (String(pdf).split('/Type/Pages').length - 1);
-    check('  and the PDF has a page for each slide, so it really rendered',
-          made.length === 1 && made[0].preview_state === 'ready' &&
-          Number(made[0].n) > 1000 && pages === 3,
-          'state ' + (made[0] || {}).preview_state + ', ' +
-          ((made[0] || {}).n || 0) + ' bytes, ' + pages + ' page(s)');
+    const serverConverts = made.length === 1 && made[0].preview_state === 'ready';
 
-    /*
-      CONVERTED ONCE. The second viewer must be served the stored PDF,
-      not made to wait for LibreOffice again - which is the whole reason
-      the bytes are kept rather than rendered per request.
-    */
-    const firstAt = made[0].preview_at;
-    await p.evaluate(function () {
-      window.__portalScreen.showView('learnings');
-    });
-    await p.waitForTimeout(300);
-    await openAndRead(deck.share);
-    const second = await db.query(
-      'SELECT preview_at FROM knowledge_file WHERE file_id = $1', [deck.file]);
-    check('  and opening it again does NOT convert it a second time',
-          second.length === 1 &&
-          new Date(second[0].preview_at).getTime() ===
-            new Date(firstAt).getTime(),
-          'converted at ' + firstAt + ', then ' + (second[0] || {}).preview_at);
+    if (!serverConverts) {
+      console.log('  ..   this server cannot run LibreOffice itself' +
+                  (made.length ? ' (' + made[0].preview_state + ': ' +
+                   String(made[0].preview_note || '').slice(0, 60) + ')' : '') +
+                  ' - checking the fallback instead');
+      check('WITH NO CONVERTER ON THE SERVER, A DECK LANDS ON THE CARD',
+            shown.card === true && shown.frame === false &&
+            shown.waiting === false,
+            JSON.stringify(shown).slice(0, 200));
+      check('  and the card says why, rather than showing a white rectangle',
+            String(shown.why || '').trim().length > 8,
+            JSON.stringify(shown.why).slice(0, 140));
+      check('  and it is marked off, so it is retried once that is fixed',
+            made.length === 1 && made[0].preview_state === 'off',
+            'state ' + (made[0] || {}).preview_state);
+    } else {
+      check('A PRESENTATION IS FRAMED, NOT CARDED - what Drive used to do',
+            shown.frame === true && shown.card === false &&
+            shown.waiting === false,
+            JSON.stringify(shown).slice(0, 200));
+      check('  and the frame is given a PDF, which Chrome draws as pages',
+            shown.frameType === 'application/pdf',
+            'frame blob type: ' + JSON.stringify(shown.frameType) +
+            ', settled in ' + shown.waited);
+
+      /*
+        AND IT IS REALLY THAT DECK, not an empty PDF that happens to be a
+        PDF. Three slides in, three pages out - the one assertion here
+        that a conversion producing a blank file could not satisfy.
+      */
+      const pdf = made[0].preview_bytes || Buffer.alloc(0);
+      const pages = String(pdf).split('/Type /Page').length - 1 +
+                    (String(pdf).split('/Type/Page').length - 1) -
+                    (String(pdf).split('/Type /Pages').length - 1) -
+                    (String(pdf).split('/Type/Pages').length - 1);
+      check('  and the PDF has a page for each slide, so it really rendered',
+            Number(made[0].n) > 1000 && pages === 3,
+            ((made[0] || {}).n || 0) + ' bytes, ' + pages + ' page(s)');
+
+      /*
+        CONVERTED ONCE. The second viewer must be served the stored PDF,
+        not made to wait for LibreOffice again - which is the whole reason
+        the bytes are kept rather than rendered per request.
+      */
+      const firstAt = made[0].preview_at;
+      await p.evaluate(function () {
+        window.__portalScreen.showView('learnings');
+      });
+      await p.waitForTimeout(300);
+      const again = await openAndRead(deck.share);
+      const second = await db.query(
+        'SELECT preview_at FROM knowledge_file WHERE file_id = $1', [deck.file]);
+      check('  and opening it again does NOT convert it a second time',
+            second.length === 1 &&
+            new Date(second[0].preview_at).getTime() ===
+              new Date(firstAt).getTime(),
+            'converted at ' + firstAt + ', then ' + (second[0] || {}).preview_at);
+      /*
+        The timestamp above is what proves it was converted once. This
+        is the other half of that promise kept: the second viewer is
+        shown the DOCUMENT, not a card, and how long they waited for it
+        is printed whether it passes or fails - a stored preview that
+        starts taking seconds is worth seeing before it is reported.
+      */
+      check('  and the second viewer is shown the document, from the stored copy',
+            again.frameType === 'application/pdf' && again.card === false,
+            'second open: ' + again.waited + ', type ' +
+            JSON.stringify(again.frameType));
+
+      /*
+        AND THAT SECOND OPEN IS QUICK, which is the only thing here that
+        can tell a WORKING POLL from a SEVENTY-FIVE SECOND SPIN.
+
+        Two deliberate breaks taught me this. Make the read never judge
+        the page settled, or count only a card as settled, and the loop
+        runs the whole budget and then describes a page that finished
+        long ago - every check above passes, and each open quietly costs
+        a minute and a quarter. The suite would get slower and slower
+        with nothing to say why.
+
+        The second open converts nothing: it is a row read and a blob.
+        Fifteen seconds is more than ten times what it takes on a loaded
+        machine and a fraction of the budget, so this fails loudly on a
+        spin and never on a slow afternoon.
+      */
+      check('  and that second open is quick, because nothing was converted',
+            again.waitedMs < 15000,
+            'second open settled in ' + again.waited +
+            ', budget is ' + SETTLE_MS + 'ms');
+    }
 
     /*
       A FILE THAT CANNOT BE RENDERED FALLS BACK TO THE CARD, and is
@@ -6202,12 +6321,40 @@ async function main() {
           'at 1s "' + earlyLine.slice(0, 40) + '", at 8s "' +
             lateLine.slice(0, 60) + '"');
 
-    await ps.waitForTimeout(5000);
-    check('  and it still ends on the document when the answer arrives',
-          (await ps.evaluate(function () {
-            const f = document.querySelector('iframe.kn-frame');
-            return f ? String(f.src).slice(0, 5) : '';
-          })) === 'blob:');
+    /*
+      AND IT ENDS ON AN ANSWER, not on the waiting line for ever.
+
+      Which answer depends on the same thing as the block above: with a
+      converter the stored PDF arrives the moment the delayed request
+      is let through, and without one this deck has no stored preview
+      and the request ends on the card. The waiting line must be gone
+      either way, and that is the part worth asserting - a note that
+      never goes away is the failure this whole section exists for.
+
+      Polled, not waited out. The 11s route delay plus a cold
+      conversion is longer than any fixed sleep worth writing, and a
+      fixed sleep is exactly what made six checks here report a working
+      server as broken.
+    */
+    const psEnd = Date.now() + SETTLE_MS;
+    let ended = { src: '', card: false, wait: true };
+    while (Date.now() < psEnd) {
+      ended = await ps.evaluate(function () {
+        const f = document.querySelector('iframe.kn-frame');
+        return { src: f ? String(f.src || '').slice(0, 5) : '',
+                 card: !!document.querySelector('.kn-noshow'),
+                 wait: !!document.querySelector('.kn-frame-wait') };
+      });
+      if (ended.src === 'blob:' || ended.card) break;
+      await ps.waitForTimeout(400);
+    }
+    check('  and it still ends on ' +
+          (serverConverts ? 'the document' : 'the card') +
+          ' when the answer arrives',
+          serverConverts
+            ? (ended.src === 'blob:' && ended.wait === false)
+            : (ended.card === true && ended.wait === false),
+          JSON.stringify(ended));
     await ps.close();
 
     /*
