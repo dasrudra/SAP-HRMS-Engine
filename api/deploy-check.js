@@ -81,13 +81,50 @@ const skip = (line) => add('..', line);
 
 
 /** A command, or '' if it cannot be run. Never throws. */
-function sh(file, args) {
+/*
+  RUNNING A WINDOWS COMMAND, AND KNOWING WHICH OF THREE THINGS HAPPENED.
+
+  This used to return '' for every kind of failure, so a command that was
+  REFUSED looked exactly like a command that found nothing. That is how
+  this file came to print "no boot task" on a machine where restart-eas
+  had said, a minute earlier and in the same folder, that the task was
+  installed. schtasks exits non-zero both when the task is absent and
+  when a window that is not Administrator is told it may not look - and
+  the sentence saying which went to stderr, which was discarded along
+  with the exit code.
+
+  Three answers, not one:
+    ran false            - the command never ran: not found, or timed out
+    ran true, code 0     - it answered, and out is the answer
+    ran true, code != 0  - it refused, and err says why
+
+  sh() keeps its old contract - the text, or '' - because nine callers
+  read it that way and a partial answer is not an answer. Anything that
+  turns a failure into a claim about this machine uses run() instead.
+*/
+function run(file, args) {
   try {
-    return String(execFileSync(file, args,
-      { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] }));
+    const out = execFileSync(file, args,
+      { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'pipe'] });
+    return { ran: true, code: 0, out: String(out), err: '' };
   } catch (e) {
-    return '';
+    /*
+      e.status is the exit code when the command ran and failed. It is
+      null when the command never ran at all, and those are not the same
+      thing: one is an answer you did not like, the other is no answer.
+    */
+    const ran = e && typeof e.status === 'number';
+    return { ran: !!ran,
+             code: ran ? e.status : -1,
+             out: e && e.stdout ? String(e.stdout) : '',
+             err: e && e.stderr ? String(e.stderr) : '',
+             why: String((e && e.code) || (e && e.message) || '') };
   }
+}
+
+function sh(file, args) {
+  const r = run(file, args);
+  return r.code === 0 ? r.out : '';
 }
 
 
@@ -186,6 +223,35 @@ function linkToGive(full, mine, inDns) {
   if (!inDns || !inDns.length) return 'absent';
   return inDns.some(function (ip) { return mine.indexOf(ip) !== -1; })
     ? 'name' : 'stale';
+}
+
+
+/*
+  IS THE BOOT TASK THERE - AND IF NOT, IS IT ABSENT OR WAS I REFUSED?
+
+  schtasks exits 1 for both, and the only thing that separates them is
+  the line it writes to stderr. Reading the exit code alone made this
+  file print "no boot task" at a machine whose task had started the
+  server a minute earlier, and send its owner off to install a second
+  one. Two tasks on one port is a worse state than the one it was
+  wrongly reporting.
+
+  Four answers, and 'unknown' is a real one. A window that is not
+  Administrator may be told it cannot look, and this check is normally
+  run from the VS Code terminal while restart-eas is run from an
+  elevated one - so the two disagreeing is the expected case, not a
+  strange one.
+*/
+function bootTaskVerdict(asked) {
+  const a = asked || {};
+  const said = String(a.err || '') + String(a.out || '');
+  if (a.code === 0) {
+    return /TVL-EAS/.test(String(a.out || '')) ? 'present' : 'unknown';
+  }
+  if (!a.ran) return 'unknown';
+  if (/denied|privilege/i.test(said)) return 'refused';
+  if (/cannot find|does not exist|no such|not found/i.test(said)) return 'absent';
+  return 'unknown';
 }
 
 
@@ -799,12 +865,21 @@ async function checkReach() {
             'moment NetBIOS is not available either.',
             'On this PC, in a Command Prompt as Administrator:',
             '    ipconfig /registerdns',
-            'then run this again. If it still does not appear, the card has',
+            'THEN WAIT. That command only ASKS - Windows itself says any',
+            'error turns up in the Event Viewer in 15 minutes - so running',
+            'this check straight afterwards proves nothing. Give it a few',
+            'minutes and run it again.',
+            'If it still does not appear, one of two things. The card has',
             '"Register this connection\u2019s addresses in DNS" turned off:',
             '    Network Connections > the card > Properties > IPv4 >',
             '    Advanced > DNS > tick it, then ipconfig /registerdns',
-            'Failing that, ask IT for an A record for ' + bare.toLowerCase() +
-            ' at ' + (mine[0] || 'this machine') + '.']);
+            'Or the ' + dom + ' zone does not accept updates from PCs at',
+            'all, which is common and is not something this machine can',
+            'change. Either way the end of it is the same ask to IT:',
+            '    an A record for ' + bare.toLowerCase() + ' at ' +
+              (mine[0] || 'this machine'),
+            'one record, set once, and the link already in circulation',
+            'then works at every plant with nobody changing a bookmark.']);
     } else if (verdict === 'none' && WINDOWS) {
       skip('this PC is not on a Windows domain, so there is no DNS name');
       skip('for it at all and the short name is NetBIOS only - which is');
@@ -838,17 +913,46 @@ async function checkReach() {
       ok('  the number is lent and will change - the name above will ' +
          'follow it');
     } else if (lent.length) {
-      stop('THE ADDRESS ABOVE IS LENT BY THE ROUTER, so the link people ' +
-           'bookmark will break',
+      /*
+        A WARN AND NOT A STOP, AND THE DIFFERENCE MATTERS.
+
+        This said THE LINK PEOPLE BOOKMARK WILL BREAK. The link people
+        here have bookmarked is a NAME, and a name is looked up again on
+        every single visit - so the router handing this PC a different
+        number does not break it. What a changing number breaks is a
+        bookmark of the NUMBER, which is why the number is not the thing
+        to hand out, and that is worth saying plainly rather than
+        shouting about a link that is fine.
+
+        A STOP on this list means the system does not work. Calling
+        something a STOP when the thing it names is still working is how
+        a list like this stops being read - and it was crowding out the
+        one real STOP underneath it.
+      */
+      const several = lan.length > 1;
+      warn('the number above is lent by the router and will change - hand ' +
+           'out the name, not the number',
            ['DHCP is on for ' + lent.map(function (n) { return n.card; })
               .join(' and ') + '. The router may hand this PC a different',
-            'number after a reboot, and every bookmark then points at ' +
-              'another machine. It has already changed more than once.',
-            'The full name above is the fix and costs nothing - see the',
-            'entry about it. Failing that, ask IT for ONE of these:',
-            '    a DHCP reservation for ' + lent[0].address + ' on ' +
-              require('os').hostname(),
-            '    or a DNS name, e.g. tvl-eas, pointing at ' + lent[0].address]);
+            'number after a reboot. It has already changed more than once.',
+            'THE LINK IN CIRCULATION IS NOT AFFECTED. It is a name, and a',
+            'name is looked up fresh on every visit, so it follows this',
+            'machine to whatever number the router gives it. Only a',
+            'bookmark of the number breaks - which is the reason to send',
+            'people the first link above and never this one.']
+             .concat(several
+               ? ['AND THIS MACHINE HAS ' + lan.length + ' NETWORK CARDS - ' +
+                    lan.map(function (n) { return n.card; }).join(', ') + ' -',
+                  'each with its own number from the router, so the number',
+                  'also changes when the cable goes in or comes out. A',
+                  'reservation would have to be asked for on each card. The',
+                  'name covers all of them for nothing.']
+               : [])
+             .concat(['To pin it anyway, ask IT for ONE of these:',
+                      '    a DHCP reservation for ' + lent[0].address +
+                        ' on ' + require('os').hostname(),
+                      '    or a DNS name, e.g. tvl-eas, pointing at ' +
+                        lent[0].address]));
     }
     if (!lent.length && !fixed.length) {
       skip('whether that address is fixed or lent: Windows did not say');
@@ -1244,8 +1348,40 @@ function checkStaysUp() {
           '    powercfg /change monitor-timeout-ac 10']);
   }
 
-  const task = sh('schtasks', ['/query', '/tn', 'TVL-EAS']);
-  if (/TVL-EAS/.test(task)) {
+  /*
+    IS THE BOOT TASK THERE - AND IF NOT, IS IT ABSENT OR WAS I REFUSED?
+
+    schtasks exits 1 for both, and the only thing that separates them is
+    the line it writes to stderr. Reading just the exit code made this
+    print "no boot task" at a machine whose task had started the server
+    a minute before, and send its owner off to install a second one.
+
+    A window that is not Administrator may be told it cannot look, so
+    the two answers are both ordinary here: deploy-check is run from the
+    VS Code terminal and restart-eas from an elevated one.
+  */
+  const asked = run('schtasks', ['/query', '/tn', 'TVL-EAS']);
+  const task = asked.out;
+  const said = String(asked.err || '') + String(asked.out || '');
+  const verdict = bootTaskVerdict(asked);
+
+  if (verdict === 'refused') {
+    warn('THIS WINDOW MAY NOT ASK WHETHER THE BOOT TASK EXISTS',
+         ['schtasks answered "' + said.trim().split('\n')[0] + '".',
+          'That is this window, not the task - a task that runs as SYSTEM',
+          'is not always readable from an ordinary one. Run this again in',
+          'a PowerShell opened as Administrator and it will say whether',
+          'the task is there. Do NOT run run-on-boot --install on the',
+          'strength of this line: if the task does exist you end up with',
+          'two of them, fighting over port 3000.']);
+  } else if (verdict === 'unknown') {
+    warn('COULD NOT ASK WHETHER THE BOOT TASK EXISTS',
+         ['schtasks ' + (asked.ran ? 'exited ' + asked.code : 'would not run') +
+          (said.trim() ? ': ' + said.trim().split('\n')[0] : '') + '.',
+          'So this says nothing either way, and nothing here should be',
+          'acted on. Run it by hand to see:',
+          '    schtasks /query /tn "TVL-EAS"']);
+  } else if (verdict === 'present') {
     ok('the TVL-EAS task exists, so this starts with Windows');
     if (/Disabled/i.test(task)) {
       stop('...but the TVL-EAS task is DISABLED',
@@ -1288,7 +1424,7 @@ function checkStaysUp() {
               '    node run-on-boot.js --install']);
       }
     }
-  } else {
+  } else if (verdict === 'absent') {
     warn('no boot task, so this runs only while a terminal is open',
          ['Close the terminal, log out or reboot and the system is gone,',
           'with no sign of why. To set it up:',
@@ -1409,7 +1545,9 @@ async function main() {
 
 
 module.exports = { linkToGive: linkToGive, linksFor: linksFor,
-                   dnsAddresses: dnsAddresses };
+                   dnsAddresses: dnsAddresses,
+                   bootTaskVerdict: bootTaskVerdict,
+                   run: run, sh: sh };
 
 /*
   RUN ONLY WHEN RUN. deploy-test requires this file to drive linkToGive

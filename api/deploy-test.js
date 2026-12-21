@@ -1883,6 +1883,191 @@ async function main() {
           path.join(__dirname, 'deploy-check.js'), 'utf8')
           .replace(/\/\*[\s\S]*?\*\//g, ' ')));
 
+
+  // =======================================================================
+  console.log('');
+  console.log('  A command that was refused is not a command that found nothing');
+  // =======================================================================
+  /*
+    THE BUG THIS IS HERE FOR.
+
+    deploy-check printed "no boot task, so this runs only while a
+    terminal is open" on a machine where restart-eas.cmd had said, in
+    the same folder a minute earlier, "Administrator, and the task is
+    installed". Both ran the same schtasks query.
+
+    The cause was one line: sh() returned '' for every kind of failure,
+    so a REFUSED query and an EMPTY one were the same value. schtasks
+    exits 1 whether the task is absent or the window may not look at it,
+    and the sentence saying which goes to stderr - which sh() threw
+    away along with the exit code.
+
+    The damage is not the wrong sentence. It is the instruction under
+    it: install the boot task. Do that where one already exists and two
+    copies of the server fight over port 3000.
+  */
+  const okRan = dc.run('node', ['-e', 'process.stdout.write("yes")']);
+  check('A COMMAND THAT WORKED COMES BACK WITH ITS OUTPUT',
+        okRan.ran === true && okRan.code === 0 && okRan.out === 'yes',
+        JSON.stringify({ ran: okRan.ran, code: okRan.code, out: okRan.out }));
+
+  const failed = dc.run('node',
+    ['-e', 'process.stderr.write("Access is denied."); process.exit(1)']);
+  check('AND ONE THAT REFUSED KEEPS ITS EXIT CODE AND ITS REASON',
+        failed.ran === true && failed.code === 1 &&
+        /Access is denied/.test(failed.err),
+        JSON.stringify({ ran: failed.ran, code: failed.code,
+                         err: failed.err }));
+
+  const gone2 = dc.run('definitely-no-such-command-9f3a1', []);
+  check('  and one that could not run at all says so, rather than exit 1',
+        gone2.ran === false,
+        'ran ' + gone2.ran + ', why ' + (gone2.why || ''));
+
+  check('  sh() still answers with the text, or nothing - nine callers read it so',
+        dc.sh('node', ['-e', 'process.stdout.write("yes")']) === 'yes' &&
+        dc.sh('node', ['-e', 'process.stdout.write("half"); process.exit(1)']) === '',
+        'a half-written answer is not an answer');
+
+  /*
+    AND THE FOUR THINGS schtasks CAN MEAN. Driven with its real output,
+    because that is the only part a machine cannot be asked for here.
+  */
+  const verdicts = [
+    ['present', { ran: true, code: 0,
+                  out: 'Folder: \\\nTaskName  Next Run Time  Status\n' +
+                       'TVL-EAS   N/A            Running\n', err: '' }],
+    ['absent',  { ran: true, code: 1, out: '',
+                  err: 'ERROR: The system cannot find the file specified.\n' }],
+    ['refused', { ran: true, code: 1, out: '',
+                  err: 'ERROR: Access is denied.\n' }],
+    ['unknown', { ran: false, code: -1, out: '', err: '', why: 'ENOENT' }],
+    /*
+      AND exit 0 WITH NOTHING NAMING THE TASK. schtasks can answer
+      successfully and still not be about this task - a header in
+      another language, or the listing gone to stderr. Reading that as
+      'present' is the same mistake pointing the other way: it would
+      report a boot task on a machine that has none.
+    */
+    ['unknown', { ran: true, code: 0,
+                  out: 'INFO: There are no scheduled tasks.\n', err: '' }]
+  ];
+  const wrong = verdicts.filter(function (v) {
+    return dc.bootTaskVerdict(v[1]) !== v[0];
+  });
+  check('schtasks HAS FOUR ANSWERS AND THEY ARE TOLD APART',
+        wrong.length === 0,
+        wrong.length ? wrong.map(function (v) {
+          return 'read ' + v[0] + ' as ' + dc.bootTaskVerdict(v[1]);
+        }).join('; ') : 'present / absent / refused / unknown');
+
+  /*
+    REFUSED MUST NOT READ AS ABSENT - that is the whole bug, and the
+    line above would still pass if 'refused' were dropped and everything
+    unrecognised fell to 'absent'.
+  */
+  check('  and a refusal is never read as the task being missing',
+        dc.bootTaskVerdict({ ran: true, code: 1, out: '',
+                             err: 'ERROR: Access is denied.\n' }) !== 'absent',
+        'otherwise it tells you to install a second one');
+
+  /*
+    ONLY 'absent' MAY SAY THERE IS NO BOOT TASK. The verdict could be
+    computed correctly and then ignored, which is what the old code did
+    with the exit status.
+  */
+  const bootSrc = checkSrc.slice(checkSrc.indexOf('function checkStaysUp'))
+    .replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const sawTask = bootSrc.split('\n')
+    .filter(function (l) { return /no boot task/.test(l); });
+  /*
+    EACH ANSWER HAS ITS OWN NAMED BRANCH. Without this, dropping
+    'unknown' from the chain quietly sends it to the else - which is
+    the "no boot task" line again, and the whole bug back.
+  */
+  const named = ['present', 'absent', 'refused', 'unknown']
+    .filter(function (v) {
+      return new RegExp("verdict === '" + v + "'").test(bootSrc);
+    });
+  check('AND EVERY ANSWER schtasks CAN GIVE HAS ITS OWN BRANCH',
+        named.length === 4 && /bootTaskVerdict\(/.test(bootSrc),
+        named.length === 4 ? 'present / absent / refused / unknown'
+                           : 'only ' + named.join(', ') + ' are branched on');
+
+  /*
+    AND IT IS THE ABSENT ONE THAT SAYS SO. The chain can be complete and
+    still wired to the wrong arm, which is a mutation this file has to
+    be able to fail on.
+  */
+  const guard = bootSrc.lastIndexOf("verdict === 'absent'",
+                                    bootSrc.indexOf('no boot task'));
+  const between = guard === -1 ? 'x'
+    : bootSrc.slice(guard, bootSrc.indexOf('no boot task'));
+  check('AND ONLY THE ABSENT ANSWER SAYS THERE IS NO BOOT TASK',
+        sawTask.length === 1 && guard !== -1 &&
+        !/verdict ===/.test(between.slice("verdict === 'absent'".length)),
+        sawTask.length !== 1 ? sawTask.length + ' line(s) say it'
+          : guard === -1 ? 'said under some other answer'
+          : 'reached from the verdict, not the exit code');
+
+  /*
+    AND THE LENT ADDRESS IS NOT A STOP.
+
+    It said THE ADDRESS ABOVE IS LENT BY THE ROUTER, so the link people
+    bookmark will break. The link in circulation is a NAME, looked up
+    again on every visit, so a changing number does not break it - only
+    a bookmark of the number breaks, and the answer to that is to hand
+    out the name, which is what the list already leads with.
+
+    A STOP means the system does not work. One that names something
+    still working is how a list like this stops being read, and this one
+    was sitting above a stale backup, which is real.
+  */
+  /*
+    READ THE CODE, NOT THE PROSE ABOUT IT.
+
+    The first version of this looked for LENT BY THE ROUTER in capitals,
+    which is how the COMMENT above the block spells it - the call itself
+    says it in lower case. So the only line it ever found was a comment,
+    a comment contains no stop(, and the check passed however the call
+    was written. Putting the stop() back changed nothing.
+
+    Comments stripped, matched the way the code spells it, and it now
+    fails if the sentence is missing altogether - because that sentence
+    is the one telling him to hand out the name instead of the number.
+  */
+  const checkCode = checkSrc.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const lentStops = checkCode.split('\n')
+    .filter(function (l) { return /lent by the router/i.test(l); });
+  check('A LENT ADDRESS IS A WARNING, NOT A THING THAT STOPS THIS WORKING',
+        lentStops.length > 0 &&
+        lentStops.every(function (l) { return !/\bstop\(/.test(l); }),
+        !lentStops.length ? 'nothing says the number will change at all'
+          : lentStops.filter(function (l) { return /\bstop\(/.test(l); })
+              .map(function (l) { return l.trim().slice(0, 70); }).join(' | ')
+            || 'said as a warning, which is what it is');
+
+  /*
+    AND IT SAYS WHEN THERE IS MORE THAN ONE CARD.
+
+    This machine answers on wi-fi and on ethernet, each with its own
+    number from the router, so the number also changes when the cable
+    goes in or comes out - it changed between two runs an hour apart.
+    That is the strongest argument for the name over the number, and it
+    also makes "ask IT for a reservation" wrong as written: it would
+    have to be asked for on each card.
+  */
+  const lentAt = checkSrc.indexOf('lent by the router and will change');
+  const lentWarn = lentAt === -1 ? ''
+    : checkSrc.slice(Math.max(0, lentAt - 400), lentAt + 2000);
+  check('  and it says so when the number can change with the cable too',
+        /lan\.length > 1/.test(lentWarn) && /NETWORK CARDS/.test(lentWarn),
+        !lentWarn ? 'the warning is not there at all'
+          : /lan\.length > 1/.test(lentWarn) ? 'both cards named'
+          : 'one card assumed');
+
+
+
   /*
     =========================================================================
      THE SCANNER THE GUARDS ABOVE ARE BUILT ON
