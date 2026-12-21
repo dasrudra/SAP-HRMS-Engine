@@ -1,6 +1,6 @@
 {
- "at": "2026-12-21 03:15:33 UTC",
- "commit": "e7cb0e1 A solid indigo pill with a white label, measured as white on white",
+ "at": "2026-12-21 05:44:46 UTC",
+ "commit": "c2f6cd1 Wait for the preview answer, not for a fixed four seconds",
  "files": {
   "api/accounts-test.js": "005e428d34da5b7e",
   "api/accounts.js": "67674bb3003048f6",
@@ -17,9 +17,10 @@
   "api/content-test.js": "5950d818ea841092",
   "api/content.js": "2668713cdc969cac",
   "api/db.js": "78c8781bdfb596ac",
-  "api/deploy-check.js": "7b4ff4b59ca33a6d",
-  "api/deploy-test.js": "3e452170cda53813",
+  "api/deploy-check.js": "a83fa28710300df7",
+  "api/deploy-test.js": "3825aecd8ad5b4d4",
   "api/equivalence-test.js": "02584934e6018f61",
+  "api/firewall.js": "8bc20930c5f6af9c",
   "api/help-ui-test.js": "fb7fbd5594a3bd2a",
   "api/import-accounts.js": "2f1c61c9cacfe050",
   "api/import-byweekly.js": "0053a4897aea8d63",

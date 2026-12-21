@@ -1441,6 +1441,218 @@ async function main() {
           return appTables.indexOf(t) !== -1;
         }), appTables.length + ' known');
 
+  /*
+    =========================================================================
+     READING WHAT A FIREWALL RULE ADMITS
+    =========================================================================
+
+    Somebody at the other plant could not open the system, and the only
+    thing this machine could say about its own firewall was that a rule
+    with the right name existed. It does - and it can still be the thing
+    refusing them.
+
+    firewall.js answers the question instead, and it is text in, objects
+    out, precisely so it can be driven HERE by real netsh output rather
+    than by whatever this one machine is configured as on the day. None
+    of this runs netsh: it is Windows output pasted in, and the parser
+    is what is on trial.
+  */
+  const firewall = require('./firewall');
+
+  const GOOD_RULE = [
+    '',
+    'Rule Name:                            TVL-EAS',
+    '----------------------------------------------------------------------',
+    'Enabled:                              Yes',
+    'Direction:                            In',
+    'Profiles:                             Domain,Private,Public',
+    'Grouping:                             ',
+    'LocalIP:                              Any',
+    'RemoteIP:                             Any',
+    'Protocol:                             TCP',
+    'LocalPort:                            3000',
+    'RemotePort:                           Any',
+    'Edge traversal:                       No',
+    'InterfaceTypes:                       Any',
+    'Security:                             NotRequired',
+    'Rule source:                          Local Setting',
+    'Action:                               Allow',
+    '',
+    'Ok.',
+    ''
+  ].join('\r\n');
+
+  const swap = function (what, forThis) {
+    return GOOD_RULE.replace(what, forThis);
+  };
+
+  const good = firewall.readRules(GOOD_RULE);
+  check('A FIREWALL RULE IS READ FIELD BY FIELD, not just found by name',
+        good.length === 1 && good[0].enabled === 'Yes' &&
+        good[0].direction === 'In' && good[0].remoteip === 'Any' &&
+        good[0].localport === '3000' && good[0].action === 'Allow' &&
+        good[0].profiles === 'Domain,Private,Public',
+        JSON.stringify(good[0] || {}).slice(0, 150));
+  check('  and a label with a space in it is one label, not two',
+        (good[0] || {})['rule source'] === 'Local Setting' &&
+        (good[0] || {})['edge traversal'] === 'No',
+        JSON.stringify((good[0] || {})['rule source']));
+  check('  and a setting with nothing after it is not read as set',
+        Object.prototype.hasOwnProperty.call(good[0] || {}, 'grouping') === false,
+        JSON.stringify((good[0] || {}).grouping));
+  check('  and the rule is one that admits this port inbound',
+        firewall.servingRules(good, 3000).length === 1 &&
+        firewall.enabledRules(good, 3000).length === 1);
+  check('  and it admits any address, so another site is not shut out',
+        firewall.remoteScopes(firewall.enabledRules(good, 3000)).length === 0);
+
+  /*
+    LocalSubnet IS THE ONE THAT ACTUALLY HAPPENS.
+
+    It is what the Windows dialog offers first and it reads like the
+    careful choice. It admits this building and refuses every other
+    plant, and the refusal is indistinguishable from the server being
+    down - which is how it gets reported.
+  */
+  const subnet = firewall.readRules(
+    swap('RemoteIP:                             Any',
+         'RemoteIP:                             LocalSubnet'));
+  check('A RULE SCOPED TO LocalSubnet IS REPORTED, NOT PASSED OVER',
+        firewall.enabledRules(subnet, 3000).length === 1 &&
+        firewall.remoteScopes(firewall.enabledRules(subnet, 3000))
+          .join(',') === 'LocalSubnet',
+        JSON.stringify(firewall.remoteScopes(
+          firewall.enabledRules(subnet, 3000))));
+
+  /*
+    AND ONE PERMISSIVE RULE SETTLES IT. Windows OR-s the rules together,
+    so a narrow one beside an Any one shuts nobody out, and saying it
+    does would send somebody to widen a rule that is already wide.
+  */
+  const both = firewall.readRules(
+    swap('RemoteIP:                             Any',
+         'RemoteIP:                             LocalSubnet') + GOOD_RULE);
+  check('  but a narrow rule BESIDE an open one shuts nobody out',
+        firewall.enabledRules(both, 3000).length === 2 &&
+        firewall.remoteScopes(firewall.enabledRules(both, 3000)).length === 0,
+        firewall.enabledRules(both, 3000).length + ' rule(s) read');
+
+  check('A DISABLED RULE IS NOT MISTAKEN FOR A WORKING ONE',
+        firewall.enabledRules(firewall.readRules(
+          swap('Enabled:                              Yes',
+               'Enabled:                              No')), 3000).length === 0);
+  check('  nor an outbound one',
+        firewall.servingRules(firewall.readRules(
+          swap('Direction:                            In',
+               'Direction:                            Out')), 3000).length === 0);
+  check('  nor a Block rule with the right name',
+        firewall.servingRules(firewall.readRules(
+          swap('Action:                               Allow',
+               'Action:                               Block')), 3000).length === 0);
+  check('  nor one sitting on another port',
+        firewall.servingRules(firewall.readRules(
+          swap('LocalPort:                            3000',
+               'LocalPort:                            3001')), 3000).length === 0);
+  check('  and a range that covers the port does count',
+        firewall.servingRules(firewall.readRules(
+          swap('LocalPort:                            3000',
+               'LocalPort:                            2990-3010')),
+          3000).length === 1);
+  check('  and a list that names it does too',
+        firewall.servingRules(firewall.readRules(
+          swap('LocalPort:                            3000',
+               'LocalPort:                            80,443,3000')),
+          3000).length === 1);
+  check('  while 30000 is not 3000',
+        firewall.portIn('30000', 3000) === false &&
+        firewall.portIn('Any', 3000) === true &&
+        firewall.portIn('RPC', 3000) === false);
+
+  /*
+    A NON-ENGLISH WINDOWS SAYS ALL OF THIS IN OTHER WORDS.
+
+    Nothing may be claimed from a block that did not parse. Reporting
+    "admits any address" because a field was absent would put a green
+    line exactly where the cause is.
+  */
+  const german = [
+    'Regelname:                            TVL-EAS',
+    '----------------------------------------------------------------------',
+    'Aktiviert:                            Ja',
+    'Richtung:                             Eingehend',
+    'Profile:                              Domaene,Privat,Oeffentlich',
+    'Lokaler Port:                         3000',
+    'Aktion:                               Zulassen',
+    ''
+  ].join('\r\n');
+  check('A WINDOWS THAT SAYS ALL THIS IN ANOTHER LANGUAGE CLAIMS NOTHING',
+        firewall.readable(firewall.readRules(german)).length === 0 &&
+        firewall.readable(good).length === 1,
+        firewall.readable(firewall.readRules(german)).length + ' read');
+
+  /*
+    AND NEITHER DOES A BLOCK THAT WAS CUT OFF HALFWAY.
+
+    The German sample above proves the whole pipeline claims nothing,
+    but it proves it at the wrong layer: netsh says "Regelname" there,
+    so no block is started at all and the field check is never reached.
+    Taking that check out changed nothing and the suite still passed -
+    an assertion that was guarding a different line from the one it
+    named.
+
+    This is the input it is actually for: English, a block genuinely
+    started, and then the output stops. It happens - sh() kills netsh
+    after fifteen seconds and keeps whatever had been written. A
+    half-read rule must not be reported as a rule that admits nothing,
+    because "no rule admits this port" sends somebody to rewrite a rule
+    that was fine.
+  */
+  const cutOff = [
+    'Rule Name:                            TVL-EAS',
+    '----------------------------------------------------------------------',
+    'Enabled:                              Yes',
+    ''
+  ].join('\r\n');
+  check('  and neither does a rule whose output was cut off halfway',
+        firewall.readRules(cutOff).length === 1 &&
+        firewall.readable(firewall.readRules(cutOff)).length === 0,
+        firewall.readRules(cutOff).length + ' block(s), ' +
+        firewall.readable(firewall.readRules(cutOff)).length + ' readable');
+
+  /*
+    AND WHETHER THE RULE IS IN FORCE ON THE CARD PEOPLE ARE TOLD TO USE.
+
+    Per card, not per machine: this is served over wi-fi, and it is the
+    wi-fi's classification that decides.
+  */
+  const cards = firewall.readProfiles(
+    'Ethernet=DomainAuthenticated\r\nWi-Fi=Public\r\n');
+  check('EACH NETWORK CARD\u2019S OWN PROFILE IS READ',
+        cards.length === 2 && cards[0].card === 'Ethernet' &&
+        cards[0].profile === 'Domain' && cards[1].card === 'Wi-Fi' &&
+        cards[1].profile === 'Public',
+        JSON.stringify(cards));
+  check('  and a rule covering all three covers both cards',
+        firewall.cardsNotCovered(good, cards).length === 0);
+  check('  but a rule naming only Private leaves the wi-fi uncovered',
+        firewall.cardsNotCovered(firewall.readRules(
+          swap('Profiles:                             Domain,Private,Public',
+               'Profiles:                             Private')), cards)
+          .map(function (c) { return c.card; }).join(',') === 'Ethernet,Wi-Fi',
+        JSON.stringify(firewall.cardsNotCovered(firewall.readRules(
+          swap('Profiles:                             Domain,Private,Public',
+               'Profiles:                             Private')), cards)));
+  check('  and a rule naming Any covers whatever Windows decides',
+        firewall.cardsNotCovered(firewall.readRules(
+          swap('Profiles:                             Domain,Private,Public',
+               'Profiles:                             Any')), cards).length === 0);
+
+  check('AND deploy-check ASKS firewall.js RATHER THAN GUESSING AGAIN',
+        /require\('\.\/firewall'\)/.test(
+          fs.readFileSync(path.join(__dirname, 'deploy-check.js'), 'utf8')) &&
+        /remoteScopes|cardsNotCovered/.test(
+          fs.readFileSync(path.join(__dirname, 'deploy-check.js'), 'utf8')));
+
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');
   console.log('');

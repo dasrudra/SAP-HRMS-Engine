@@ -43,6 +43,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
+const firewall = require('./firewall');
 const preview = require('./preview');
 const { execFileSync } = require('child_process');
 
@@ -685,6 +686,20 @@ async function checkReach() {
     skip('setting on this machine. ping is no use - it tests ICMP, which');
     skip('many company networks drop while routing this port fine');
     /*
+      AND THE THIRD ANSWER, WHICH IS NEITHER OF THE OTHER TWO.
+
+      Test-NetConnection goes straight out; a browser on a company PC
+      usually goes through a proxy, and a proxy asked for an address
+      inside the building answers with its own refusal page. So the port
+      opening while the browser does not is not a contradiction and not
+      this machine - it is one line in their proxy bypass list. Named
+      because otherwise it reads as the test disagreeing with the
+      screen, which sends everybody back to the server.
+    */
+    skip('TcpTestSucceeded True and the browser still failing is their');
+    skip('proxy, not this machine - their IT adds this address to the');
+    skip('proxy bypass list, or they open it in a browser set to direct');
+    /*
       AND WHERE EACH OF THEM STOPS WORKING.
 
       The name is resolved by NetBIOS, which does not cross between
@@ -740,10 +755,8 @@ async function checkReach() {
     skip('the Windows firewall: this is ' + process.platform);
   } else {
     const rule = sh('netsh', ['advfirewall', 'firewall', 'show', 'rule',
-                              'name=TVL-EAS']);
-    if (/TVL-EAS/.test(rule)) {
-      ok('a firewall rule named TVL-EAS exists');
-    } else {
+                              'name=TVL-EAS', 'verbose']);
+    if (!/TVL-EAS/.test(rule)) {
       warn('no firewall rule named TVL-EAS',
            ['Windows blocks incoming connections by default, so colleagues',
             'will get nothing while localhost on this machine works fine.',
@@ -753,7 +766,105 @@ async function checkReach() {
             'This cannot be verified from this machine - connecting to your',
             'own address does not go through the firewall. The real test is',
             'somebody else opening the address above.']);
+    } else {
+      ok('a firewall rule named TVL-EAS exists');
+      firewallReach(rule);
     }
+  }
+}
+
+
+/*
+  ===========================================================================
+   AND WHETHER THAT RULE REACHES ANOTHER SITE
+  ===========================================================================
+
+  Somebody at the other plant could not open the system. The address
+  worked in this building, the server was up, and this check said "a
+  firewall rule named TVL-EAS exists" - which was true and told nobody
+  anything.
+
+  firewall.js says what the rule ADMITS. The three ways it can exist and
+  still shut another site out, and why each one is invisible from here,
+  are written out at the top of that file.
+
+  NOTHING HERE PROVES THE OTHER END WILL WORK. The network between the
+  two sites cannot be seen from this machine: if the plants are not
+  routed to each other, or an access list on the link drops the port,
+  every line below is green and this machine is blameless. That is said
+  in the fix text rather than left to be inferred from a row of ticks.
+*/
+function firewallReach(text) {
+  const rules = firewall.readRules(text);
+
+  if (!firewall.readable(rules).length) {
+    skip('the rule\u2019s own settings could not be read on this Windows');
+    return;
+  }
+
+  const serving = firewall.servingRules(rules, PORT);
+  if (!serving.length) {
+    stop('the rule named TVL-EAS does not admit TCP ' + PORT + ' inbound',
+         ['It exists, but it is outbound, a Block rule, or on another',
+          'port - so it is doing nothing for anybody. Write it again, in',
+          'a Command Prompt opened as Administrator:',
+          '    netsh advfirewall firewall delete rule name="TVL-EAS"',
+          '    netsh advfirewall firewall add rule name="TVL-EAS"' +
+          ' dir=in action=allow protocol=TCP localport=' + PORT]);
+    return;
+  }
+
+  const live = firewall.enabledRules(rules, PORT);
+  if (!live.length) {
+    stop('the TVL-EAS rule is there but DISABLED, so nobody else gets in',
+         ['In a Command Prompt opened as Administrator:',
+          '    netsh advfirewall firewall set rule name="TVL-EAS"' +
+          ' new enable=yes']);
+    return;
+  }
+
+  const narrow = firewall.remoteScopes(live);
+  if (!narrow.length) {
+    ok('  and it admits TCP ' + PORT + ' from any address, so another ' +
+       'plant is not shut out by this machine');
+  } else {
+    stop('THE RULE ONLY ADMITS ' + narrow.join(', ') +
+         ', so another site can never reach this',
+         ['LocalSubnet means this building and nothing else. Everybody',
+          'here is served and every other plant is refused, which looks',
+          'exactly like the server being down.',
+          'In a Command Prompt opened as Administrator:',
+          '    netsh advfirewall firewall set rule name="TVL-EAS"' +
+          ' new remoteip=any']);
+  }
+
+  const cards = firewall.readProfiles(sh('powershell', ['-NoProfile', '-Command',
+    'Get-NetConnectionProfile | ForEach-Object ' +
+    '{ $_.InterfaceAlias + "=" + $_.NetworkCategory }']));
+
+  if (!cards.length) {
+    skip('which profile each network card is on could not be read');
+    return;
+  }
+
+  const outside = firewall.cardsNotCovered(live, cards);
+  if (!outside.length) {
+    ok('  and it is in force on ' +
+       cards.map(function (c) { return c.card + ' (' + c.profile + ')'; })
+         .join(', '));
+  } else {
+    stop('THE RULE IS NOT IN FORCE ON ' +
+         outside.map(function (c) {
+           return c.card + ', which Windows calls ' + c.profile;
+         }).join('; '),
+         ['The rule names ' +
+          live.map(function (r) { return r.profiles; }).join(', ') + '.',
+          'Windows applies a rule only on the profiles it names, and it',
+          'classifies each connection on its own - so this one is',
+          'switched off for the very card people are told to connect to.',
+          'In a Command Prompt opened as Administrator:',
+          '    netsh advfirewall firewall set rule name="TVL-EAS"' +
+          ' new profile=any']);
   }
 }
 
