@@ -190,34 +190,46 @@ function linkToGive(full, mine, inDns) {
 
 
 /*
-  AND THE THREE LINKS IN THE ORDER THEY SHOULD BE READ.
+  THE THREE WAYS TO NAME THIS MACHINE - AND THEY ARE ONE MACHINE.
 
-  The order IS the advice. This list used to print the number first,
-  under the words GIVE EVERYBODY, with the full name third under TRY
-  THIS FIRST - so the number was given out, and it stopped being this
-  machine two days later. Nobody misread anything; the list said that.
+  THE THING TO BE CLEAR ABOUT FIRST, because it is the question that
+  actually got asked: these are not three systems. There is one Node
+  process, one set of files in api\\public, and one PostgreSQL database.
+  A name is only how a browser finds its way to that process. Change a
+  page and every name shows the change at once, because there is
+  nothing to copy and nothing to keep in step.
+
+  THE SHORT NAME IS THE LINK. It is what has been circulated and what
+  everybody at this plant uses, and an earlier version of this file
+  told somebody to hand out something else after that had happened,
+  which is worse advice than printing nothing. A link already in
+  people's hands is a fact; the job here is to say whether it works
+  everywhere and what it costs to make it, not to replace it.
+
+  The other two are printed under it as the SAME machine, because they
+  are useful for exactly one thing: telling apart "this server is
+  down" from "that name did not resolve here". If the number opens and
+  the short name does not, nothing is wrong with the system.
 
   Pure, and exported, so the order can be asserted rather than looked
-  at. Returns [{ label, url, note }] with the one to circulate first.
+  at. Returns [{ label, url, note }] with the circulated link first.
 */
-function linksFor(verdict, full, cards, bare, port) {
-  const out = [];
-  const num = function (label, note) {
-    cards.forEach(function (n) {
-      out.push({ label: label, url: 'http://' + n.address + ':' + port,
-                 note: note ? n.card + note : n.card });
-    });
-  };
+function linksFor(verdict, full, cards, bare, port, page) {
+  const at = function (host) { return 'http://' + host + ':' + port + page; };
+  const out = [{ label: 'THE LINK', url: at(bare),
+                 note: 'the one in circulation' }];
 
-  if (verdict === 'name') {
-    out.push({ label: 'GIVE EVERYBODY', url: 'http://' + full + ':' + port,
-               note: '' });
-    num('if that will not open', ', and it will change');
-  } else {
-    num('GIVE EVERYBODY', '');
+  if (full) {
+    out.push({ label: 'same machine', url: at(full),
+               note: verdict === 'name'
+                 ? 'the long way round, for a site where the short one '
+                   + 'will not resolve'
+                 : 'not resolving yet - see below' });
   }
-  out.push({ label: 'this plant only', url: 'http://' + bare + ':' + port,
-             note: '' });
+  cards.forEach(function (n) {
+    out.push({ label: 'same machine', url: at(n.address),
+               note: n.card + ', lent by the router and it will change' });
+  });
   return out;
 }
 
@@ -717,16 +729,52 @@ async function checkReach() {
     const verdict = linkToGive(full, mine, inDns);
     const dnsRight = verdict === 'name';
 
-    linksFor(verdict, full, lan, bare, PORT).forEach(function (l) {
-      ok('  ' + (l.label + '          ').slice(0, 24) + l.url +
+    /*
+      THE PAGE, NOT THE BARE ADDRESS. http://<name>:3000 on its own
+      lands on KPI 1 - the root has redirected there since long before
+      the portal existed. The link people were given ends in
+      /portal.html, so that is what this prints, or the list here and
+      the link in everybody's bookmarks would not be the same thing.
+    */
+    const PAGE = '/portal.html';
+    linksFor(verdict, full, lan, bare, PORT, PAGE).forEach(function (l) {
+      ok('  ' + (l.label + '          ').slice(0, 17) + l.url +
          (l.note ? '   (' + l.note + ')' : ''));
     });
-    if (dnsRight) {
-      skip('that name is in the company\u2019s DNS and it already points');
-      skip('at this machine. DNS reaches other sites, which NetBIOS does');
-      skip('not, and Windows keeps it pointing here when the router');
-      skip('changes the number - so it is one link for every plant and');
-      skip('it does not go stale. Circulate this one and nothing else.');
+    skip('all of those are ONE server, one set of files, one database -');
+    skip('a name is only how a browser finds it. Change a page and every');
+    skip('one of them shows the change at once; there is nothing to copy');
+
+    /*
+      WHETHER THE SHORT NAME CAN WORK AT ANOTHER SITE.
+
+      It is not resolved by NetBIOS alone. A domain-joined PC takes a
+      single-label name, appends its own DNS suffix and asks DNS - so
+      TVL-EAS-0004 becomes tvl-eas-0004.<domain> on the asking machine
+      and is answered site-wide. That is why the short link works here
+      and it is what has to be true at the other plant too.
+
+      Two things have to hold, and only one of them is on this machine:
+
+        this end    DNS has to carry the right address for this PC.
+                    Checked below, because Windows does not always
+                    register it - on a card with that tick box off it
+                    does not, and then the name resolves nowhere.
+
+        their end   their PCs have to append the same suffix. That is
+                    their DHCP or group policy, one line, and once it
+                    is set the link already in circulation works at
+                    their site with nobody changing a bookmark.
+    */
+    if (verdict === 'name') {
+      ok('  DNS carries the right address for this machine, so the short ' +
+         'name can resolve anywhere the suffix is set');
+      skip('if the other plant still cannot open it, it is their end: the');
+      skip('short name needs ' + dom + ' in their DNS suffix search list');
+      skip('(DHCP option 015, or group policy), OR a GlobalNames entry for');
+      skip(bare.toLowerCase() + ' in the company DNS. Either is one line,');
+      skip('set once by IT, and then the circulated link works everywhere');
+      skip('meanwhile the second link above reaches the same page today');
     }
 
     if (verdict === 'stale') {
@@ -743,16 +791,25 @@ async function checkReach() {
             '    Network Connections > the card > Properties > IPv4 >',
             '    Advanced > DNS > tick it, then ipconfig /registerdns']);
     } else if (verdict === 'absent') {
-      warn('the full name ' + full + ' is not in DNS yet',
-           ['It is the one link that would work from every plant and',
-            'survive the router changing this number. On this PC:',
+      warn('DNS HAS NO ADDRESS FOR THIS MACHINE, so the short name can ' +
+           'only work in this building',
+           ['A PC at another site turns ' + bare + ' into ' + full + ' and',
+            'asks DNS. DNS has never heard of it, so the link fails there',
+            'however their network is set up - and it fails here the',
+            'moment NetBIOS is not available either.',
+            'On this PC, in a Command Prompt as Administrator:',
             '    ipconfig /registerdns',
-            'then run this again. If it still does not appear, ask IT to',
-            'add an A record for ' + bare.toLowerCase() + ' pointing at ' +
-            (mine[0] || 'this machine') + '.']);
+            'then run this again. If it still does not appear, the card has',
+            '"Register this connection\u2019s addresses in DNS" turned off:',
+            '    Network Connections > the card > Properties > IPv4 >',
+            '    Advanced > DNS > tick it, then ipconfig /registerdns',
+            'Failing that, ask IT for an A record for ' + bare.toLowerCase() +
+            ' at ' + (mine[0] || 'this machine') + '.']);
     } else if (verdict === 'none' && WINDOWS) {
-      skip('this PC is not on a Windows domain, so it has no full name');
-      skip('that other sites could resolve - hence the number above');
+      skip('this PC is not on a Windows domain, so there is no DNS name');
+      skip('for it at all and the short name is NetBIOS only - which is');
+      skip('this building. Another site needs the number, and the number');
+      skip('is lent. Joining the domain is what makes one link possible.');
     }
 
     /*
@@ -806,15 +863,18 @@ async function checkReach() {
       people copy an address out of.
     */
     skip('EVERYBODY HERE reaches this machine without anything being');
-    skip('routed - same building, same network. The other plant is a');
-    skip('different site, so their request has to cross between the two,');
-    skip('and that is the only difference between the two zones. It is');
-    skip('not a setting on this machine and not a fault in the system.');
-    skip('WHAT TO SEND THEM is the one link printed at the top of this');
-    skip('section, and nothing else. Then, in PowerShell at that site:');
+    skip('routed - same building, same network, and the short name is');
+    skip('answered locally. The other plant is a different site: their');
+    skip('request has to cross between the two AND the name has to');
+    skip('resolve at their end. That is the whole difference between the');
+    skip('two zones - not a setting here and not a fault in the system.');
+    skip('TO SEPARATE THE TWO, in PowerShell at that site, in this order:');
+    skip('    Resolve-DnsName ' + (full || bare));
     skip('    Test-NetConnection ' +
-         (dnsRight ? full : (lan[0] ? lan[0].address : 'this-machine')) +
-         ' -Port ' + PORT);
+         (lan[0] ? lan[0].address : 'this-machine') + ' -Port ' + PORT);
+    skip('the first failing and the second working is a NAME problem at');
+    skip('their end, which is the suffix line above and nothing to do');
+    skip('with this machine. Both failing is a routing job for IT.');
     /*
       AND NOT ping, WHICH ANSWERS A DIFFERENT QUESTION.
 

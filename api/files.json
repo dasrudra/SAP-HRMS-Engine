@@ -1,6 +1,6 @@
 {
- "at": "2026-12-21 06:46:38 UTC",
- "commit": "64bc764 Say what the firewall rule admits, not that it exists",
+ "at": "2026-12-21 07:12:13 UTC",
+ "commit": "2c861d3 The full name is the link, and the number is why Dhaka could not reach it",
  "files": {
   "api/accounts-test.js": "005e428d34da5b7e",
   "api/accounts.js": "67674bb3003048f6",
@@ -17,8 +17,8 @@
   "api/content-test.js": "5950d818ea841092",
   "api/content.js": "2668713cdc969cac",
   "api/db.js": "78c8781bdfb596ac",
-  "api/deploy-check.js": "f1d8eb58ab2ce271",
-  "api/deploy-test.js": "8b378ddb52849200",
+  "api/deploy-check.js": "3c91b78068a8b4ce",
+  "api/deploy-test.js": "430114bcd29bd271",
   "api/equivalence-test.js": "02584934e6018f61",
   "api/firewall.js": "8bc20930c5f6af9c",
   "api/help-ui-test.js": "fb7fbd5594a3bd2a",

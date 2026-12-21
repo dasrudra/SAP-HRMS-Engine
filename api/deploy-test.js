@@ -1793,9 +1793,25 @@ async function main() {
         dc.linkToGive('', ['10.203.148.216'], ['10.203.148.216']) === 'none');
 
   /*
-    THE ORDER, WHICH IS THE PART THAT WENT WRONG.
+    THE ORDER, WHICH IS THE PART THAT WENT WRONG - TWICE.
+
+    First it printed the lent NUMBER under the words GIVE EVERYBODY, so
+    the number was handed to the other plant and had moved to another
+    machine two days later.
+
+    Then it was corrected to lead with the full domain name - and that
+    was wrong in a different way. The short link had ALREADY been
+    circulated and everybody here was using it. Telling somebody to
+    hand out a second link after that is worse than printing nothing:
+    it reads as a second system, and the first question back was
+    whether changes to one would reach the other.
+
+    So the circulated link leads, always, whatever DNS says. The others
+    are printed under it as the SAME machine, which is the fact that
+    needed saying.
   */
-  const byName = dc.linksFor('name', FULL, CARDS, 'TVL-EAS-0004', 3000);
+  const PAGE = '/portal.html';
+  const byName = dc.linksFor('name', FULL, CARDS, 'TVL-EAS-0004', 3000, PAGE);
   /*
     READ DEFENSIVELY. A mutation that returned a shorter list ended the
     whole run on a TypeError instead of naming a finding - and a stack
@@ -1803,39 +1819,45 @@ async function main() {
     suite being broken.
   */
   const at = function (n) { return byName[n] || {}; };
-  check('THE ONE TO CIRCULATE IS PRINTED FIRST, AND IT IS THE NAME',
-        at(0).label === 'GIVE EVERYBODY' &&
-        at(0).url === 'http://' + FULL + ':3000',
+  check('THE CIRCULATED SHORT LINK LEADS, AND IT CARRIES THE PAGE',
+        at(0).label === 'THE LINK' &&
+        at(0).url === 'http://TVL-EAS-0004:3000/portal.html',
         JSON.stringify(at(0)));
-  check('  with the lent number demoted and marked as going to change',
-        at(1).url === 'http://10.203.148.216:3000' &&
-        at(1).label !== 'GIVE EVERYBODY' &&
-        /will change/.test(at(1).note || ''),
+  check('  and the full name is under it, marked as the same machine',
+        at(1).url === 'http://' + FULL + ':3000' + PAGE &&
+        at(1).label === 'same machine',
         JSON.stringify(at(1)));
-  check('  and the short name last, marked as this building only',
-        at(2).url === 'http://TVL-EAS-0004:3000' &&
-        /this plant/.test(at(2).label || ''),
+  check('  and the lent number last, marked as going to change',
+        at(2).url === 'http://10.203.148.216:3000' + PAGE &&
+        at(2).label === 'same machine' &&
+        /will change/.test(at(2).note || ''),
         JSON.stringify(at(2)));
-  check('  and nothing else is offered as the link to give out',
+  check('  and every one of them points at the same page',
+        byName.length === 3 && byName.every(function (l) {
+          return l.url.slice(-PAGE.length) === PAGE;
+        }), JSON.stringify(byName.map(function (l) { return l.url; })));
+  check('  and only one of them is called THE LINK',
         byName.filter(function (l) {
-          return l.label === 'GIVE EVERYBODY';
+          return l.label === 'THE LINK';
         }).length === 1, byName.length + ' link(s)');
 
   /*
-    AND WITHOUT A NAME IN DNS THE NUMBER LEADS, because it is then the
-    only one of the three that another site can resolve at all. Every
-    verdict but 'name' is that case.
+    AND WHATEVER DNS SAYS, THE CIRCULATED LINK STILL LEADS. That is the
+    whole correction: a verdict changes the NOTE beside the other
+    names, never which link is at the top.
   */
-  ['stale', 'absent', 'none'].forEach(function (v) {
+  ['name', 'stale', 'absent', 'none'].forEach(function (v) {
     const list = dc.linksFor(v, v === 'none' ? '' : FULL, CARDS,
-                             'TVL-EAS-0004', 3000);
+                             'TVL-EAS-0004', 3000, PAGE);
     const first = list[0] || {};
-    check('  with no usable name (' + v + ') the number leads instead',
-          first.label === 'GIVE EVERYBODY' &&
-          first.url === 'http://10.203.148.216:3000' &&
-          list.every(function (l) { return l.url.indexOf(FULL) === -1; }),
+    check('  with DNS ' + v + ', the circulated link is still first',
+          first.label === 'THE LINK' &&
+          first.url === 'http://TVL-EAS-0004:3000' + PAGE,
           JSON.stringify(first));
   });
+  check('  and with no domain at all the full name is not offered',
+        dc.linksFor('none', '', CARDS, 'TVL-EAS-0004', 3000, PAGE)
+          .every(function (l) { return l.url.indexOf(FULL) === -1; }));
 
   /*
     AND THE RESOLVER ASKS DNS, NOT WINDOWS.
