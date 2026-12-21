@@ -106,6 +106,69 @@ function get(url) {
 }
 
 
+/*
+  EVERY STRING LITERAL IN A PIECE OF JAVASCRIPT, WALKED ONCE.
+
+  This replaced a regex - /(['"`])(?:\\.|(?!\1)[\s\S])*\1/g - which
+  was correct on well-formed input and quadratic on everything else. A
+  quote that never closes, and a regex literal holding an apostrophe is
+  one, makes the engine scan to the end of the file and then start again
+  one character along. It was fine while these files were small. It went
+  past the knee the day deploy-test itself reached seventy kilobytes:
+  the suite stopped producing output and sat at a hundred per cent of
+  one core for ten minutes without finishing. Not a hang anybody would
+  recognise as a regex.
+
+  A state machine over the characters is linear and, as it happens,
+  more correct: it knows a comment from code, and it knows that a plain
+  quoted string cannot cross a newline - which is exactly the rule that
+  stops a regex literal from being read as the start of one.
+
+  Returns each literal WITH its quotes, as the old match did, so the
+  callers are unchanged.
+*/
+function stringsIn(src) {
+  const out = [];
+  const s = String(src);
+  let i = 0;
+
+  while (i < s.length) {
+    const c = s[i];
+
+    if (c === '/' && s[i + 1] === '/') {
+      while (i < s.length && s[i] !== '\n') i += 1;
+      continue;
+    }
+    if (c === '/' && s[i + 1] === '*') {
+      i += 2;
+      while (i < s.length && !(s[i] === '*' && s[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (c !== '"' && c !== "'" && c !== '`') { i += 1; continue; }
+
+    /*
+      A quote. Walk to its partner, and give up at a newline for the
+      two kinds that cannot hold one - that is what keeps /it's/ from
+      swallowing the rest of the file.
+    */
+    let j = i + 1;
+    let closed = false;
+    while (j < s.length) {
+      if (s[j] === '\\') { j += 2; continue; }
+      if (s[j] === c) { closed = true; break; }
+      if (s[j] === '\n' && c !== '`') break;
+      j += 1;
+    }
+    if (!closed) { i += 1; continue; }
+    out.push(s.slice(i, j + 1));
+    i = j + 1;
+  }
+
+  return out;
+}
+
+
 async function main() {
   console.log('');
   console.log('  deploy-test');
@@ -1105,40 +1168,49 @@ async function main() {
           : migrations.length + ' migration(s) from 21 on, all named');
 
   /*
-    THE ADDRESS PEOPLE ARE TOLD TO SHARE IS THE NUMBER, NOT THE NAME.
+    THE ADDRESS PEOPLE ARE TOLD TO SHARE IS DECIDED, NOT HARD-CODED.
 
-    This started as "a user from Dhaka cannot connect" and then "they
-    should use the same link as ours". Both have one cause: the Windows
-    machine name is resolved by NetBIOS, which does not cross between
-    sites. At another plant it reads DNS_PROBE_FINISHED_NXDOMAIN, which
-    looks for all the world like the server being down.
+    This started as "a user from Dhaka cannot connect", then "they
+    should use the same link as ours". The first answer here was: hand
+    out the NUMBER, because the short machine name is resolved by
+    NetBIOS and NetBIOS does not cross between sites.
 
-    deploy-check is the list people copy an address out of, so the one
-    marked to hand out has to be the number - the only one of the two
-    that does not need this network to resolve. The name is still
-    printed, for this building, and labelled as such.
+    That answer was half right and it cost a week. The number is lent
+    by the router. It changed three times while this was being built,
+    and the one given to the other plant on Monday was a different
+    machine by Wednesday - so "cannot reach it" was true, and had
+    nothing to do with sites, routing or firewalls.
 
-    Checked on the source and not by running it, because running it
-    needs the database up and this file deliberately holds no handle.
-    Comments are stripped first: the prose above explains exactly this,
-    and a check its own explanation can satisfy is a check about
-    spelling - which is how the migration list above passed while
-    being wrong.
+    There is a third name, and it is the one: tvl-eas-0004.<domain>, in
+    the company's DNS, which reaches other sites AND which Windows
+    re-points at this machine every time the number changes. So the
+    list is no longer a fixed order. linkToGive decides and linksFor
+    lays it out, both pure and both driven above with fixed inputs.
+
+    What is checked here is that deploy-check still ASKS them rather
+    than printing its own order again. Comments are stripped first: the
+    prose above names every one of these, and a check its own
+    explanation can satisfy is a check about spelling - which is how
+    the migration list above passed while being wrong.
   */
-  const giveOut = checkSrc.split('\n')
-    .filter(function (l) { return /GIVE EVERYBODY/.test(l); });
-  check('THE ADDRESS deploy-check SAYS TO HAND OUT IS THE NUMBER',
-        giveOut.length === 1 && /n\.address/.test(giveOut[0]) &&
-        !/hostname\(\)/.test(giveOut[0]),
-        giveOut.length ? giveOut[0].trim().slice(0, 120)
-                       : 'no line marked GIVE EVERYBODY');
-
-  const nameLine = checkSrc.split('\n')
-    .filter(function (l) { return /hostname\(\)/.test(l) && /ok\(/.test(l); });
-  check('  and the machine name is marked as this plant only',
-        nameLine.length === 1 && /this plant only/.test(nameLine[0]),
-        nameLine.length ? nameLine[0].trim().slice(0, 120)
-                        : 'the hostname is not printed at all');
+  /*
+    The label itself lives in linksFor, which is the point - so this
+    looks for a line that both NAMES it and PRINTS it, which is what
+    hard-coding the order looks like.
+  */
+  const printed = checkSrc.split('\n')
+    .filter(function (l) {
+      return /GIVE EVERYBODY/.test(l) && /\b(ok|warn|stop|skip)\(/.test(l);
+    });
+  check('deploy-check NO LONGER DECIDES THE ORDER FOR ITSELF',
+        printed.length === 0 && /linksFor\(/.test(checkSrc) &&
+        /linkToGive\(/.test(checkSrc),
+        printed.length ? printed[0].trim().slice(0, 120)
+                       : 'the order comes from linksFor');
+  check('  and the links it prints are the ones linksFor returned',
+        /linksFor\([^)]*\)\.forEach/.test(checkSrc),
+        /linksFor\([^)]*\)\.forEach/.test(checkSrc)
+          ? 'printed from the list' : 'built somewhere else');
 
 
   // =======================================================================
@@ -1425,7 +1497,7 @@ async function main() {
       const bare = fs.readFileSync(path.join(__dirname, f), 'utf8')
         .replace(/\/\*[\s\S]*?\*\//g, ' ')
         .replace(/^\s*\/\/.*$/gm, ' ');
-      const strings = bare.match(/(['"`])(?:\\.|(?!\1)[\s\S])*\1/g) || [];
+      const strings = stringsIn(bare);
       strings.forEach(function (lit) {
         const m = DDL.exec(lit.slice(1, -1));
         if (!m) return;
@@ -1652,6 +1724,213 @@ async function main() {
           fs.readFileSync(path.join(__dirname, 'deploy-check.js'), 'utf8')) &&
         /remoteScopes|cardsNotCovered/.test(
           fs.readFileSync(path.join(__dirname, 'deploy-check.js'), 'utf8')));
+
+  /*
+    =========================================================================
+     WHICH LINK GETS CIRCULATED
+    =========================================================================
+
+    The other plant could not open the system, and the cause was not a
+    firewall or a route. It was the link they were given: a number lent
+    by the router, which had been handed to a different machine two days
+    later. The list this machine prints said GIVE EVERYBODY above that
+    number and put the full domain name third, under TRY THIS FIRST.
+    Nobody misread it. It said that.
+
+    So the order IS the advice, and it is asserted rather than looked
+    at. Both halves are pure and exported for exactly this - and
+    requiring deploy-check must not start a twenty-check run against the
+    live database, which is the first thing checked here.
+  */
+  /*
+    Watched rather than taken on trust. Asking only whether the
+    functions are there passes perfectly well on a file that ALSO
+    starts a twenty-check run against the live database behind them -
+    I took the guard off to see, and it did, and nothing failed.
+
+    Listening for output was the next idea and it failed for the same
+    reason: deploy-check collects every line and prints at the end, so
+    a run that is still going has said nothing. What it HAS done by
+    then is touch the database - checkBasics is synchronous and
+    checkDatabase's first query is reached before the require returns.
+    So that is what is watched.
+  */
+  const dbMod = require('./db');
+  const realQuery = dbMod.query;
+  let asked = 0;
+  dbMod.query = function () {
+    asked += 1;
+    return realQuery.apply(dbMod, arguments);
+  };
+  let dc;
+  try {
+    dc = require('./deploy-check');
+  } finally {
+    dbMod.query = realQuery;
+  }
+  const CARDS = [{ address: '10.203.148.216', card: 'Wi-Fi' }];
+  const FULL = 'tvl-eas-0004.youngonectg.com';
+
+  check('REQUIRING deploy-check DOES NOT RUN IT',
+        asked === 0 &&
+        typeof dc.linkToGive === 'function' &&
+        typeof dc.linksFor === 'function' &&
+        typeof dc.dnsAddresses === 'function',
+        asked ? 'it ran ' + asked + ' quer(ies) against the database'
+              : Object.keys(dc).join(', '));
+
+  check('THE FULL NAME IS THE LINK WHEN DNS POINTS AT THIS MACHINE',
+        dc.linkToGive(FULL, ['10.203.148.216'], ['10.203.148.216']) === 'name');
+  check('  and a machine with two cards needs only one of them to match',
+        dc.linkToGive(FULL, ['10.203.148.216', '192.168.1.4'],
+                      ['192.168.1.4']) === 'name');
+  check('  but DNS pointing somewhere else is STALE, not good enough',
+        dc.linkToGive(FULL, ['10.203.148.216'], ['10.206.15.127']) === 'stale');
+  check('  and not in DNS at all is ABSENT',
+        dc.linkToGive(FULL, ['10.203.148.216'], null) === 'absent' &&
+        dc.linkToGive(FULL, ['10.203.148.216'], []) === 'absent');
+  check('  and no domain at all is NONE',
+        dc.linkToGive('', ['10.203.148.216'], ['10.203.148.216']) === 'none');
+
+  /*
+    THE ORDER, WHICH IS THE PART THAT WENT WRONG.
+  */
+  const byName = dc.linksFor('name', FULL, CARDS, 'TVL-EAS-0004', 3000);
+  /*
+    READ DEFENSIVELY. A mutation that returned a shorter list ended the
+    whole run on a TypeError instead of naming a finding - and a stack
+    trace where a sentence belongs is how a real break gets read as the
+    suite being broken.
+  */
+  const at = function (n) { return byName[n] || {}; };
+  check('THE ONE TO CIRCULATE IS PRINTED FIRST, AND IT IS THE NAME',
+        at(0).label === 'GIVE EVERYBODY' &&
+        at(0).url === 'http://' + FULL + ':3000',
+        JSON.stringify(at(0)));
+  check('  with the lent number demoted and marked as going to change',
+        at(1).url === 'http://10.203.148.216:3000' &&
+        at(1).label !== 'GIVE EVERYBODY' &&
+        /will change/.test(at(1).note || ''),
+        JSON.stringify(at(1)));
+  check('  and the short name last, marked as this building only',
+        at(2).url === 'http://TVL-EAS-0004:3000' &&
+        /this plant/.test(at(2).label || ''),
+        JSON.stringify(at(2)));
+  check('  and nothing else is offered as the link to give out',
+        byName.filter(function (l) {
+          return l.label === 'GIVE EVERYBODY';
+        }).length === 1, byName.length + ' link(s)');
+
+  /*
+    AND WITHOUT A NAME IN DNS THE NUMBER LEADS, because it is then the
+    only one of the three that another site can resolve at all. Every
+    verdict but 'name' is that case.
+  */
+  ['stale', 'absent', 'none'].forEach(function (v) {
+    const list = dc.linksFor(v, v === 'none' ? '' : FULL, CARDS,
+                             'TVL-EAS-0004', 3000);
+    const first = list[0] || {};
+    check('  with no usable name (' + v + ') the number leads instead',
+          first.label === 'GIVE EVERYBODY' &&
+          first.url === 'http://10.203.148.216:3000' &&
+          list.every(function (l) { return l.url.indexOf(FULL) === -1; }),
+          JSON.stringify(first));
+  });
+
+  /*
+    AND THE RESOLVER ASKS DNS, NOT WINDOWS.
+
+    dns.lookup answers from the local cache, the hosts file and NetBIOS -
+    none of which the other plant has, so a name that only Windows knows
+    would be reported as published and handed out. resolve4 asks the DNS
+    server, which is what a machine at the other site asks.
+
+    Driven as far as it can be without a network: a name reserved by
+    RFC 2606 to never resolve must come back null rather than throw, and
+    the call itself is pinned by reading the source. A real lookup would
+    need a DNS server that answers for a name this test controls, which
+    this does not have.
+  */
+  const gone = await dc.dnsAddresses('no-such-host-tvl.invalid');
+  check('A NAME THAT CANNOT RESOLVE COMES BACK EMPTY, NOT THROWN',
+        gone === null, JSON.stringify(gone));
+  check('  and the resolver asks DNS rather than Windows',
+        /resolve4/.test(fs.readFileSync(
+          path.join(__dirname, 'deploy-check.js'), 'utf8')) &&
+        !/dns\.lookup|\.lookup\(/.test(fs.readFileSync(
+          path.join(__dirname, 'deploy-check.js'), 'utf8')
+          .replace(/\/\*[\s\S]*?\*\//g, ' ')));
+
+  /*
+    =========================================================================
+     THE SCANNER THE GUARDS ABOVE ARE BUILT ON
+    =========================================================================
+
+    Two checks in this file read every test file and look at its string
+    literals. They used to find them with a regex, and the regex was
+    quadratic on anything it could not close: a quote with no partner
+    sends it to the end of the file and then back to start one
+    character along.
+
+    It was fine for months and then it was not. The day this file
+    passed seventy kilobytes the whole suite stopped producing output
+    and sat at a hundred per cent of one core. Nothing said "regex" -
+    it looked like a hang, and the first guess was a database lock.
+
+    So the scanner is a state machine now, and these are the cases
+    that matter. The last one is the one that bites: a regex literal
+    holding an apostrophe is a quote that never closes.
+  */
+  check('A STRING SCANNER THAT FINDS THE ORDINARY CASES',
+        JSON.stringify(stringsIn('a = \'one\'; b = "two";')) ===
+          JSON.stringify(["'one'", '"two"']),
+        JSON.stringify(stringsIn('a = \'one\'; b = "two";')));
+  check('  and a quote escaped inside one does not end it',
+        JSON.stringify(stringsIn("x = 'it\\'s here';")) ===
+          JSON.stringify(["'it\\'s here'"]),
+        JSON.stringify(stringsIn("x = 'it\\'s here';")));
+  check('  and a template literal may cross lines, which the others may not',
+        stringsIn('q = `SELECT 1\nFROM t`;').length === 1 &&
+        stringsIn('q = `SELECT 1\nFROM t`;')[0].indexOf('\n') !== -1);
+  /*
+    TWO quotes in the comment, not one. With an apostrophe alone,
+    taking the comment skip away changes nothing - the lone quote
+    finds no partner and is discarded either way, so the check passed
+    with the skip removed. A closed pair is the only input that tells
+    "comments are skipped" from "comments happen not to parse".
+  */
+  check('  and a quote inside a comment is not a string',
+        stringsIn('/* he said "hi" */ x = 1;').length === 0 &&
+        stringsIn('// he said "hi"\nx = 1;').length === 0,
+        JSON.stringify(stringsIn('/* he said "hi" */ x = 1;')) + ' ' +
+        JSON.stringify(stringsIn('// he said "hi"\nx = 1;')));
+
+  /*
+    THE ONE THAT CAUSED IT. /DROP TABLE|it's/ is a lone apostrophe as
+    far as a quote-matcher is concerned, and the old regex read from
+    there to the end of the file as one enormous string - which both
+    hid every real literal after it and made the scan quadratic.
+  */
+  const withRegex = "const re = /won't/;\nconst sql = 'DROP TABLE team';\n";
+  check('A REGEX LITERAL HOLDING AN APOSTROPHE DOES NOT SWALLOW THE FILE',
+        stringsIn(withRegex).length === 1 &&
+        stringsIn(withRegex)[0] === "'DROP TABLE team'",
+        JSON.stringify(stringsIn(withRegex)));
+
+  /*
+    AND IT STAYS LINEAR, which is the property that actually broke.
+    Half a megabyte of unclosed quotes is the shape that took the old
+    one past ten minutes; anything under a second here is a scan that
+    walks the input once.
+  */
+  const nasty = ("const re = /won't/; const s = 'x';\n").repeat(12000);
+  const began = Date.now();
+  const found = stringsIn(nasty);
+  const took = Date.now() - began;
+  check('AND IT IS STILL LINEAR ON HALF A MEGABYTE OF THAT',
+        took < 1000 && found.length === 12000,
+        nasty.length + ' chars in ' + took + 'ms, ' + found.length +
+        ' string(s)');
 
   console.log('');
   console.log('  ' + pass + ' passed, ' + fail + ' failed');

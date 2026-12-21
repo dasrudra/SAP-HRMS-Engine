@@ -43,6 +43,7 @@ require('dotenv').config();
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
+const dns = require('dns');
 const firewall = require('./firewall');
 const preview = require('./preview');
 const { execFileSync } = require('child_process');
@@ -158,6 +159,96 @@ function dhcpByCard() {
   on those this is simply not available. Returns '' when there is no
   domain, when Windows will not say, or when this is not Windows.
 */
+/*
+  WHICH OF THE THREE NAMES IS THE LINK TO CIRCULATE.
+
+  Separated out and exported because getting it wrong does not look like
+  a bug: it looks like a confident line of output telling somebody to
+  send the other plant an address that stops being this machine on
+  Wednesday. That is what happened, so it is driven in deploy-test with
+  fixed inputs rather than by whatever this machine resolves to today.
+
+    'name'      the full name is in DNS AND points at this machine. It
+                reaches other sites and Windows keeps it pointing here
+                when the router changes the number. The link.
+    'stale'     it is in DNS and points SOMEWHERE ELSE. The worst shape:
+                the number still works, so the system looks fine from
+                here while the name opens another machine.
+    'absent'    there is a full name but DNS has never heard of it.
+    'none'      this PC has no full name at all.
+
+  A machine with two cards is the ordinary case and only one of them
+  need match: DNS carries one address, the request arrives on whichever
+  card it arrives on, and the server answers on all of them.
+*/
+function linkToGive(full, mine, inDns) {
+  if (!full) return 'none';
+  if (!inDns || !inDns.length) return 'absent';
+  return inDns.some(function (ip) { return mine.indexOf(ip) !== -1; })
+    ? 'name' : 'stale';
+}
+
+
+/*
+  AND THE THREE LINKS IN THE ORDER THEY SHOULD BE READ.
+
+  The order IS the advice. This list used to print the number first,
+  under the words GIVE EVERYBODY, with the full name third under TRY
+  THIS FIRST - so the number was given out, and it stopped being this
+  machine two days later. Nobody misread anything; the list said that.
+
+  Pure, and exported, so the order can be asserted rather than looked
+  at. Returns [{ label, url, note }] with the one to circulate first.
+*/
+function linksFor(verdict, full, cards, bare, port) {
+  const out = [];
+  const num = function (label, note) {
+    cards.forEach(function (n) {
+      out.push({ label: label, url: 'http://' + n.address + ':' + port,
+                 note: note ? n.card + note : n.card });
+    });
+  };
+
+  if (verdict === 'name') {
+    out.push({ label: 'GIVE EVERYBODY', url: 'http://' + full + ':' + port,
+               note: '' });
+    num('if that will not open', ', and it will change');
+  } else {
+    num('GIVE EVERYBODY', '');
+  }
+  out.push({ label: 'this plant only', url: 'http://' + bare + ':' + port,
+             note: '' });
+  return out;
+}
+
+
+/*
+  WHAT DNS ANSWERS FOR A NAME, FROM THIS MACHINE.
+
+  resolve4 and not lookup: lookup asks Windows, which answers from its
+  own cache, from the hosts file, and from NetBIOS - none of which the
+  other plant has. resolve4 asks the DNS SERVER, which is what a machine
+  at the other site would ask, so it is the answer worth reporting.
+
+  Two seconds and then nothing. This runs beside twenty other checks and
+  a DNS server that is not answering must not hold the whole report up;
+  the caller treats a null as "not in DNS", which is what it looks like
+  from everywhere else too.
+
+  Returns an array of addresses, or null if the name is not there or DNS
+  did not answer in time.
+*/
+async function dnsAddresses(name) {
+  const resolver = new dns.promises.Resolver({ timeout: 2000, tries: 1 });
+  try {
+    const found = await resolver.resolve4(String(name));
+    return (found && found.length) ? found : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+
 function domainSuffix() {
   if (!WINDOWS) return '';
 
@@ -580,51 +671,86 @@ async function checkReach() {
   } else {
     ok('answers on every network card');
     /*
-      THE MACHINE NAME FIRST, AND NOT AS A NICETY.
+      ONE LINK FOR EVERY SITE, which is what was actually asked for.
 
-      These addresses come from DHCP. The office router hands this PC
-      192.168.x.y today and is free to hand it a different one after a
-      reboot or a weekend, at which point every bookmark a colleague saved
-      points at somebody else's machine - or at nothing, which is the
-      better of the two outcomes.
+      There are three ways to name this machine and only one of them is
+      the link to circulate:
 
-      The Windows machine name does not change, and Windows machines on
-      the same network resolve each other's names without any DNS being
-      set up. So the name is the address to circulate and the number is
-      the fallback for anything that cannot resolve it.
-    */
-    /*
-      ONE LINK FOR EVERY SITE, which is what was actually asked for:
-      Dhaka should not be given a different address from this plant.
+        the number        10.203.x.y - resolves nowhere, so it needs no
+                          DNS at all, and that is its only virtue. It is
+                          LENT BY THE ROUTER. It has already changed
+                          three times while this was being built, and
+                          the one handed to the other plant on Monday
+                          was pointing at a different machine by
+                          Wednesday. That is the whole of "they cannot
+                          reach it": the address was not this machine
+                          any more.
 
-      The number is that link, because it is the only one of the two
-      that does not depend on being on this network to resolve. The
-      name is printed after it, for this building, and marked as such.
+        the short name    TVL-EAS-0004 - resolved by NetBIOS, which does
+                          not cross between sites. Perfect in this
+                          building, DNS_PROBE_FINISHED_NXDOMAIN at the
+                          other plant, and it reads as the server being
+                          down.
+
+        the full name     tvl-eas-0004.<domain> - in the company's DNS,
+                          which IS site-wide, and which Windows updates
+                          itself every time the router hands this PC a
+                          different number. It is the only one of the
+                          three that survives both problems at once.
+
+      So where the full name exists AND DNS has the right address for
+      it, it is the link, and the number is demoted to a fallback. Where
+      it does not, the number leads and the reason is printed.
+
+      Checked rather than assumed, because the one way this goes wrong
+      is silent: Windows registers its address in DNS when it joins a
+      network, and on a card where that is turned off it does not. The
+      name then resolves to whatever it had last time, which is the same
+      failure as the lent number, wearing a name that looks permanent.
     */
     const dhcp = dhcpByCard();
-    lan.forEach(function (n) {
-      ok('  GIVE EVERYBODY      http://' + n.address + ':' + PORT +
-         '   (' + n.card + ')');
-    });
-    ok('  this plant only     http://' + require('os').hostname() + ':' + PORT);
-
-    /*
-      AND THE ONE THAT MIGHT MAKE ALL OF THIS UNNECESSARY.
-
-      Printed above the DHCP warning deliberately: where a domain name
-      exists it is the better link than the number, because the domain's
-      DNS follows the machine when its address changes, which is exactly
-      what the warning below is about.
-    */
+    const bare = require('os').hostname();
     const dom = domainSuffix();
-    if (dom) {
-      ok('  TRY THIS FIRST     http://' +
-         require('os').hostname().toLowerCase() + '.' + dom + ':' + PORT);
-      skip('that full name is in the domain\u2019s DNS, which unlike');
-      skip('NetBIOS does reach other sites - if it opens at the other');
-      skip('plant, that is the one link for everybody and nothing');
-      skip('needs setting up');
-    } else if (WINDOWS) {
+    const full = dom ? bare.toLowerCase() + '.' + dom : '';
+    const mine = lan.map(function (n) { return n.address; });
+    const inDns = full ? await dnsAddresses(full) : null;
+    const verdict = linkToGive(full, mine, inDns);
+    const dnsRight = verdict === 'name';
+
+    linksFor(verdict, full, lan, bare, PORT).forEach(function (l) {
+      ok('  ' + (l.label + '          ').slice(0, 24) + l.url +
+         (l.note ? '   (' + l.note + ')' : ''));
+    });
+    if (dnsRight) {
+      skip('that name is in the company\u2019s DNS and it already points');
+      skip('at this machine. DNS reaches other sites, which NetBIOS does');
+      skip('not, and Windows keeps it pointing here when the router');
+      skip('changes the number - so it is one link for every plant and');
+      skip('it does not go stale. Circulate this one and nothing else.');
+    }
+
+    if (verdict === 'stale') {
+      stop('DNS HAS THE WRONG ADDRESS FOR ' + full + ': it says ' +
+           inDns.join(', ') + ' and this machine is ' + mine.join(', '),
+           ['So the full name opens somebody else\u2019s machine, or',
+            'nothing, while the number still works - which is the most',
+            'confusing shape this can take.',
+            'Windows did not register its new address, which is a tick box',
+            'per network card. On this PC:',
+            '    ipconfig /registerdns',
+            'then run this again. If it is still wrong, the card has',
+            '"Register this connection\u2019s addresses in DNS" turned off:',
+            '    Network Connections > the card > Properties > IPv4 >',
+            '    Advanced > DNS > tick it, then ipconfig /registerdns']);
+    } else if (verdict === 'absent') {
+      warn('the full name ' + full + ' is not in DNS yet',
+           ['It is the one link that would work from every plant and',
+            'survive the router changing this number. On this PC:',
+            '    ipconfig /registerdns',
+            'then run this again. If it still does not appear, ask IT to',
+            'add an A record for ' + bare.toLowerCase() + ' pointing at ' +
+            (mine[0] || 'this machine') + '.']);
+    } else if (verdict === 'none' && WINDOWS) {
       skip('this PC is not on a Windows domain, so it has no full name');
       skip('that other sites could resolve - hence the number above');
     }
@@ -632,9 +758,17 @@ async function checkReach() {
     /*
       AND WHETHER THAT LINK WILL STILL BE RIGHT NEXT WEEK.
 
-      Said as a STOP and not a note, because a lent address that
-      everybody has bookmarked is a failure that arrives later, without
-      a cause anybody can see, and lands as "the system is down".
+      A lent address that everybody has bookmarked is a failure that
+      arrives later, with no cause anybody can see, and lands as "the
+      system is down". It has already happened here: the number given to
+      the other plant on Monday was somebody else's by Wednesday.
+
+      BUT IT IS ONLY A STOP WHILE THE NUMBER IS THE LINK. Once the full
+      name is in DNS and pointing here, Windows moves that record itself
+      every time the router changes the number, and a bookmark on the
+      name simply follows. Still worth a reservation one day; not worth
+      raising a ticket over, and certainly not worth a STOP on a list
+      where two other things genuinely are.
     */
     const lent = lan.filter(function (n) { return dhcp[n.card] === true; });
     const fixed = lan.filter(function (n) { return dhcp[n.card] === false; });
@@ -643,14 +777,18 @@ async function checkReach() {
       ok('  ' + fixed[0].address + ' is set on this machine, so it stays ' +
          'this machine\u2019s');
     }
-    if (lent.length) {
+    if (lent.length && dnsRight) {
+      ok('  the number is lent and will change - the name above will ' +
+         'follow it');
+    } else if (lent.length) {
       stop('THE ADDRESS ABOVE IS LENT BY THE ROUTER, so the link people ' +
            'bookmark will break',
            ['DHCP is on for ' + lent.map(function (n) { return n.card; })
               .join(' and ') + '. The router may hand this PC a different',
             'number after a reboot, and every bookmark then points at ' +
-              'another machine.',
-            'Ask IT for ONE of these, and nothing on this PC has to change:',
+              'another machine. It has already changed more than once.',
+            'The full name above is the fix and costs nothing - see the',
+            'entry about it. Failing that, ask IT for ONE of these:',
             '    a DHCP reservation for ' + lent[0].address + ' on ' +
               require('os').hostname(),
             '    or a DNS name, e.g. tvl-eas, pointing at ' + lent[0].address]);
@@ -667,13 +805,16 @@ async function checkReach() {
       and the same answer, and it is said here because this is the list
       people copy an address out of.
     */
-    skip('the NAME is resolved by NetBIOS, which does not cross between');
-    skip('sites - at another plant it reads DNS_PROBE_FINISHED_NXDOMAIN,');
-    skip('which looks like this server is down while it is answering fine');
-    skip('the NUMBER is the same link everywhere, IF the two sites are');
-    skip('routed to each other. In PowerShell at the OTHER site:');
+    skip('EVERYBODY HERE reaches this machine without anything being');
+    skip('routed - same building, same network. The other plant is a');
+    skip('different site, so their request has to cross between the two,');
+    skip('and that is the only difference between the two zones. It is');
+    skip('not a setting on this machine and not a fault in the system.');
+    skip('WHAT TO SEND THEM is the one link printed at the top of this');
+    skip('section, and nothing else. Then, in PowerShell at that site:');
     skip('    Test-NetConnection ' +
-         (lan[0] ? lan[0].address : 'this-machine') + ' -Port ' + PORT);
+         (dnsRight ? full : (lan[0] ? lan[0].address : 'this-machine')) +
+         ' -Port ' + PORT);
     /*
       AND NOT ping, WHICH ANSWERS A DIFFERENT QUESTION.
 
@@ -699,6 +840,9 @@ async function checkReach() {
     skip('TcpTestSucceeded True and the browser still failing is their');
     skip('proxy, not this machine - their IT adds this address to the');
     skip('proxy bypass list, or they open it in a browser set to direct');
+    skip('and if it says the name could not be resolved, their site\u2019s');
+    skip('DNS does not carry this record - ask IT to publish it there,');
+    skip('which is one record and not a network change');
     /*
       AND WHERE EACH OF THEM STOPS WORKING.
 
@@ -1204,6 +1348,15 @@ async function main() {
 }
 
 
+module.exports = { linkToGive: linkToGive, linksFor: linksFor,
+                   dnsAddresses: dnsAddresses };
+
+/*
+  RUN ONLY WHEN RUN. deploy-test requires this file to drive linkToGive
+  with fixed inputs, and requiring a file must never start a twenty-check
+  run against the live database.
+*/
+if (require.main === module) {
 main().catch(async function (err) {
   console.error('');
   console.error('  deploy-check itself failed: ' + err.message);
@@ -1212,3 +1365,4 @@ main().catch(async function (err) {
   try { await db.pool.end(); } catch (e) { /* best effort */ }
   process.exit(1);
 });
+}
