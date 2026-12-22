@@ -4280,13 +4280,13 @@ async function main() {
     wrong half to upload any more, and leaving it there would mean
     switching tabs to upload the file that fills the tab you are on.
 
-    It is still off the third tab, which is a list of people.
+    It is still off the other two, which are lists of people.
   */
   const bookOn = async function (sheet) {
     await p.evaluate(function (which) {
       document.getElementById(which).click();
-    }, sheet === 'task' ? 'objTabTask'
-       : sheet === 'all' ? 'objTabAll' : 'objTabPlan');
+    }, { task: 'objTabTask', all: 'objTabAll',
+         overall: 'objTabOver' }[sheet] || 'objTabPlan');
     await p.waitForTimeout(700);
     return p.evaluate(function () {
       const el = document.getElementById('objBook');
@@ -4297,11 +4297,14 @@ async function main() {
   const onTask = await bookOn('task');
   const onPlan = await bookOn('plan');
   const onAll = await bookOn('all');
-  check('the workbook card is on both objective sheets, and not on Everyone',
+  const onOver = await bookOn('overall');
+  check('the workbook card is on both objective sheets, and not on the ' +
+        'two about people',
         onTask.there && onTask.hidden === false &&
-        onPlan.hidden === false && onAll.hidden === true,
+        onPlan.hidden === false && onAll.hidden === true &&
+        onOver.hidden === true,
         JSON.stringify({ uniqueRoles: onTask, smart: onPlan,
-                         everyone: onAll }));
+                         everyone: onAll, overall: onOver }));
 
   await bookOn('task');
   const bookShown = await p.evaluate(async function () {
@@ -5043,9 +5046,10 @@ async function main() {
                  hidden: t.hidden };
       });
   });
-  check('THERE IS A THIRD TAB, AND AN ADMIN CAN SEE IT',
-        objTabs.length === 3 && /Everyone/.test(objTabs[2].label) &&
-        objTabs[2].hidden === false,
+  check('AN ADMIN HAS FOUR TABS, AND THE LAST IS EVERYBODY\'S UNIQUE ROLES',
+        objTabs.length === 4 && /^Everyone \d/.test(objTabs[2].label) &&
+        /^Overall Unique Roles \d/.test(objTabs[3].label) &&
+        objTabs.every(function (t) { return t.hidden === false; }),
         JSON.stringify(objTabs));
 
   await p.evaluate(function () { window.__portalScreen.objShowSheet('all'); });
@@ -5577,33 +5581,618 @@ async function main() {
         ev && ev.chips === '', (ev && ev.chips || '').slice(0, 60));
 
   /*
-    ---- and none of it is offered to anybody else ----
+    ---------------------------------------------------------------------
+     OVERALL UNIQUE ROLES - everybody as a face, and one person's card
+    ---------------------------------------------------------------------
 
-    A list of who is behind on what is precisely what the Unique Roles
-    screen keeps private. The tab is not drawn AND the figures are not
-    sent: a page that is handed them and chooses not to draw them is one
-    devtools tab away from handing them over anyway, which is the fault
-    the leave ledger had.
+    Two people of this file's own, so that nothing here depends on who holds
+    what on the machine it is run on. The first has three roles, a photograph
+    and two things written; the second has one of the same roles and has
+    recorded nothing.
+
+    IN THE LAST MONTH THAT IS OVER, so there is a square marked on its day, a
+    late one and missed ones, whatever today is.
+  */
+  const engine = require('./objectives');
+  const OV_A = '20995421', OV_B = '20995422', OV_ID = OBJ_ID + '-O';
+  const OV_WORD = 'fixture-over';
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl' +
+                          'EQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+                          'base64');
+  const ovMonth = objSrv.periods.filter(function (x) {
+    return x < objSrv.current; }).pop() || objSrv.current;
+
+  const sweepOver = async function () {
+    const both = [[OV_A, OV_B]];
+    await db.query('DELETE FROM obj_log WHERE ref_id LIKE $1', [OV_ID + '%']);
+    await db.query('DELETE FROM obj_task WHERE objective_id LIKE $1',
+                   [OV_ID + '%']);
+    await db.query('DELETE FROM account WHERE employee_id = ANY($1)', both);
+    await db.query('DELETE FROM auth_log WHERE employee_id = ANY($1)', both);
+    await db.query('DELETE FROM team WHERE employee_id = ANY($1)', both);
+  };
+  await sweepOver();
+  await db.query(
+    'INSERT INTO team (employee_id, full_name, designation, module, ' +
+    "is_active) VALUES ($1, 'Prtha Ovington', 'Test Officer', 'FI', true), " +
+    "($2, 'Prtbert Ovesen', 'Test Officer', 'MM', true)", [OV_A, OV_B]);
+  await db.query(
+    'INSERT INTO team_photo (employee_id, drive_id, mime, bytes, size) ' +
+    "VALUES ($1, 'TEST-PRT', 'image/png', $2, $3)", [OV_A, PNG, PNG.length]);
+  for (const id of [OV_A, OV_B]) {
+    await db.query(
+      'INSERT INTO account (employee_id, password_hash, role, must_change) ' +
+      "VALUES ($1, $2, 'USER', false)",
+      [id, require('./password').hashPassword(OV_WORD)]);
+  }
+  for (const r of [['D', 'FI', 'Daily'], ['M', 'FI', 'Monthly'],
+                   ['W', 'MM', 'Weekly']]) {
+    await db.query(
+      `INSERT INTO obj_task (objective_id, category, objective_name, grp,
+                             area, kpi, description, target, method,
+                             frequency, owner, remarks)
+       VALUES ($1, 'Test', $2, $3, 'RMG', false, '', 1, 'Checklist', $4,
+               '', '')`, [OV_ID + r[0], 'TEST-PRT over ' + r[2], r[1], r[2]]);
+    await db.query(
+      `INSERT INTO obj_task_owner (objective_id, employee_id, in_rmg, in_mg)
+       VALUES ($1, $2, true, false)`, [OV_ID + r[0], OV_A]);
+  }
+  await db.query(
+    `INSERT INTO obj_task_owner (objective_id, employee_id, in_rmg, in_mg)
+     VALUES ($1, $2, true, false)`, [OV_ID + 'W', OV_B]);
+
+  const ovAt = [engine.objSlotEnd(ovMonth, 'Daily', 0) - 3600000,
+                engine.objSlotEnd(ovMonth, 'Daily', 1) + 86400000];
+  await db.query(
+    `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, by_id, at,
+                          marked_at, notes)
+     VALUES ($1, 'TASK', $2, $3, 'YY', $3, now(), $4, $5)`,
+    [ovMonth, OV_ID + 'D', OV_A, JSON.stringify({ 0: ovAt[0], 1: ovAt[1] }),
+     JSON.stringify({
+       0: { t: 'TEST-PRT on the day', by: 'Prtha', id: OV_A, made: ovAt[0],
+            at: ovAt[0], n: 1 },
+       1: { t: 'TEST-PRT a day late', by: 'Prtha', id: OV_A, made: ovAt[1],
+            at: ovAt[1], n: 2 }
+     })]);
+
+  await open(p, 'ADMIN');
+  await p.evaluate(async function (m) {
+    window.__portalScreen.showView('objective');
+    await window.__portalScreen.loadObjective(m);
+  }, ovMonth);
+  await p.click('#objTabOver');
+  const discOf = function (id) { return '.ov-pick[data-ov="' + id + '"]'; };
+  await p.waitForSelector(discOf(OV_A));
+  // Both have been asked for: the one is drawn, and the other taken off.
+  await p.waitForFunction(function (sel) {
+    const has = document.querySelector(sel[0] + ' img');
+    return has && has.complete && !document.querySelector(sel[1] + ' img');
+  }, [discOf(OV_A), discOf(OV_B)], { timeout: 10000 })
+    .catch(function () { /* said below, by what is there */ });
+
+  /** Everything about the two of them that somebody looking can see. */
+  const discs = function () {
+    return p.evaluate(function (ids) {
+      const all = document.querySelectorAll('.ov-pick');
+      return {
+        shown: all.length,
+        rows: window.__portalScreen.OBJ.data.overall.rows.length,
+        badge: Number(document.getElementById('objCountOver').textContent),
+        two: ids.map(function (id) {
+          const el = document.querySelector('.ov-pick[data-ov="' + id + '"]');
+          const img = el.querySelector('img');
+          const box = el.querySelector('.ov-disc').getBoundingClientRect();
+          return {
+            name: el.querySelector('.ov-name').textContent,
+            says: el.querySelector('.ov-note').textContent,
+            title: el.title,
+            initials: el.querySelector('.ov-face').textContent,
+            photo: img ? img.naturalWidth > 0 : null,
+            round: Math.round(box.width) === Math.round(box.height) &&
+                   box.width > 80,
+            arcs: [].map.call(el.querySelectorAll('.ov-arc[pathLength]'),
+              function (a) {
+                return [a.getAttribute('class').replace('ov-arc ', ''),
+                        parseFloat(a.style.strokeDasharray),
+                        parseFloat(a.style.strokeDashoffset)];
+              })
+          };
+        })
+      };
+    }, [OV_A, OV_B]);
+  };
+  const ov1 = await discs();
+  const ovA = ov1.two[0], ovB = ov1.two[1];
+  check('EVERYBODY WITH A UNIQUE ROLE IS A FACE WITH A NAME UNDER IT',
+        ov1.shown === ov1.rows && ov1.badge === ov1.rows && ov1.shown >= 2 &&
+        ovA.name === 'Prtha Ovington' && ovB.name === 'Prtbert Ovesen' &&
+        ovA.round && ovB.round, JSON.stringify(ov1));
+  check('  with their photograph, or their initials if they have sent none',
+        ovA.photo === true && ovB.photo === null && ovB.initials === 'PO',
+        JSON.stringify([ovA.photo, ovB.photo, ovB.initials]));
+
+  const dSlots = engine.objSlotCount(ovMonth, 'Daily');
+  const wSlots = engine.objSlotCount(ovMonth, 'Weekly');
+  const ovAll = dSlots + wSlots + 1;
+  check('  and how much of their month is done, said in words',
+        ovA.says === '3 roles \u00b7 2 of ' + ovAll + ' done' &&
+        ovB.says === '1 role \u00b7 0 of ' + wSlots + ' done' &&
+        /^1 on time, 1 delayed, \d+ not done, \d+ upcoming$/.test(ovA.title),
+        JSON.stringify([ovA.says, ovB.says, ovA.title]));
+
+  /*
+    A RING IS SOMEBODY'S MONTH, so its colours have to be there however small
+    their share is: two checks in fifty are a few degrees of a circle.
+  */
+  const shares = await p.evaluate(function () {
+    const f = window.__portalScreen.ovShares;
+    const of = function (a, b, c, d) {
+      return f({ slots: a + b + c + d, onTime: a, late: b, notDone: c,
+                 upcoming: d }); };
+    return [of(1, 0, 899, 0), of(1, 1, 400, 498), of(5, 0, 0, 0),
+            of(0, 0, 0, 7), of(1, 1, 1, 1)];
+  });
+  check('  A RING SHOWS EVERY COLOUR THERE IS ONE OF, however few',
+        shares.every(function (r) {
+          return Math.abs(r.reduce(function (a, b) { return a + b; }, 0) -
+                          100) < 0.01; }) &&
+        shares[0][0] >= 3 && shares[1][0] >= 3 && shares[1][1] >= 3 &&
+        shares[0][1] === 0 && shares[2][0] === 100 && shares[3][3] === 100 &&
+        shares[4].every(function (n) { return n === 25; }),
+        JSON.stringify(shares));
+  check('  and it is their own: green, yellow and red for one, red for the other',
+        ovA.arcs.map(function (a) { return a[0]; }).join() ===
+          'is-y,is-l,is-n' && ovA.arcs[0][1] > 0 && ovA.arcs[1][1] > 0 &&
+        ovB.arcs[0][1] <= 0 && ovB.arcs[1][1] <= 0 &&
+        (ovMonth === objSrv.current || (ovA.arcs[2][1] > 50 &&
+                                        ovB.arcs[2][1] > 90)),
+        JSON.stringify([ovA.arcs, ovB.arcs]));
+
+  check('  one after the other round it, and not on top of each other',
+        ovA.arcs[0][2] === 0 &&
+        Math.abs(-ovA.arcs[1][2] - ovA.arcs[0][1]) < 1.01 &&
+        -ovA.arcs[1][2] > 0 && Math.abs(-ovA.arcs[2][2] - ovA.arcs[0][1] -
+                                        ovA.arcs[1][1]) < 2.01 &&
+        -ovA.arcs[2][2] > -ovA.arcs[1][2], JSON.stringify(ovA.arcs));
+
+  /* ---- one person's card, against that person's own page ---- */
+  const q = await context.newPage();
+  q.on('pageerror', function (e) { thrown.push(String(e.message || e)); });
+  await q.goto(PAGE);
+  await q.evaluate(function (t) { sessionStorage.setItem('easToken', t); },
+                   signToken(OV_A, 'USER'));
+  await q.goto(PAGE);
+  await q.waitForSelector('#portalRoot:not([hidden])', { timeout: 20000 });
+  await q.evaluate(async function (m) {
+    window.__portalScreen.showView('objective');
+    await window.__portalScreen.loadObjective(m);
+    window.__portalScreen.objShowSheet('task');
+  }, ovMonth);
+  const ownPage = await q.evaluate(function () {
+    return {
+      tabs: [].filter.call(document.querySelectorAll('.obj-tab'),
+        function (t) { return t.offsetWidth; }).map(function (t) {
+          return t.textContent.replace(/[\d\s]+$/, '').trim(); }),
+      // One that nobody is named on is on everybody's page. Not these.
+      roles: [].filter.call(document.querySelectorAll('#objList .obj-card'),
+        function (c) { return /TEST-PRT over/.test(c.textContent); })
+        .map(function (c) {
+          return [c.querySelector('.obj-card-t').textContent,
+                  c.querySelector('.obj-strip').outerHTML,
+                  getComputedStyle(c.querySelector('.obj-strip i'))
+                    .backgroundColor];
+        })
+    };
+  });
+
+  const dayOf = function (ms) {
+    const d = new Date(ms);
+    return d.getDate() + ' ' + d.toLocaleString('en-US', { month: 'short' }) +
+           ' ' + d.getFullYear();
+  };
+  await p.click(discOf(OV_A));
+  await p.waitForSelector('#ovBody .ovs-role');
+  const cardNow = function () {
+    return p.evaluate(function () {
+      const body = document.getElementById('ovBody');
+      const text = function (el) {
+        return el ? el.textContent.replace(/\s+/g, ' ').trim() : ''; };
+      return {
+        open: !document.getElementById('ovSheet').hidden,
+        name: text(document.getElementById('ovName')),
+        meta: text(document.getElementById('ovMeta')),
+        face: Boolean((document.querySelector('#ovAv img') || {}).naturalWidth),
+        lead: text(body.querySelector('.lvs-big > div')),
+        side: text(body.querySelector('.lvs-of')),
+        counts: [].map.call(body.querySelectorAll('.lvs-ct b'), text).join(),
+        roles: [].map.call(body.querySelectorAll('.ovs-role'), function (r) {
+          return [text(r.querySelector('.ovs-w b')),
+                  r.querySelector('.obj-strip').outerHTML,
+                  getComputedStyle(r.querySelector('.obj-strip i'))
+                    .backgroundColor]; }),
+        last: [].map.call(body.querySelectorAll('.ovs-last'), text),
+        says: [].map.call(body.querySelectorAll('.ovs-n'), text),
+        notes: [].map.call(body.querySelectorAll('.ovs-notes li'),
+          function (li) {
+            return { c: li.querySelector('i').className,
+                     t: text(li.querySelector('p')),
+                     s: text(li.querySelector('span')) }; }),
+        pressable: body.querySelectorAll('button').length,
+        writable: body.querySelectorAll('input, textarea, [data-obj-tick], ' +
+          '[data-obj-open], [data-obj-note-keep]').length
+      };
+    });
+  };
+  await p.waitForTimeout(300);
+  const card1 = await cardNow();
+  check('PRESSING A FACE OPENS THAT PERSON\'S CARD',
+        card1.open && card1.name === 'Prtha Ovington' && card1.face &&
+        card1.meta === OV_A + ' \u00b7 FI \u00b7 Test Officer' &&
+        card1.lead.indexOf('2of ' + ovAll) !== -1 &&
+        card1.side === 'Unique roles3last update ' + dayOf(Date.now()),
+        JSON.stringify([card1.name, card1.meta, card1.face, card1.lead,
+                        card1.side]));
+  check('  WITH EVERY ROLE OF THEIRS, IN THE COLOURS THEY SEE THEMSELVES',
+        card1.roles.length === 3 &&
+        JSON.stringify(card1.roles) === JSON.stringify(ownPage.roles) &&
+        /class="is-y".*class="is-l"/.test(card1.roles[0][1]),
+        JSON.stringify([card1.roles, ownPage.roles]).slice(0, 400));
+  const colours = await p.evaluate(function () {
+    const seen = {};
+    ['is-y', 'is-l', 'is-n'].forEach(function (c) {
+      const bar = document.querySelector('#ovBody .obj-strip i.' + c);
+      seen[c] = [bar ? getComputedStyle(bar).backgroundColor : '',
+                 getComputedStyle(document.querySelector('.ov-arc.' + c)).stroke];
+    });
+    return seen;
+  });
+  check('  and a ring is drawn in the same three',
+        colours['is-y'][0] === colours['is-y'][1] &&
+        colours['is-l'][0] === colours['is-l'][1] &&
+        (ovMonth === objSrv.current ||
+         colours['is-n'][0] === colours['is-n'][1]) &&
+        colours['is-y'][1] !== colours['is-l'][1] &&
+        colours['is-l'][1] !== colours['is-n'][1], JSON.stringify(colours));
+  check('  and four counts that say what the ring says',
+        card1.counts.replace(/,/g, ' ') === ovA.title.match(/\d+/g).join(' '),
+        card1.counts + ' and ' + ovA.title);
+  check('  AND NOTHING ON IT CAN BE MARKED FOR THEM',
+        card1.writable === 0 && card1.pressable === 1,
+        JSON.stringify([card1.writable, card1.pressable]));
+
+  /* ---- what they wrote ---- */
+  check('THE LATEST THING THEY WROTE IS ON THE ROLE',
+        card1.last.length === 1 && card1.says.join() === '2 notes' &&
+        card1.last[0] === dayOf(ovAt[1]) + 'TEST-PRT a day late',
+        JSON.stringify([card1.last, card1.says]));
+  await p.click('[data-ov-role="' + OV_ID + 'D"]');
+  const card2 = await cardNow();
+  check('  and pressing it opens the rest, newest first, each in its colour',
+        card2.notes.length === 2 &&
+        card2.notes[0].c === 'is-l' && card2.notes[1].c === 'is-y' &&
+        card2.notes[0].t === 'TEST-PRT a day late' &&
+        card2.notes[1].t === 'TEST-PRT on the day' &&
+        /changed/.test(card2.notes[0].s) && !/changed/.test(card2.notes[1].s) &&
+        card2.says.join() === 'Hide',
+        JSON.stringify([card2.notes, card2.says]));
+
+  /*
+    ---- AND WHEN THEY WRITE ANOTHER, THE ADMIN'S PAGE IS ALREADY OPEN ----
+
+    Two browsers, which is what it is: the person saves a note on their own
+    page, and nobody touches the other one.
+  */
+  await p.evaluate(function (sel) {
+    document.querySelector(sel).kept = true; }, discOf(OV_A));
+  const third = '[data-obj-tick="' + OV_ID + 'D"][data-slot="2"]';
+  await q.click('[data-obj-open="' + OV_ID + 'D"]');
+  await q.click(third);
+  await q.fill('[data-obj-nbox]', 'TEST-PRT from the other desk');
+  const savedAt = Date.now();
+  await q.click('[data-obj-note-keep]');
+  const arrived = await p.waitForFunction(function () {
+    return /from the other desk/.test(
+      document.getElementById('ovBody').textContent);
+  }, null, { timeout: 20000 }).then(function () { return true; },
+                                    function () { return false; });
+  const tookMs = Date.now() - savedAt;
+  await p.waitForFunction(function (sel) {
+    return /3 of/.test(document.querySelector(sel + ' .ov-note').textContent);
+  }, discOf(OV_A), { timeout: 5000 }).catch(function () { /* said below */ });
+  const card3 = await cardNow();
+  const ov2 = await discs();
+  check('A NOTE THEY SAVE REACHES THE CARD BY ITSELF',
+        arrived && tookMs < 15000 && card3.notes.length === 3 &&
+        card3.notes[0].t === 'TEST-PRT from the other desk' &&
+        card3.lead.indexOf('3of ' + ovAll) !== -1,
+        tookMs + ' ms ' + JSON.stringify([card3.notes, card3.lead]));
+  check('  and their ring, without drawing the faces again',
+        ov2.two[0].says === '3 roles \u00b7 3 of ' + ovAll + ' done' &&
+        await p.evaluate(function (sel) {
+          return document.querySelector(sel).kept === true; }, discOf(OV_A)),
+        ov2.two[0].says);
+
+  /* ---- asking costs next to nothing, and only where it is wanted ---- */
+  const askedOn = function (before) {
+    return p.evaluate(async function (first) {
+      const S = window.__portalScreen;
+      const was = window.fetch, asked = [];
+      window.fetch = function (u) {
+        asked.push(String(u).split('?')[0]); return was.apply(this, arguments); };
+      if (first === 'hidden') {
+        Object.defineProperty(document, 'hidden',
+                              { value: true, configurable: true });
+      } else if (first) {
+        S.objShowSheet(first);
+      }
+      await S.objLiveBeat();
+      window.fetch = was;
+      delete document.hidden;
+      return asked.filter(function (u) { return /objectives/.test(u); }).join();
+    }, before);
+  };
+  const quietBeat = await askedOn('');
+  const hiddenBeat = await askedOn('hidden');
+  const writing = [await askedOn('task'), await askedOn('plan')].join('');
+  await p.evaluate(function () {
+    window.__portalScreen.objShowSheet('overall'); });
+  check('WHILE NOTHING IS RECORDED IT ONLY ASKS WHETHER ANYTHING HAS BEEN',
+        quietBeat === '/api/objectives/stamp', quietBeat);
+  check('  and not in a tab nobody is looking at, nor where people are writing',
+        hiddenBeat === '' && writing === '',
+        JSON.stringify([hiddenBeat, writing]));
+
+  /* ---- another month, and the ways out ---- */
+  const onOther = await p.evaluate(function (m) {
+    const pick = document.getElementById('ovMonth');
+    const other = [].map.call(pick.options, function (o) { return o.value; })
+      .filter(function (v) { return v !== m; }).pop() || m;
+    return other;
+  }, ovMonth);
+  await p.selectOption('#ovMonth', onOther);
+  await p.waitForFunction(function (m) {
+    const S = window.__portalScreen;
+    return S.OV.data && S.OV.data.period === m;
+  }, onOther, { timeout: 10000 }).catch(function () { /* said below */ });
+  const card4 = await cardNow();
+  check('ANOTHER MONTH OF THEIRS OPENS ON THE CARD, and the page stays put',
+        onOther === ovMonth || (card4.notes.length === 0 &&
+        card4.last.length === 0 && card4.roles.length === 3 &&
+        await p.evaluate(function (m) {
+          return window.__portalScreen.OBJ.period === m; }, ovMonth)),
+        onOther + ' ' + JSON.stringify([card4.lead, card4.last]));
+
+  await p.keyboard.press('Escape');
+  const outBy = [];
+  const ovShut = function () {
+    return p.evaluate(function (id) {
+      return document.getElementById('ovSheet').hidden &&
+             document.activeElement.getAttribute('data-ov') === id;
+    }, OV_A);
+  };
+  outBy.push(await ovShut());
+  await p.click(discOf(OV_A));
+  await p.waitForSelector('#ovBody .ovs-role');
+  await p.click('#ovBody .lvs-lab');
+  const stays = (await cardNow()).open;
+  await p.click('#ovClose');
+  outBy.push(await ovShut());
+  await p.click(discOf(OV_A));
+  await p.waitForSelector('#ovBody .ovs-role');
+  await p.mouse.click(5, 5);
+  outBy.push(await ovShut());
+  check('ESCAPE, THE CROSS AND THE DARK AREA CLOSE IT, back on their face',
+        outBy.join() === 'true,true,true' && stays,
+        outBy.join() + ' ' + stays);
+
+  /* An answer that comes back after the card has been shut is not for it. */
+  const tooLate = await p.evaluate(async function (id) {
+    const S = window.__portalScreen;
+    const read = S.openOverall(id);
+    S.closeOverall();
+    await read;
+    return { data: S.OV.data, id: S.OV.id,
+             open: !document.getElementById('ovSheet').hidden };
+  }, OV_A);
+  check('  and one shut before it was read stays shut',
+        tooLate.data === null && tooLate.id === '' && !tooLate.open,
+        JSON.stringify(tooLate).slice(0, 160));
+
+  /* ---- and on a phone ---- */
+  const wasSize = p.viewportSize();
+  await p.setViewportSize({ width: 390, height: 780 });
+  await p.waitForTimeout(400);
+  const small = await p.evaluate(function () {
+    const tabs = [].map.call(document.querySelectorAll('.obj-tab'),
+      function (t) { return t.getBoundingClientRect(); });
+    const faces = document.querySelectorAll('.ov-pick');
+    return {
+      tabsIn: tabs.length === 4 && tabs.every(function (r) {
+        return r.width > 0 && r.left >= 0 && r.right <= innerWidth; }),
+      two: faces[0].getBoundingClientRect().top ===
+           faces[1].getBoundingClientRect().top,
+      sideways: document.documentElement.scrollWidth > innerWidth
+    };
+  });
+  await p.click(discOf(OV_A));
+  await p.waitForSelector('#ovBody .ovs-role');
+  const lastRole = await p.evaluate(function () {
+    const body = document.getElementById('ovBody');
+    body.scrollTop = body.scrollHeight;
+    const roles = body.querySelectorAll('.ovs-role');
+    const r = roles[roles.length - 1].getBoundingClientRect();
+    /* every part of it, because what covered it covered one corner */
+    return [[.05, .5], [.5, .5], [.95, .5], [.95, .9], [.05, .9]]
+      .map(function (at) {
+        const el = document.elementFromPoint(r.left + r.width * at[0],
+                                             r.top + r.height * at[1]);
+        return Boolean(el && el.closest('#ovSheet'));
+      }).join();
+  });
+  /*
+    THE CARD IS DRAWN AGAIN UNDER WHOEVER IS READING IT, and they are left
+    where they were: on the same line, with the same thing under a finger.
+  */
+  const reread = await p.evaluate(async function () {
+    const S = window.__portalScreen;
+    const body = document.getElementById('ovBody');
+    const was = body.innerHTML.length;
+    body.querySelector('[data-ov-role]').focus();
+    body.scrollTop = 60;
+    const before = body.scrollTop;
+    S.OV.data.stamp = 'something has been recorded';
+    await S.objLiveBeat();
+    return { before: before, after: body.scrollTop, was: was,
+             fresh: S.OV.data.stamp === S.OBJ.data.stamp,
+             on: document.activeElement.getAttribute('data-ov-role') };
+  });
+  check('AND SOMEBODY READING A CARD KEEPS THEIR PLACE WHEN IT IS DRAWN AGAIN',
+        reread.fresh && reread.before > 0 && reread.after === reread.before &&
+        reread.on === OV_ID + 'D', JSON.stringify(reread));
+
+  await p.keyboard.press('Escape');
+  await p.setViewportSize(wasSize);
+  check('ON A PHONE ALL FOUR TABS AND THE LAST ROLE ON A CARD CAN BE REACHED',
+        small.tabsIn && small.two && !small.sideways &&
+        lastRole === 'true,true,true,true,true',
+        JSON.stringify([small, lastRole]));
+
+  /*
+    ---- WHO HAS THE TAB IS WHO IS AN ADMIN NOW ----
+
+    The person's page has been open since before anybody made them one, on
+    the token they signed in with. Their next answer has the tab in it - and
+    the one after they stop being one takes it away with whatever they had
+    open on it.
+  */
+  const roleNow = async function (role) {
+    await db.query('UPDATE account SET role = $2 WHERE employee_id = $1',
+                   [OV_A, role]);
+    await q.evaluate(function () {
+      return window.__portalScreen.loadObjective(); });
+    return q.evaluate(function () {
+      return { tab: !document.getElementById('objTabOver').hidden,
+               sheet: window.__portalScreen.OBJ.sheet,
+               card: !document.getElementById('ovSheet').hidden,
+               faces: document.querySelectorAll('.ov-pick').length };
+    });
+  };
+  check('AN ORDINARY ACCOUNT HAS THREE TABS, AND EVERYONE IS ONE OF THEM',
+        ownPage.tabs.join() === 'SMART Objective,Unique Roles,Everyone',
+        ownPage.tabs.join());
+  const madeOne = await roleNow('ADMIN');
+  await q.click('#objTabOver');
+  await q.click(discOf(OV_B));
+  await q.waitForSelector('#ovBody .ovs-role');
+  const inUse = await q.evaluate(function () {
+    return !document.getElementById('ovSheet').hidden; });
+  const noLonger = await roleNow('USER');
+  check('MADE AN ADMIN, THE FOURTH IS THERE WITHOUT SIGNING IN AGAIN',
+        madeOne.tab && inUse, JSON.stringify(madeOne));
+  check('  and it goes when they stop being one, with the card on it',
+        !noLonger.tab && noLonger.sheet === 'plan' && !noLonger.card &&
+        noLonger.faces === 0, JSON.stringify(noLonger));
+  await q.close();
+
+  /*
+    ---- AND NOTHING OF IT IS LEFT FOR WHOEVER SIGNS IN NEXT ----
+
+    Signing out does not load the page again, so what one person was sent is
+    still in it when the next one arrives.
+  */
+  await p.click('#portalSignOut');
+  await p.waitForSelector('#signinCard:not([hidden])');
+  const leftOver = await p.evaluate(function () {
+    return { data: Boolean(window.__portalScreen.OBJ.data),
+             faces: document.querySelectorAll('.ov-pick').length,
+             card: document.getElementById('ovSheet').hidden,
+             text: document.getElementById('objList').textContent.length };
+  });
+  await p.fill('#employeeId', OV_B);
+  await p.fill('#password', OV_WORD);
+  await p.click('#signinGo');
+  await p.waitForSelector('#portalRoot:not([hidden])', { timeout: 20000 });
+  await p.evaluate(function () { window.__portalScreen.showView('objective'); });
+  await p.waitForSelector('#objList .obj-card', { timeout: 20000 })
+    .catch(function () { /* a machine with no plan on it */ });
+  await p.waitForFunction(function () {
+    return window.__portalScreen.OBJ.data; });
+  const nextOne = await p.evaluate(function () {
+    return { tab: !document.getElementById('objTabOver').hidden,
+             sheet: window.__portalScreen.OBJ.sheet,
+             sent: window.__portalScreen.OBJ.data.overall };
+  });
+  check('WHAT AN ADMIN WAS LOOKING AT IS GONE BEFORE THE NEXT PERSON SIGNS IN',
+        !leftOver.data && leftOver.faces === 0 && leftOver.card &&
+        leftOver.text === 0 && !nextOne.tab && nextOne.sheet === 'plan' &&
+        nextOne.sent === null, JSON.stringify([leftOver, nextOne]));
+
+  await sweepOver();
+  check('  and the two people made up for it are gone',
+        (await db.query('SELECT count(*)::int AS n FROM team ' +
+                        'WHERE employee_id = ANY($1)', [[OV_A, OV_B]]))[0].n
+          === 0 &&
+        (await db.query('SELECT count(*)::int AS n FROM obj_log ' +
+                        'WHERE ref_id LIKE $1', [OV_ID + '%']))[0].n === 0);
+
+  /*
+    ---- what an ordinary account is and is not offered ----
+
+    Everyone is everybody's: how much each person has done, and not which
+    roles they hold. Which roles, and what was written on them, is the
+    fourth tab, and that is neither drawn nor sent - a page that is handed it
+    and chooses not to draw it is one devtools tab away from handing it over
+    anyway, which is the fault the leave ledger had.
   */
   await open(p, 'USER');
   await p.evaluate(function () { window.__portalScreen.showView('objective'); });
   await p.waitForTimeout(1200);
+  await p.click('#objTabAll');
+  await p.waitForSelector('.obj-all-tb').catch(function () { /* below */ });
 
   const asViewer = await p.evaluate(function () {
-    const t = document.getElementById('objTabAll');
-    return { tab: t ? t.hidden : 'missing',
-             table: Boolean(document.querySelector('.obj-all-tb')),
-             sent: Boolean(window.__portalScreen.OBJ.data &&
-                           window.__portalScreen.OBJ.data.everyone),
+    const data = window.__portalScreen.OBJ.data;
+    const shown = function (id) {
+      return document.getElementById(id).offsetWidth > 0; };
+    return { tabs: [shown('objTabAll'), shown('objTabOver')],
+             table: document.querySelectorAll('.obj-all-tb tbody tr').length,
+             sent: data.everyone.rows.length,
+             stats: document.querySelectorAll('#objStats > *').length,
+             overall: data.overall,
              card: document.getElementById('objBook').hidden };
   });
-  check('AN ORDINARY ACCOUNT IS NOT OFFERED THE THIRD TAB',
-        asViewer.tab === true && asViewer.table === false,
+  check('AN ORDINARY ACCOUNT OPENS THE EVERYONE TAB, WITH EVERYBODY IN IT',
+        asViewer.tabs[0] === true && asViewer.table > 0 &&
+        asViewer.table === asViewer.sent && asViewer.stats === 2,
         JSON.stringify(asViewer));
-  check('  and is not sent the figures behind it either',
-        asViewer.sent === false, JSON.stringify(asViewer));
+  check('  AND NOT THE ONE WITH EVERYBODY\'S ROLES, nor what is behind it',
+        asViewer.tabs[1] === false && asViewer.overall === null,
+        JSON.stringify(asViewer));
   check('  nor the workbook card', asViewer.card === true,
         JSON.stringify(asViewer));
+  await p.click('#objTabPlan');
+
+  /*
+    A NEW PAGE ON A SERVER THAT HAS NOT BEEN RESTARTED YET. The files are
+    saved first and the restart comes after, and in between an ordinary
+    account is sent neither table. The page has to open all the same.
+  */
+  const halfWay = await p.evaluate(function () {
+    const S = window.__portalScreen;
+    const real = S.OBJ.data;
+    let threw = '';
+    try {
+      S.renderObj(Object.assign({}, real, { everyone: null, overall: undefined,
+                                            progressAll: null }));
+    } catch (e) { threw = String(e.message || e); }
+    const seen = ['objTabPlan', 'objTabTask', 'objTabAll', 'objTabOver']
+      .map(function (id) { return document.getElementById(id).offsetWidth > 0; });
+    S.renderObj(real);
+    return { threw: threw, tabs: seen.join() };
+  });
+  check('  and until the server is restarted they have the two they had before',
+        halfWay.threw === '' && halfWay.tabs === 'true,true,false,false',
+        JSON.stringify(halfWay));
 
   /*
     ---- but the SMART objectives are everybody's to keep ----
@@ -7434,6 +8023,8 @@ async function main() {
     '400 ' + BASE + '/api/objectives/note',
     '409 ' + BASE + '/api/objectives/note',
     '404 ' + BASE + '/api/objectives/note',
+    // Somebody with no photograph. Their initials are drawn instead.
+    '404 ' + BASE + '/api/team/photo/',
     '/api/knowledge',              // the untitled share, Knowledge section
     '/api/learn/add'               // the viewer's refused add, Learnings
   ];

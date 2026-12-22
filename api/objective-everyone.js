@@ -3,10 +3,13 @@
  * ===========================================================================
  *
  * The Unique Roles screen shows one person their own roles, and nobody
- * else's. That is the point of it. But somebody has to be able to see
- * whether the department is keeping up, and that is this: one row per
- * person, with how many roles they hold and how many of their squares are
- * ticked. Admins and the master account only.
+ * else's. That is the point of it. But whether the department is keeping up
+ * is everybody's to see, and that is this: one row per person, with how many
+ * roles they hold and how many of their squares are ticked.
+ *
+ * WHICH roles they are, and what was written against them, stays with the
+ * admins: that is the Overall Unique Roles tab, and month() below is its
+ * share of this.
  *
  * IT COUNTS THE SAME THING THE DEPARTMENT CARD COUNTS, FROM THE SAME ROWS.
  *
@@ -160,6 +163,46 @@ function tally(tasks, byKey, periods, now) {
 
 
 /**
+ * One month of everybody's roles, in the colours of their squares: what the
+ * Overall Unique Roles tab draws round each face.
+ *
+ *   tasks   the expanded pair list, or one person's own
+ *   rowFor  (task) -> that person's row for the month, or null
+ *
+ * onTime + late + notDone + upcoming is every square of the month, the way
+ * the table's three add up to its checks. `at` is the last thing saved.
+ */
+function month(tasks, rowFor, period, now) {
+  const by = {};
+  const order = [];
+
+  (tasks || []).forEach(function (t) {
+    const who = t.ownerId || '';
+    if (t.kpi || !who) return;            /* neither is anybody's to tick */
+
+    if (!by[who]) {
+      by[who] = { id: who, name: '', roles: 0, slots: 0,
+                  onTime: 0, late: 0, notDone: 0, upcoming: 0, at: 0 };
+      order.push(who);
+    }
+    const p = by[who];
+    const e = rowFor(t);
+    const st = obj.objTaskState(t, e ? e.marks : '', period, now,
+                                e ? e.markedAt : {});
+    p.roles++;
+    p.slots += st.slots;
+    p.onTime += st.marked - st.late;
+    p.late += st.late;
+    p.notDone += st.elapsed - st.done;
+    p.upcoming += st.slots - st.elapsed - (st.marked - st.done);
+    if (e && e.at > p.at) p.at = e.at;
+  });
+
+  return order.map(function (id) { return by[id]; });
+}
+
+
+/**
  * The same figures for the department as a whole.
  *
  * Added up from the rows rather than computed again, so the total and the
@@ -196,4 +239,4 @@ function named(rows, roster) {
 }
 
 
-module.exports = { tally, total, named };
+module.exports = { tally, month, total, named };

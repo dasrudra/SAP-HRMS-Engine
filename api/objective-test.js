@@ -823,9 +823,23 @@ chk('  a changed row is not also counted as unchanged',
             ('VisTwo', $2, 'objective-test', now())`, [VIS[0], VIS[1]]);
   await roles.rebuildOwners();
 
+  const equal = function (a, b) {
+    return JSON.stringify(a) === JSON.stringify(b); };
   const auth = require('./auth');
   const asMe = function (id, role) {
     return { Authorization: 'Bearer ' + auth.signToken(id, role || 'USER') };
+  };
+  /*
+    The role a route goes by is the account's, so that is where a test
+    changes it. Somebody here with no account at all goes by their token.
+
+    ONLY IN THE TEST BLOCK, said in the query itself. This runs on the
+    database people sign in to, and handed a real employee ID it would
+    make an ordinary account of whoever that is.
+  */
+  const roleOf = function (id, role) {
+    return db.query("UPDATE account SET role = $2 WHERE employee_id = $1 " +
+                    "AND employee_id LIKE '2099%'", [id, role || 'USER']);
   };
   /*
     `instead` is a token to send in place of this person's, and is only
@@ -836,6 +850,7 @@ chk('  a changed row is not also counted as unchanged',
     working server `tasks` is always there.
   */
   const screen = async function (id, role, instead) {
+    await roleOf(id, role);
     const r = await fetch(B + '/api/objectives?period=' + PERIOD,
                           { headers: instead
                               ? { Authorization: 'Bearer ' + instead }
@@ -945,7 +960,7 @@ chk('  a changed row is not also counted as unchanged',
   const two = await screen(VIS[1]);
   const three = await screen(VIS[2]);
   /*
-    THE SAME PERSON AS VIS THREE, SIGNED AS THE MASTER. Role is then the
+    THE SAME PERSON AS VIS THREE, MADE THE MASTER. Role is then the
     only difference between `three` and `boss` - same account, same
     module, same objectives - so what changes can only be the role. A
     separate admin account would have left a second explanation open.
@@ -976,12 +991,11 @@ chk('  a changed row is not also counted as unchanged',
     AND THE MASTER IS SHOWN THEIR OWN, LIKE EVERYBODY ELSE.
 
     This asserted the opposite - that an admin saw all ninety-six here -
-    and that was the bug. Everybody's unique roles are the Everyone tab,
-    which an admin alone is sent; THIS tab is the reader's own work, and
-    an admin has some. Showing them all of it here left an admin with
-    two tabs saying the same thing and no screen of their own.
+    and that was the bug. THIS tab is the reader's own work, and an admin
+    has some. Showing them all of it here left an admin with no screen of
+    their own.
 
-    `boss` is VIS THREE signed as MASTER, so role is the only difference
+    `boss` is VIS THREE made the MASTER, so role is the only difference
     between the two reads: they must now show the same objectives.
   */
   chk('THE MASTER IS SHOWN THEIR OWN, NOT EVERYBODY ELSE\'S',
@@ -1002,11 +1016,11 @@ chk('  a changed row is not also counted as unchanged',
     check above would also pass if an admin had simply lost the access -
     this is the half that says they have not.
   */
-  chk('  while everybody else\'s is on the Everyone tab, which only they get',
-      boss.everyone && boss.everyone.rows.length > 0 &&
-      three.everyone === null,
-      JSON.stringify({ master: boss.everyone ? boss.everyone.rows.length : null,
-                       person: three.everyone }));
+  chk('  while everybody else\'s is on the Overall tab, which only they get',
+      boss.overall && boss.overall.rows.some(function (p) {
+        return p.id === VIS[0]; }) && three.overall === null,
+      JSON.stringify({ master: boss.overall ? boss.overall.rows.length : null,
+                       person: three.overall }));
 
   chk('  and an ordinary account is told how many it is not being shown',
       three.counts.hidden > one.counts.hidden,
@@ -1087,8 +1101,16 @@ chk('  a changed row is not also counted as unchanged',
       JSON.stringify({ before: boss.progress.tasks.base,
                        after: bossPlus.progress.tasks.base }));
 
-  chk('  and an ordinary account is sent no department figure at all',
-      three.progressAll === null, JSON.stringify(three.progressAll));
+  /*
+    EVERYONE IS EVERYBODY'S, and it is one table: whoever opens it reads the
+    same rows under the same two cards.
+  */
+  chk('THE EVERYONE TAB SAYS THE SAME TO AN ORDINARY ACCOUNT AS TO A MASTER',
+      equal(three.everyone, boss.everyone) &&
+      equal(three.progressAll, boss.progressAll) &&
+      three.everyone.rows.length > 1,
+      JSON.stringify({ person: three.everyone && three.everyone.total,
+                       master: boss.everyone && boss.everyone.total }));
 
   /*
     AND THE MILESTONE IS SCORED OVER PAIRS TOO. UNIQUE_ROLES feeds a
@@ -2184,6 +2206,7 @@ chk('  a changed row is not also counted as unchanged',
 
   // ---- the routes are the admin's ---------------------------------------
   const bookAs = async function (id, role, path, body) {
+    await roleOf(id, role);
     const r = await fetch(B + '/api/objectives/book/' + path, {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' },
@@ -3210,8 +3233,6 @@ chk('  a changed row is not also counted as unchanged',
     One way of counting it, one square a month, one note and one figure,
     out of milestones that each had their own.
   */
-  const equal = function (a, b) {
-    return JSON.stringify(a) === JSON.stringify(b); };
   const zm = function (id, over) {
     return Object.assign({ id: id, category: 'Zed', objective: '4. Zed one.',
                            milestone: 'Zed ' + id, countType: 'NUMBER',
@@ -3642,12 +3663,6 @@ chk('  a changed row is not also counted as unchanged',
   const evBoss = await screen(EV[0], 'MASTER');
   const evPlain = await screen(EV[1]);
 
-  chk('AN ORDINARY ACCOUNT IS NOT SENT EVERYBODY\'S ROLES AT ALL',
-      !evPlain.everyone,
-      JSON.stringify(evPlain.everyone ? Object.keys(evPlain.everyone) : null));
-  chk('  and an admin is', Boolean(evBoss.everyone && evBoss.everyone.rows),
-      JSON.stringify(evBoss.everyone ? evBoss.everyone.rows.length : null));
-
   const evRow = function (id) {
     return (evBoss.everyone.rows || []).filter(function (p) {
       return p.id === id; })[0];
@@ -3931,6 +3946,269 @@ chk('  a changed row is not also counted as unchanged',
   chk('  and there are people level with each other to order under it',
       tied > 0 && tied < order.length - 1,
       tied + ' tied pair(s) of ' + (order.length - 1));
+
+
+  // =========================================================================
+  console.log('');
+  console.log('  Everybody\'s unique roles, one person at a time');
+  // =========================================================================
+  /*
+    THE OVERALL TAB IS OTHER PEOPLE'S OWN TABS. An admin presses a face and
+    has to see what that person sees: the same roles, the same colours, the
+    same notes. So everything here is held against the person's own screen,
+    asked for as that person, and not against a sum done again in a test.
+
+    Evaline is given a daily role. In a month that is over she marked one
+    square on its day and one after it and left the rest, and in this month
+    she has marked today's, which is done without having closed: the one
+    square that is in two of the four figures at once if it is counted
+    carelessly.
+
+    EVANDER HOLDS IT AS WELL AND HAS MARKED NOTHING ON IT. Evaline is the one
+    who does the looking below, and what she did must not be on his card.
+  */
+  await db.query(
+    `INSERT INTO obj_task
+       (objective_id, objective_name, grp, area, kpi, frequency, owner, owner_mg)
+     VALUES ('ZZE-005', 'Ev every day', 'FI', 'RMG', false, 'Daily',
+             'Evaline', '')`);
+  await db.query(
+    `INSERT INTO obj_task_owner (objective_id, employee_id, in_rmg, in_mg)
+     VALUES ('ZZE-005', $1, true, false), ('ZZE-005', $2, true, false)`,
+    [EV[0], EV[1]]);
+  const evEnd = function (slot) {
+    return obj.objSlotEnd(PERIOD, 'Daily', slot); };
+  const evAt = { 0: evEnd(0) - 3600000, 1: evEnd(1) + 86400000 };
+  await db.query(
+    `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, by_id, at,
+                          marked_at, notes)
+     VALUES ($1, 'TASK', 'ZZE-005', $2, 'YY', $2, now(), $3, $4)`,
+    [PERIOD, EV[0], JSON.stringify(evAt), JSON.stringify({
+      0: { t: 'WRX-on-the-day', by: EV[0], made: evAt[0], at: evAt[0], n: 1 },
+      1: { t: 'WRX-a-day-late', by: EV[0], made: evAt[1], at: evAt[1], n: 1 }
+    })]);
+  const THIS = obj.objPeriodOf(new Date());
+  const today = obj.objSlotsOpen(THIS, 'Daily', new Date()) - 1;
+  if (today >= 0) {
+    await db.query(
+      `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, by_id, at,
+                            marked_at)
+       VALUES ($1, 'TASK', 'ZZE-005', $2, $3, $2, now(), $4)`,
+      [THIS, EV[0], '.'.repeat(today) + 'Y',
+       JSON.stringify({ [today]: Date.now() })]);
+  }
+
+  const ask = async function (path, id, role) {
+    const r = await fetch(B + path, { headers: id ? asMe(id, role) : {} });
+    return { status: r.status, body: await r.json().catch(function () {
+      return {}; }) };
+  };
+  const cardOf = function (id, per) {
+    return ask('/api/objectives/person/' + id + '?period=' + (per || PERIOD),
+               EV[0], 'MASTER');
+  };
+  const ownTab = async function (id, per) {
+    const own = await ask('/api/objectives?period=' + (per || PERIOD), id);
+    const theirs = (await db.query(
+      'SELECT objective_id FROM obj_task_owner WHERE employee_id = $1', [id]))
+      .map(function (r) { return r.objective_id; });
+    return own.body.tasks.list.filter(function (t) {
+      return !t.kpi && theirs.indexOf(t.id) !== -1; });
+  };
+  /** The four figures, off the colours a person's own squares are drawn in. */
+  const coloursOf = function (list) {
+    const n = { done: 0, late: 0, missed: 0, pending: 0 };
+    list.forEach(function (t) {
+      String(t.states).split('').forEach(function (ch) {
+        n[{ y: 'done', l: 'late', n: 'missed', '.': 'pending' }[ch]]++; });
+    });
+    return [list.length, n.done, n.late, n.missed, n.pending];
+  };
+  const figuresOf = function (p) {
+    return p && [p.roles, p.onTime, p.late, p.notDone, p.upcoming]; };
+  const overallOf = function (page, id) {
+    return page.overall.rows.filter(function (p) { return p.id === id; })[0]; };
+
+  const ovBoss = await screen(EV[0], 'MASTER');
+  const ovPlain = await screen(EV[1]);
+  chk('AN ORDINARY ACCOUNT IS SENT NOBODY ELSE\'S ROLES, NOT EVEN HIDDEN',
+      ovPlain.overall === null && ovBoss.overall.rows.length > 1 &&
+      JSON.stringify(ovPlain).indexOf('WRX-on-the-day') === -1,
+      JSON.stringify(ovPlain.overall).slice(0, 120));
+  chk('  and everybody who holds one is on it, by name',
+      equal(ovBoss.overall.rows.map(function (p) { return p.id; }).sort(),
+            ovBoss.everyone.rows.map(function (p) { return p.id; }).sort()) &&
+      ovBoss.overall.rows.every(function (p, i, all) {
+        return !i || (all[i - 1].name || all[i - 1].id)
+          .localeCompare(p.name || p.id) <= 0; }),
+      ovBoss.overall.rows.length + ' and ' + ovBoss.everyone.rows.length);
+  chk('  AND THE FOUR FIGURES OF EVERY ONE ADD UP TO THEIR MONTH',
+      ovBoss.overall.rows.every(function (p) {
+        return p.onTime + p.late + p.notDone + p.upcoming === p.slots &&
+               p.roles > 0; }),
+      JSON.stringify(ovBoss.overall.rows.filter(function (p) {
+        return p.onTime + p.late + p.notDone + p.upcoming !== p.slots; })[0]));
+
+  /*
+    THE FIXTURE AND THE TWO BUSIEST PEOPLE ON RECORD. Asked twice more if
+    they differ, because this is also run while people are working, and one
+    of them may save a note between the two questions.
+  */
+  const busiest = ovBoss.overall.rows.slice().sort(function (a, b) {
+    return b.roles - a.roles; }).slice(0, 2)
+    .map(function (p) { return p.id; });
+  const differ = [];
+  for (const per of [PERIOD, THIS]) {
+    for (const id of [EV[0], EV[1]].concat(busiest)) {
+      let why = '';
+      for (let go = 0; go < 3; go++) {
+        const page = (await ask('/api/objectives?period=' + per, EV[0],
+                                'MASTER')).body;
+        const card = (await cardOf(id, per)).body;
+        const own = await ownTab(id, per);
+        const three3 = [coloursOf(own), figuresOf(overallOf(page, id)),
+                        figuresOf(card.month)];
+        const same = card.roles.length === own.length &&
+          card.roles.every(function (t, i) {
+            return equal(Object.assign({}, t, { mine: 0 }),
+                         Object.assign({}, own[i], { mine: 0 })); });
+        why = equal(three3[0], three3[1]) && equal(three3[0], three3[2]) &&
+              same ? '' : per + ' ' + id + ' ' + JSON.stringify(three3) +
+                          ' ' + same;
+        if (!why) break;
+      }
+      if (why) differ.push(why);
+    }
+  }
+  chk('A PERSON\'S RING AND CARD ARE WHAT THEY SEE ON THEIR OWN TAB',
+      differ.length === 0, differ.join(' ; ').slice(0, 300));
+
+  const evCardNow = (await cardOf(EV[0])).body;
+  const evDaily = evCardNow.roles.filter(function (t) {
+    return t.id === 'ZZE-005'; })[0];
+  chk('  and one on the day and one late are both in it, or it proves little',
+      evCardNow.month.onTime >= 1 && evCardNow.month.late >= 1 &&
+      evDaily.states.slice(0, 2) === 'yl', JSON.stringify(evCardNow.month));
+  chk('  with what was written on them, and who the card is about',
+      evDaily.notes[0].t === 'WRX-on-the-day' &&
+      evDaily.notes[1].t === 'WRX-a-day-late' &&
+      evCardNow.person.name === 'Evaline Thorne' &&
+      evCardNow.person.module === 'FI' && evCardNow.period === PERIOD,
+      JSON.stringify([evDaily.notes, evCardNow.person]));
+  chk('  AND NOTHING ON IT IS THE ADMIN\'S TO MARK, not even on their own',
+      evCardNow.roles.length === 3 &&
+      evCardNow.roles.every(function (t) { return t.mine === false; }),
+      JSON.stringify(evCardNow.roles.map(function (t) { return t.mine; })));
+
+  /*
+    A MARK FROM BEFORE ANYBODY HAD THEIR OWN SQUARES sits on the shared row,
+    and a person's own tab goes on showing it until they record something
+    themselves. The card has to do the same, or the two disagree about work
+    somebody did.
+  */
+  await db.query(
+    `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, by_id, at)
+     VALUES ($1, 'TASK', 'ZZE-002', '', 'Y', 'objective-test', now())`,
+    [PERIOD]);
+  const isMarked = function (list) {
+    return list.filter(function (t) { return t.id === 'ZZE-002'; })[0].marked; };
+  const oldOwn = isMarked(await ownTab(EV[0]));
+  const oldCard = (await cardOf(EV[0])).body;
+  const oldRing = overallOf(await screen(EV[0], 'MASTER'), EV[0]);
+  await tick(EV[0], 'ZZE-002', 0, undefined, '.');
+  const newOwn = isMarked(await ownTab(EV[0]));
+  const newCard = (await cardOf(EV[0])).body;
+  chk('A MARK FROM BEFORE PEOPLE HAD THEIR OWN SQUARES IS ON THE CARD TOO',
+      oldOwn === 1 && isMarked(oldCard.roles) === 1 &&
+      oldRing.onTime === oldCard.month.onTime &&
+      oldCard.month.onTime === evCardNow.month.onTime + 1,
+      JSON.stringify([oldOwn, oldCard.month, evCardNow.month]));
+  chk('  until they record their own, and then neither shows it',
+      newOwn === 0 && isMarked(newCard.roles) === 0 &&
+      newCard.month.onTime === evCardNow.month.onTime,
+      JSON.stringify([newOwn, newCard.month]));
+
+  /* ---- who may ask ---- */
+  const asPlain = await ask('/api/objectives/person/' + EV[0], EV[1]);
+  const asSelf = await ask('/api/objectives/person/' + EV[1], EV[1]);
+  const asNobody = await ask('/api/objectives/person/' + EV[0], '');
+  chk('ONLY AN ADMIN CAN OPEN SOMEBODY\'S CARD, whoever it is of',
+      asPlain.status === 403 && asSelf.status === 403 &&
+      asNobody.status === 401 && !asPlain.body.roles && !asSelf.body.roles,
+      [asPlain.status, asSelf.status, asNobody.status].join(' '));
+  const noRoles = await cardOf(EV[2]);
+  const ovUnknown = await cardOf('20995399');
+  chk('  somebody with no unique role has an empty one, and nobody has none',
+      noRoles.status === 200 && noRoles.body.month === null &&
+      noRoles.body.roles.length === 0 && ovUnknown.status === 404 &&
+      /Nobody in the team directory/.test(ovUnknown.body.error || ''),
+      noRoles.status + ' ' + ovUnknown.status + ' ' + ovUnknown.body.error);
+
+  /*
+    THE DEPARTMENT'S FIGURES DO NOT DEPEND ON WHO IS LOOKING. Everly has a
+    row on ZZE-004 from when she was named on it. Laid over the shared one it
+    took a tick off the department for her and for nobody else, which nobody
+    could see while only admins were sent these figures.
+  */
+  const evStale = await screen(EV[2]);
+  const evFresh = await screen(EV[1]);
+  chk('SOMEBODY TAKEN OFF A ROLE READS THE SAME DEPARTMENT AS EVERYBODY ELSE',
+      equal(evStale.progressAll, evFresh.progressAll) &&
+      equal(evStale.everyone, evFresh.everyone),
+      JSON.stringify([evStale.progressAll.tasks.overall,
+                      evFresh.progressAll.tasks.overall]));
+
+  /* ---- and how the page knows to ask again ---- */
+  const stampNow = async function () {
+    return (await ask('/api/objectives/stamp', EV[1])).body.stamp; };
+  let still = false;
+  for (let go = 0; go < 5 && !still; go++) {
+    const page = await screen(EV[1]);
+    still = Boolean(page.stamp) && page.stamp === await stampNow() &&
+            page.stamp === (await cardOf(EV[0])).body.stamp;
+  }
+  chk('NOTHING RECORDED IS THE SAME STAMP, however often it is asked', still,
+      await stampNow());
+  const stampA = await stampNow();
+  await tick(EV[1], 'ZZE-001', 0);
+  const stampB = await stampNow();
+  await tick(EV[1], 'ZZE-001', 0, undefined, '.');
+  const stampC = await stampNow();
+  chk('  AND A NOTE SAVED OR TAKEN AWAY IS A NEW ONE',
+      stampA !== stampB && stampB !== stampC && stampA !== stampC,
+      [stampA, stampB, stampC].join('  '));
+  /*
+    AND SO IS TOMORROW. Nobody has to do anything for a day to go red, so a
+    page left open over midnight has to be told as well.
+  */
+  const d0 = new Date();
+  chk('  and it is another one tomorrow, when today is no longer open',
+      stampA.split('|')[0] === [d0.getFullYear(), d0.getMonth() + 1,
+                                d0.getDate()].join('-'), stampA);
+  await db.query("DELETE FROM obj_log WHERE ref_id = 'ZZE-004' " +
+                 "AND owner_id = $1", [EV[2]]);
+  const stampD = await stampNow();
+  chk('  and so is a mark that has gone with its objective',
+      stampD !== stampC, stampC + '  ' + stampD);
+  await db.query('DELETE FROM obj_task_owner WHERE objective_id = $1',
+                 ['ZZE-005']);
+  chk('  and so is somebody taken off a role', await stampNow() !== stampD,
+      stampD);
+
+  /*
+    A MONTH'S WORKING DAYS ARE WORKED OUT ONCE AND REMEMBERED, which is most
+    of what this page used to spend its time on. What is handed out is a copy:
+    one caller sorting or emptying its own must not empty everybody's.
+  */
+  const wiped = [1, 2, 3].map(function () {
+    const days = obj.objWorkingDays('2019-02');    // nobody has asked for it
+    return days.splice(0).length;
+  });
+  chk('A MONTH THAT HAS BEEN WORKED OUT ONCE CANNOT BE SPOILT BY WHO READ IT',
+      wiped[0] > 15 && equal(wiped, [wiped[0], wiped[0], wiped[0]]),
+      wiped.join(' then '));
+  chk('  and it is not for somebody who has not signed in',
+      (await ask('/api/objectives/stamp', '')).status === 401);
 
   await wipeEv();
 

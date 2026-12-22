@@ -166,6 +166,15 @@ async function readObjLog(ownerId, leadOf) {
            by_name, by_id, at, history, marked_at, notes
       FROM obj_log`), leadOf);
 
+  const owners = {};
+  (await db.query(
+    `SELECT o.objective_id, o.employee_id
+       FROM obj_task_owner o ORDER BY o.objective_id, o.employee_id`))
+    .forEach(function (o) {
+      if (!owners[o.objective_id]) owners[o.objective_id] = [];
+      owners[o.objective_id].push(o.employee_id);
+    });
+
   const byKey = {};
   rows.forEach(function (r) {
     const markedAt = {};
@@ -217,11 +226,20 @@ async function readObjLog(ownerId, leadOf) {
     and then theirs takes over.
 
     Both keys are kept, so the tab that totals everybody can still read
-    each person's row individually.
+    each person's row individually. And `kept` is the rows as they were
+    recorded, before any of this, for asking about somebody other than
+    whoever is looking - see rowOf.
+
+    ONLY ON AN OBJECTIVE THEY ARE NAMED ON NOW, which is where their marks
+    go - see objTickOwner. Somebody taken off one still has a row on it,
+    and laid over the shared one it changed the department's figure for
+    them and for nobody else.
   */
+  const kept = Object.assign({}, byKey);
   if (mine) {
     rows.forEach(function (r) {
       if (String(r.owner_id || '') !== mine) return;
+      if ((owners[r.ref_id] || []).indexOf(mine) === -1) return;
       const own = objLogKey(r.period, r.kind, r.ref_id, mine);
       const shared = objLogKey(r.period, r.kind, r.ref_id);
       if (byKey[own]) byKey[shared] = byKey[own];
@@ -257,15 +275,6 @@ async function readObjLog(ownerId, leadOf) {
     An objective nobody is named on stays as one entry on its shared row,
     which is what it is today.
   */
-  const owners = {};
-  (await db.query(
-    `SELECT o.objective_id, o.employee_id
-       FROM obj_task_owner o ORDER BY o.objective_id, o.employee_id`))
-    .forEach(function (o) {
-      if (!owners[o.objective_id]) owners[o.objective_id] = [];
-      owners[o.objective_id].push(o.employee_id);
-    });
-
   const pairByKey = {};
   rows.forEach(function (r) {
     const owner = String(r.owner_id || '');
@@ -304,8 +313,44 @@ async function readObjLog(ownerId, leadOf) {
       byKey[objLogKey(r.period, r.kind, r.ref_id, owner)];
   });
 
-  return { byKey: byKey, pairByKey: pairByKey, owners: owners,
+  return { byKey: byKey, pairByKey: pairByKey, kept: kept, owners: owners,
            count: rows.length, owner: mine };
+}
+
+
+/**
+ * One person's row on one of their objectives: their own, or the shared one
+ * until they have one.
+ *
+ * It is what laying their squares over the shared ones comes to, asked about
+ * anybody. So what an admin is shown of somebody is what that person sees on
+ * their own Unique Roles tab.
+ */
+function rowOf(log, period, objectiveId, employeeId) {
+  const { objLogKey, OBJ_KIND_TASK: TASK } = require('./objectives');
+  return log.kept[objLogKey(period, TASK, objectiveId, employeeId)] ||
+         log.kept[objLogKey(period, TASK, objectiveId)] || null;
+}
+
+
+/**
+ * How the record stands, as one string. The same string twice is nothing
+ * recorded in between, so a page that keeps itself up to date asks for this
+ * and reads the rest only when it has moved.
+ *
+ * THE DAY IS IN IT, because a square turns red on its own at midnight with
+ * nobody saving anything. Not through db.query, which prints every question
+ * it is asked: this one is asked every few seconds, and eas.log is where a
+ * fault has to be found.
+ */
+async function objStamp() {
+  const r = (await db.pool.query(
+    `SELECT count(*) AS n, coalesce(extract(epoch from max(at)), 0) AS at,
+            (SELECT count(*) FROM obj_task_owner) AS named
+       FROM obj_log`)).rows[0];
+  const d = new Date();
+  return [d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(),
+          r.n, r.at, r.named].join('|');
 }
 
 
@@ -360,5 +405,5 @@ function expandByOwner(tasks, owners) {
 }
 
 
-module.exports = { readObjPlan, readObjTasks, readObjLog,
+module.exports = { readObjPlan, readObjTasks, readObjLog, rowOf, objStamp,
                    expandByOwner, pairId, splitPairId, PAIR };

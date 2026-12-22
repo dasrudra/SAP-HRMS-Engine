@@ -394,34 +394,50 @@ async function main() {
         got.code === 200, JSON.stringify(got.body));
 
   /*
-    REACHING THE GUARD AT ALL TAKES A STALE TOKEN, and that is worth saying
-    out loud rather than working around. The caller has to be a master
-    (requireMaster) and must not be the account being acted on (the guard
-    above), so with one master left there is normally nobody who can even
-    ask the question. The one person who can is somebody whose token still
-    says MASTER because it was issued before they were stood down - a token
-    is a snapshot, signed for eight hours, and nothing re-reads the database
-    to see whether it is still true.
+    A TOKEN IS SIGNED FOR THE DAY AND THE ROLE IS NOT. Both of these were
+    issued before the change: the one still says MASTER and the other still
+    says USER, and every route has to go by what the account says now.
 
-    So this is not a contrived fixture. It is the actual window in which the
-    guard has to hold, and it holds for up to JWT_TTL after any demotion.
+    The second is what sent somebody looking for a tab their role had just
+    given them. The Accounts page said Admin, and every screen went on being
+    a viewer's until they happened to sign out.
   */
   const staleMasterToken = signToken(MASTER2, 'MASTER');
-  check('a token issued before a demotion still opens the master routes',
-        (await call('GET', '/api/master/accounts', staleMasterToken)).code === 200);
+  check('STOOD DOWN IS STOOD DOWN AT ONCE, whatever their token still says',
+        (await call('GET', '/api/master/accounts', staleMasterToken)).code === 403);
 
+  const adminsOnly = '/api/objectives/person/' + VIEWER;
+  const turnedAway = (await call('GET', adminsOnly, viewer)).code;
+  got = await call('POST', '/api/master/role', master,
+                   { employee_id: VIEWER, role: 'ADMIN' });
+  const letIn = (await call('GET', adminsOnly, viewer)).code;
+  await call('POST', '/api/master/role', master,
+             { employee_id: VIEWER, role: 'USER' });
+  const awayAgain = (await call('GET', adminsOnly, viewer)).code;
+  check('AND MADE AN ADMIN IS AN ADMIN AT ONCE, without signing in again',
+        got.code === 200 && turnedAway === 403 && letIn === 200 &&
+        awayAgain === 403,
+        'before ' + turnedAway + ', as an admin ' + letIn + ', after ' +
+        awayAgain);
+
+  /*
+    THE GUARD ON THE LAST MASTER, asked directly. The caller has to be a
+    master and must not be the account being acted on, so over HTTP nobody
+    can put the question while there is only one: what is left for it is two
+    masters standing each other down at the same moment.
+  */
+  const refusal = async function (what) {
+    try { await what(); return ''; } catch (err) { return err.message; }
+  };
   if (outside === 0) {
-    got = await call('POST', '/api/master/remove', staleMasterToken,
-                     { employee_id: MASTER });
-    check('BUT IT STILL CANNOT REMOVE THE LAST MASTER',
-          got.code >= 400 && /only master account/.test(got.body.error || ''),
-          JSON.stringify(got.body));
+    const gone = await refusal(function () {
+      return accounts.removeAccount(MASTER2, MASTER); });
+    check('THE LAST MASTER CANNOT BE REMOVED',
+          /only master account/.test(gone), gone);
 
-    got = await call('POST', '/api/master/role', staleMasterToken,
-                     { employee_id: MASTER, role: 'USER' });
-    check('nor stand them down',
-          got.code >= 400 && /only master account/.test(got.body.error || ''),
-          JSON.stringify(got.body));
+    const down = await refusal(function () {
+      return accounts.setRole(MASTER2, MASTER, 'USER'); });
+    check('nor stood down', /only master account/.test(down), down);
   } else {
     note('the last-master guard is not exercised here: this database has ' +
          outside + ' master account' + (outside === 1 ? '' : 's') +
@@ -433,18 +449,17 @@ async function main() {
     /*
       AND THE OPPOSITE IS ASSERTED INSTEAD, which is the behaviour that
       actually applies here: with other masters present the guard must stay
-      quiet and let the change through. Done with the role route rather than
-      the remove route, so nothing is deleted and the fixture survives.
+      quiet and let the change through. Done with the role rather than a
+      removal, so nothing is deleted and the fixture survives.
     */
-    got = await call('POST', '/api/master/role', staleMasterToken,
-                     { employee_id: MASTER, role: 'USER' });
+    const quiet = await refusal(function () {
+      return accounts.setRole(MASTER2, MASTER, 'USER'); });
     check('WITH OTHER MASTERS IN THE DATABASE THE GUARD CORRECTLY STAYS QUIET',
-          got.code === 200, JSON.stringify(got.body));
+          quiet === '', quiet);
 
-    got = await call('POST', '/api/master/role', staleMasterToken,
-                     { employee_id: MASTER, role: 'MASTER' });
-    check('and the fixture master can be put back',
-          got.code === 200, JSON.stringify(got.body));
+    const back = await refusal(function () {
+      return accounts.setRole(MASTER2, MASTER, 'MASTER'); });
+    check('and the fixture master can be put back', back === '', back);
   }
 
   await call('POST', '/api/master/role', master,

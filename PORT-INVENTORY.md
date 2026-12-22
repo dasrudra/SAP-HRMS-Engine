@@ -211,6 +211,8 @@ start in January).
 | `tickObjTask` | DONE | `POST /api/objectives/tick-task` |
 | `tickObjMilestone` | DONE | `POST /api/objectives/tick-milestone` |
 | `saveObjSlotNote` | DONE | `POST /api/objectives/note` |
+| (new) | DONE | `GET /api/objectives/person/:id` - one person's unique roles, admins only |
+| (new) | DONE | `GET /api/objectives/stamp` - whether anything has been recorded since |
 
 The arithmetic (`objCountState`, `objTallyTotal`, `objTallyShare`,
 `objSlotCount`, `objWorkingDays`, `objDaysInMonth`, `objIsQuarterEnd`) is

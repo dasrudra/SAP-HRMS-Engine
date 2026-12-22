@@ -1118,19 +1118,23 @@
                       id="objTabTask" aria-selected="false"
                       data-sheet="task">Unique Roles
                 <u id="objCountTask"></u></button>
-              <!--
-                THE THIRD TAB IS NOT DRAWN FOR AN ORDINARY ACCOUNT.
-
-                It is everybody's unique roles in one table, which is
-                precisely what the Unique Roles screen keeps private. The
-                server does not send the figures to anybody else either -
-                a tab that is hidden on the page and sent anyway is one
-                devtools tab away from being read.
-              -->
               <button class="obj-tab" type="button" role="tab"
-                      id="objTabAll" aria-selected="false" hidden
+                      id="objTabAll" aria-selected="false"
                       data-sheet="all">Everyone
                 <u id="objCountAll"></u></button>
+              <!--
+                THE FOURTH TAB IS NOT DRAWN FOR AN ORDINARY ACCOUNT.
+
+                It opens each person's roles by name, with what they wrote
+                on them, which is precisely what the Unique Roles screen
+                keeps private. The server does not send it to anybody else
+                either - a tab that is hidden on the page and sent anyway
+                is one devtools tab away from being read.
+              -->
+              <button class="obj-tab" type="button" role="tab"
+                      id="objTabOver" aria-selected="false" hidden
+                      data-sheet="overall">Overall Unique Roles
+                <u id="objCountOver"></u></button>
             </div>
 
             <!--
@@ -1570,6 +1574,30 @@
   </div>
 </div>
 
+<!--
+  ONE PERSON'S UNIQUE ROLES, opened from their face on the Overall tab. Out
+  here for the reason the leave card is, and built of the same pieces, so
+  there is one idea of what somebody's status card looks like.
+-->
+<div class="lvs-sheet ovs" id="ovSheet" hidden>
+  <div class="lvs-card" role="dialog" aria-modal="true"
+       aria-labelledby="ovName">
+    <div class="lvs-head">
+      <span class="lvs-av" id="ovAv"></span>
+      <span class="lvs-who">
+        <b id="ovName">&mdash;</b>
+        <span id="ovMeta"></span>
+      </span>
+      <span class="lvs-right">
+        <select class="lvs-year" id="ovMonth" aria-label="Month"></select>
+        <button class="lvs-x" id="ovClose" type="button"
+                aria-label="Close">&times;</button>
+      </span>
+    </div>
+    <div class="lvs-body" id="ovBody"></div>
+  </div>
+</div>
+
 <script>
 (function () {
   'use strict';
@@ -1671,6 +1699,9 @@
     state.boot = null;
     state.team = null;
     state.trail = [];
+    // Somebody else may be the next to sign in here, and the objectives on
+    // this page were read for whoever is leaving it.
+    objForget();
     try { sessionStorage.removeItem(TOKEN_STORE); } catch (e) { /* fine */ }
     byId('portalRoot').hidden = true;
     byId('signinCard').hidden = false;
@@ -1893,7 +1924,8 @@
     */
     if (name === 'objective') {
       wireObjective();
-      if (!OBJ.data) loadObjective('');
+      if (OBJ.data) objLiveBeat();
+      else loadObjective('');
       return;
     }
 
@@ -4502,10 +4534,11 @@
   // than typed. This file draws what it is handed - see getObjectives.
   const OBJ = {
     data: null,
-    sheet: 'plan',        // which of the two is on screen
+    sheet: 'plan',        // plan, task, all or overall: which is on screen
     period: '',           // the month being recorded against
     openId: '',           // the card that is open, if any
     asked: 0,             // the newest request for this page - see below
+    got: 0,               // and the last of them to have been answered
     group: 'ALL',         // the module filter, on the Unique Roles side
     weight: 'ALL',        // the weight filter, on the SMART Objective side
     freq: 'ALL',          // the frequency filter, on the Unique Roles side
@@ -4580,13 +4613,16 @@
         encodeURIComponent(period || OBJ.period || ''))
       .then(function (data) {
         if (mine !== OBJ.asked) return;
+        OBJ.got = mine;
         ((data.tasks && data.tasks.list) || []).forEach(objExpand);
         OBJ.data = data;
         OBJ.period = data.period;
         renderObj(data);
       })
       .catch(function (err) {
-        if (mine !== OBJ.asked || quiet) return;
+        if (mine !== OBJ.asked) return;
+        OBJ.got = mine;
+        if (quiet) return;
         if (list) {
           list.innerHTML = '<div class="obj-empty"><strong>Could not load</strong>' +
             '<span>' + escapeHtml(String(err && err.message || err)) +
@@ -4628,12 +4664,28 @@
   }
 
 
+  /** Whether the tab on screen is about people, not about objectives. */
+  function objOfPeople() {
+    return OBJ.sheet === 'all' || OBJ.sheet === 'overall';
+  }
+
+
   function renderObj(data) {
     const sub = document.getElementById('objSub');
     if (sub) {
       const n = data.monthIndex >= 0 ? data.monthIndex + 1 : 0;
       sub.textContent = data.periodLabel +
         (n ? '  \u00B7  month ' + n + ' of ' + (data.periods || []).length : '');
+    }
+
+    /*
+      Somebody who was on Overall and has stopped being an admin must not be
+      left looking at an empty tab with no way back, or at the card they had
+      open on it.
+    */
+    if (OBJ.sheet === 'overall' && !data.overall) {
+      OBJ.sheet = 'plan';
+      closeOverall();
     }
 
     const cp = document.getElementById('objCountPlan');
@@ -4659,12 +4711,11 @@
         it on the SMART tab would mean switching tabs to upload the file
         that fills the tab you are looking at.
       */
-      bk.hidden = !(data.me && data.me.admin) || OBJ.sheet === 'all';
+      bk.hidden = !(data.me && data.me.admin) || objOfPeople();
     }
 
-
     [['objTabPlan', 'plan'], ['objTabTask', 'task'],
-     ['objTabAll', 'all']].forEach(function (pair) {
+     ['objTabAll', 'all'], ['objTabOver', 'overall']].forEach(function (pair) {
       const el = document.getElementById(pair[0]);
       if (!el) return;
       el.classList.toggle('is-on', OBJ.sheet === pair[1]);
@@ -4672,20 +4723,15 @@
                       OBJ.sheet === pair[1] ? 'true' : 'false');
     });
 
-    const tabAll = document.getElementById('objTabAll');
-    if (tabAll) {
-      tabAll.hidden = !data.everyone;
-      const n = document.getElementById('objCountAll');
-      if (n && data.everyone) {
-        n.textContent = String(data.everyone.rows.length);
-      }
-    }
-
-    /*
-      An admin who was on Everyone and has somehow stopped being one must
-      not be left looking at an empty third tab with no way back.
-    */
-    if (OBJ.sheet === 'all' && !data.everyone) OBJ.sheet = 'plan';
+    // Each of the two about people is there when the server sends what is on
+    // it: Everyone to everybody, and Overall to an admin.
+    [['objTabAll', 'objCountAll', data.everyone],
+     ['objTabOver', 'objCountOver', data.overall]].forEach(function (t) {
+      const tab = document.getElementById(t[0]);
+      const count = document.getElementById(t[1]);
+      if (tab) tab.hidden = !t[2];
+      if (count) count.textContent = t[2] ? t[2].rows.length : '';
+    });
 
     renderObjStats(data);
     renderObjHead(data);
@@ -4860,12 +4906,11 @@
 
     /*
       THE CARDS FOLLOW THE TAB. Unique Roles is the reader's own work, so
-      its cards are their own; Everyone is the department, so its cards
-      are the department's - counted in pairs, which is what that tab is
-      for. An admin without the department figures falls back to their
-      own rather than showing a blank card.
+      its cards are their own; Everyone and Overall are the department, so
+      their cards are the department's - counted in pairs, which is what
+      those tabs are for.
     */
-    const dept = (OBJ.sheet === 'all' && data.progressAll) || all;
+    const dept = objOfPeople() ? data.progressAll : all;
     const side = OBJ.sheet === 'plan' ? all.plan : dept.tasks;
     const month = side.month;
     const whole = side.overall;
@@ -5000,11 +5045,11 @@
     if (!box) return;
 
     /*
-      NO CHIPS ON EVERYONE. They filter the list of objectives, and that
-      tab is a list of people - a module chip there would read as a filter
-      and do nothing, which is worse than not being offered.
+      NO CHIPS ON EVERYONE OR OVERALL. They filter the list of objectives,
+      and those tabs are lists of people - a module chip there would read
+      as a filter and do nothing, which is worse than not being offered.
     */
-    if (OBJ.sheet === 'all') { box.innerHTML = ''; return; }
+    if (objOfPeople()) { box.innerHTML = ''; return; }
 
     /*
       ON THE SMART OBJECTIVE SIDE THE CHIPS FILTER BY WEIGHT.
@@ -5128,7 +5173,7 @@
 
 
   /*
-    ---- EVERYBODY'S UNIQUE ROLES, FOR AN ADMIN ----
+    ---- HOW FAR ALONG EVERYBODY IS, FOR EVERYBODY ----
 
     One row per person. Sorted by who is furthest behind, because that is
     the question the tab is opened to answer - alphabetical would make you
@@ -5253,6 +5298,361 @@
   }
 
 
+  /*
+    =======================================================================
+     OVERALL UNIQUE ROLES, FOR AN ADMIN
+    =======================================================================
+
+    Everybody as a face, the way the Bi-Weekly page has its four sections.
+    The ring round a face is that person's month in the colours of their own
+    squares, and pressing it opens their roles - see openOverall.
+  */
+  const OV_STATES = [['onTime', 'is-y', 'On time'], ['late', 'is-l', 'Delayed'],
+                     ['notDone', 'is-n', 'Not done'],
+                     ['upcoming', '', 'Upcoming']];
+
+
+  /** '16 roles - 2 of 113 done', under a name. */
+  function ovSays(p) {
+    return p.roles + (p.roles === 1 ? ' role' : ' roles') + ' \u00B7 ' +
+      (p.slots ? (p.onTime + p.late) + ' of ' + p.slots + ' done'
+               : 'nothing due');
+  }
+
+
+  /**
+   * How long each arc of a ring is, out of 100.
+   *
+   * NONE IS TOO SHORT TO SEE. One check in a hundred and thirteen is three
+   * degrees of a circle, and the first green somebody earns has to show, so
+   * it is given that much out of the longest.
+   */
+  function ovShares(p) {
+    const LEAST = 3;
+    const all = OV_STATES.map(function (s) {
+      return p.slots ? (p[s[0]] / p.slots) * 100 : 0;
+    });
+    const long = all.indexOf(Math.max.apply(null, all));
+    return all.map(function (n) { return n ? Math.max(n, LEAST) : 0; })
+      .map(function (n, i, up) {
+        return i !== long ? n
+          : n - up.reduce(function (a, b) { return a + b; }, 0) + 100;
+      });
+  }
+
+
+  function ovPick(p) {
+    // Upcoming has no arc: it is the part of the track nothing covers.
+    const arc = function (s) {
+      return s[1] ? '<circle class="ov-arc ' + s[1] + '" cx="50" cy="50" ' +
+        'r="47" pathLength="100"></circle>' : '';
+    };
+    return '<button type="button" class="ov-pick" data-ov="' +
+        escapeHtml(p.id) + '">' +
+      '<span class="ov-disc" aria-hidden="true">' +
+        '<svg viewBox="0 0 100 100">' +
+          '<circle class="ov-arc" cx="50" cy="50" r="47"></circle>' +
+          OV_STATES.map(arc).join('') + '</svg>' +
+        '<span class="ov-face">' + escapeHtml(leaveInitials(p.name)) +
+          '<img src="/api/team/photo/' + encodeURIComponent(p.id) +
+          '" alt=""></span>' +
+      '</span>' +
+      '<span class="ov-name">' + escapeHtml(p.name || p.id) + '</span>' +
+      '<span class="ov-note"></span>' +
+    '</button>';
+  }
+
+
+  /**
+   * The faces are drawn once and the rings are painted on them, so that an
+   * update moves one ring instead of loading thirty-six photographs again.
+   */
+  function objDrawOverall(box, data) {
+    const rows = data.overall.rows;
+    if (!rows.length) {
+      box.innerHTML = '<div class="obj-empty"><strong>Nobody is named on a ' +
+        'unique role yet</strong><span>Upload the workbook and confirm the ' +
+        'names it proposes, and everybody appears here.</span></div>';
+      return;
+    }
+
+    const who = rows.map(function (p) { return p.id + p.name; }).join('|');
+    let sky = box.querySelector('.ov-sky');
+    if (!sky || sky.getAttribute('data-who') !== who) {
+      box.innerHTML = '<div class="ov-sky" data-who="' + escapeHtml(who) +
+          '"><div class="ov-key">' + OV_STATES.map(function (s) {
+            return '<span><i class="' + s[1] + '"></i>' + s[2] + '</span>';
+          }).join('') + '</div>' +
+        '<div class="ov-ring">' + rows.map(ovPick).join('') + '</div></div>';
+      sky = box.querySelector('.ov-sky');
+      // No photograph is initials, which are under it already.
+      sky.querySelectorAll('img').forEach(function (img) {
+        img.addEventListener('error', function () { img.remove(); });
+      });
+    }
+
+    sky.querySelectorAll('.ov-pick').forEach(function (el, i) {
+      const p = rows[i];
+      const share = ovShares(p);
+      let at = 0;
+      el.querySelectorAll('.ov-arc[pathLength]').forEach(function (arc, k) {
+        // A hair of the track between one colour and the next.
+        const gap = share[k] > 0 && share[k] < 100 ? .9 : 0;
+        arc.style.strokeDasharray = (share[k] - gap).toFixed(2) + ' 200';
+        arc.style.strokeDashoffset = (-at).toFixed(2);
+        at += share[k];
+      });
+      el.querySelector('.ov-note').textContent = ovSays(p);
+      el.title = OV_STATES.map(function (s) {
+        return p[s[0]] + ' ' + s[2].toLowerCase();
+      }).join(', ');
+    });
+  }
+
+
+  /*
+    ---- ONE PERSON'S CARD ----
+
+    `id` is whose, and nothing while it is shut. It is on a month of its own,
+    so looking back at October in it does not move the page behind it.
+  */
+  const OV = { id: '', period: '', data: null, openId: '', asked: 0 };
+
+
+  function openOverall(id) {
+    const p = OBJ.data.overall.rows.filter(function (r) {
+      return r.id === id; })[0];
+    if (!p) return;
+    OV.id = id;
+    OV.period = OBJ.period;
+    OV.data = null;
+    OV.openId = '';
+
+    const av = byId('ovAv');
+    av.textContent = leaveInitials(p.name);
+    const face = new Image();
+    face.alt = '';
+    face.className = 'lvs-face';
+    face.addEventListener('error', function () { face.remove(); });
+    face.src = '/api/team/photo/' + encodeURIComponent(id);
+    av.appendChild(face);
+    byId('ovName').textContent = p.name || id;
+    byId('ovMeta').textContent = id;
+    ovFillMonths(OBJ.data);
+    byId('ovBody').innerHTML =
+      '<div class="lvs-big"><span class="lvs-lab">Reading their unique roles' +
+      '</span></div>';
+    byId('ovSheet').hidden = false;
+    byId('ovClose').focus();
+    return loadOverall();
+  }
+
+
+  /** Shut, and back on the face it was opened from. */
+  function closeOverall() {
+    // Found again by whose it is: the faces may have been drawn anew under it.
+    const face = document.querySelector('.ov-pick[data-ov="' + OV.id + '"]');
+    byId('ovSheet').hidden = true;
+    OV.id = '';
+    OV.data = null;
+    OV.asked++;           // an answer on its way is for a card that has gone
+    if (face) face.focus({ preventScroll: true });
+  }
+
+
+  /** The months that have come round, with the card's own picked. */
+  function ovFillMonths(data) {
+    byId('ovMonth').innerHTML = data.periods.filter(function (p) {
+      return p <= data.current || p === OV.period;
+    }).map(function (p) {
+      return '<option value="' + p + '"' + (p === OV.period ? ' selected' : '') +
+             '>' + escapeHtml(objMonthName(p)) + '</option>';
+    }).join('');
+  }
+
+
+  /** `quiet` as in loadObjective: it is on screen, and this is it again. */
+  function loadOverall(quiet) {
+    const mine = ++OV.asked;
+    return get('/api/objectives/person/' + encodeURIComponent(OV.id) +
+        '?period=' + encodeURIComponent(OV.period))
+      .then(function (out) {
+        if (mine !== OV.asked) return;
+        out.roles.forEach(objExpand);
+        OV.data = out;
+        drawOverall();
+      })
+      .catch(function (err) {
+        if (mine !== OV.asked || quiet) return;
+        byId('ovBody').innerHTML = '<div class="lvs-big"><div>' +
+          '<div class="lvs-lab">Not available</div><div class="ovs-said">' +
+          escapeHtml(err && err.message || err) + '</div></div></div>';
+      });
+  }
+
+
+  function drawOverall() {
+    const data = OV.data;
+    const who = data.person;
+    byId('ovMeta').textContent = [who.id, who.module, who.designation]
+      .filter(Boolean).join(' \u00B7 ');
+
+    const m = data.month || { roles: 0, slots: 0, onTime: 0, late: 0,
+                              notDone: 0, upcoming: 0, at: 0 };
+    const html = '<div class="lvs-big">' +
+        '<div><div class="lvs-lab">Done in ' +
+          escapeHtml(objMonthName(data.period)) + '</div>' +
+          '<div class="lvs-n">' + (m.onTime + m.late) +
+            '<span class="ovs-of">of ' + m.slots + '</span></div></div>' +
+        '<div class="lvs-of"><div class="lvs-lab">Unique roles</div>' +
+          '<b>' + m.roles + '</b>' +
+          '<div class="lvs-sub">' + (m.at
+            ? 'last update ' + objDayStamp(m.at) : 'no update yet') +
+          '</div></div>' +
+      '</div>' +
+      '<div class="lvs-cts">' + OV_STATES.map(function (s) {
+        return '<div class="lvs-ct ' + s[1] + '"><b>' + m[s[0]] + '</b><span>' +
+          s[2] + '</span></div>';
+      }).join('') + '</div>' +
+      '<div class="ovs-roles">' + data.roles.map(function (t) {
+        return ovRole(t, data);
+      }).join('') + '</div>';
+
+    // Redrawn under somebody reading it, so they are left where they were.
+    const body = byId('ovBody');
+    const on = document.activeElement;
+    const role = on && on.getAttribute('data-ov-role');
+    const at = body.scrollTop;
+    body.innerHTML = html;
+    body.scrollTop = at;
+    const now = role && body.querySelector('[data-ov-role="' + role + '"]');
+    if (now) now.focus({ preventScroll: true });
+  }
+
+
+  /**
+   * One of their roles: what it is, its month in colour, and what they wrote.
+   *
+   * The latest thing written is on it, and pressing it opens the rest. One
+   * with nothing written has nothing to open, so it is not a button.
+   */
+  function ovRole(t, data) {
+    const notes = Object.keys(t.notes || {}).map(Number)
+      .sort(function (a, b) { return b - a; });
+    const open = OV.openId === t.id && notes.length;
+    const last = notes.length ? t.notes[notes[0]] : null;
+
+    const inside = '<span class="ovs-w"><span class="ovs-id">' +
+        escapeHtml(t.id) + '</span><b>' + escapeHtml(t.name) + '</b>' +
+        objChips(t) + '</span>' +
+      '<span class="ovs-s">' + objStrip(t, data) + objStripSays(t, data) +
+      '</span>' +
+      (last && !open
+        ? '<span class="ovs-last"><b>' + escapeHtml(objDayStamp(last.at)) +
+          '</b>' + escapeHtml(last.t) + '</span>' : '') +
+      (last
+        ? '<span class="ovs-n">' + (open ? 'Hide' : notes.length +
+          (notes.length === 1 ? ' note' : ' notes')) + '</span>' : '');
+
+    return '<div class="ovs-role">' + (last
+      ? '<button type="button" class="ovs-r" data-ov-role="' +
+        escapeHtml(t.id) + '" aria-expanded="' + Boolean(open) + '">' +
+        inside + '</button>'
+      : '<div class="ovs-r">' + inside + '</div>') +
+      (open ? ovNotes(t, notes, data) : '') + '</div>';
+  }
+
+
+  /** What was written on it this month, the newest first, each in colour. */
+  function ovNotes(t, slots, data) {
+    const freq = String(t.frequency || '').toUpperCase();
+    return '<ol class="ovs-notes">' + slots.map(function (slot) {
+      const n = t.notes[slot];
+      const c = t.cells[slot] || {};
+      const tag = freq === 'DAILY' ? data.days.work[slot]
+        : freq === 'WEEKLY' ? 'W' + (slot + 1) : objMonthShort(data.period);
+      return '<li><i class="' + (OBJ_CELL[c.state] || '') + '">' + tag +
+          '</i><div><b>' +
+          escapeHtml(objSlotLabel(t.frequency, slot, data.period, data)) +
+          '</b><p>' + escapeHtml(n.t) + '</p><span>Saved ' +
+          escapeHtml(objDayStamp(n.made || n.at)) +
+          (n.n > 1 ? ' &middot; changed ' + escapeHtml(objDayStamp(n.at)) : '') +
+        '</span></div></li>';
+    }).join('') + '</ol>';
+  }
+
+
+  function wireOverall() {
+    const sheet = byId('ovSheet');
+    byId('ovMonth').addEventListener('change', function () {
+      OV.period = this.value;
+      OV.openId = '';
+      loadOverall();
+    });
+    sheet.addEventListener('click', function (e) {
+      // The dark area or the cross, and not the card.
+      if (e.target === sheet || e.target.closest('#ovClose')) {
+        closeOverall();
+        return;
+      }
+      const role = e.target.closest('[data-ov-role]');
+      if (!role) return;
+      const id = role.getAttribute('data-ov-role');
+      OV.openId = OV.openId === id ? '' : id;
+      drawOverall();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !sheet.hidden) closeOverall();
+    });
+  }
+
+
+  /*
+    ---- EVERYONE AND OVERALL KEEP THEMSELVES UP TO DATE ----
+
+    Both are about what other people are doing, so somebody saving a note at
+    their own desk changes this page by itself. It asks whether anything has
+    been recorded, which costs next to nothing, and reads the page again only
+    when something has.
+
+    NOT ON THE OTHER TWO, which are where people are writing, and not in a
+    browser tab nobody is looking at.
+  */
+  const OBJ_LIVE_MS = 5000;
+
+  function objLiveBeat() {
+    const idle = function () {
+      return !state.token || state.view !== 'objective' || document.hidden ||
+             !OBJ.data || !objOfPeople() || OBJ.got !== OBJ.asked;
+    };
+    if (idle()) return Promise.resolve();
+    return get('/api/objectives/stamp').then(function (r) {
+      // Something may have been pressed while this was being asked.
+      if (idle()) return null;
+      return Promise.all([
+        r.stamp !== OBJ.data.stamp ? loadObjective('', true) : null,
+        OV.data && r.stamp !== OV.data.stamp ? loadOverall(true) : null
+      ]);
+    }).catch(function () { /* no answer. The next one asks again. */ });
+  }
+
+
+  /** Nothing of one person's objectives is left for the next to sign in. */
+  function objForget() {
+    closeOverall();
+    OBJ.asked++;
+    OBJ.got = OBJ.asked;
+    OBJ.data = null;
+    OBJ.sheet = 'plan';
+    OBJ.period = '';
+    OBJ.openId = '';
+    OBJ.note = null;
+    ['objList', 'objStats', 'objBookOut'].forEach(function (id) {
+      byId(id).innerHTML = '';
+    });
+  }
+
+
   /**
    * Draws the list, and leaves whoever is writing in it where they were.
    *
@@ -5289,6 +5689,7 @@
       box.innerHTML = renderObjEveryone(data);
       return;
     }
+    if (OBJ.sheet === 'overall') { objDrawOverall(box, data); return; }
 
     if (OBJ.sheet === 'plan') {
       if (!data.plan.filled) {
@@ -5859,9 +6260,9 @@
     return objLive(t) - 1;
   }
 
-  function objStrip(t) {
+  function objStrip(t, data) {
     let html = '';
-    const now = objNowSlot(t, OBJ.data);
+    const now = objNowSlot(t, data);
     (t.cells || []).forEach(function (c) {
       html += '<i class="' + (OBJ_CELL[c.state] || '') +
         (c.slot === now ? ' is-now' : '') + '"></i>';
@@ -6099,9 +6500,55 @@
   }
 
 
-  function objTaskCard(t, data) {
-    const freq = String(t.frequency || '').toUpperCase();
+  /** How often, whose module and which side, under a role's name. */
+  function objChips(t) {
+    return '<div class="obj-meta">' +
+      '<span class="obj-freq" data-f="' +
+        escapeHtml(String(t.frequency || '').toUpperCase()) + '">' +
+        escapeHtml(t.frequency) + '</span>' +
+      '<span class="obj-chip">' + escapeHtml(t.group) + '</span>' +
+      '<span class="obj-chip">' + escapeHtml(t.area) + '</span>' +
+      (t.kpi ? '<span class="obj-chip">KPI</span>' : '') +
+    '</div>';
+  }
 
+
+  /** What the bars come to, in the line under them. */
+  function objStripSays(t, data) {
+    const say = function (words, tone) {
+      return '<div class="obj-strip-l' + (tone ? ' ' + tone : '') + '">' +
+             words + '</div>';
+    };
+    if (!t.slots) {
+      return say(t.dueIn
+        ? 'Quarterly &middot; due in ' + escapeHtml(objMonthName(t.dueIn))
+        : 'Not due in ' + escapeHtml(objMonthName(data.period)));
+    }
+    if (t.late && t.late === t.marked && !t.silent && !t.missed) {
+      return say(t.done + ' of ' + t.elapsed + ' &middot; marked late',
+                 'is-late');
+    }
+    if (!t.elapsed) {
+      // The slot has not come round yet - a monthly objective all month,
+      // every objective in a month that has not started. `done` is
+      // deliberately zero here, so the count that gets printed is `marked`.
+      return say(t.marked
+        ? 'Marked done for ' + escapeHtml(objMonthShort(data.period))
+        : 'Not marked yet');
+    }
+    if (t.missed) {
+      return say(t.done + ' of ' + t.elapsed + ' &middot; ' + t.missed +
+                 ' missed', 'is-bad');
+    }
+    if (t.silent) {
+      return say(t.done + ' of ' + t.elapsed + ' &middot; ' + t.silent +
+                 ' not marked', 'is-bad');
+    }
+    return say(t.done + ' of ' + t.elapsed + ' done');
+  }
+
+
+  function objTaskCard(t, data) {
     /*
       EVERY FREQUENCY OPENS THE SAME WAY.
 
@@ -6129,46 +6576,14 @@
         (t.due ? objTickIcon() + 'Mark' : 'Open') + '</button>';
     }
 
-    let under;
-    if (!t.slots) {
-      under = '<div class="obj-strip-l">' + (t.dueIn
-        ? 'Quarterly &middot; due in ' + escapeHtml(objMonthName(t.dueIn))
-        : 'Not due in ' + escapeHtml(objMonthName(data.period))) + '</div>';
-    } else if (t.late && t.late === t.marked && !t.silent && !t.missed) {
-      under = '<div class="obj-strip-l is-late">' + t.done + ' of ' +
-        t.elapsed + ' &middot; marked late</div>';
-    } else if (!t.elapsed) {
-      // The slot has not come round yet - a monthly objective all month,
-      // every objective in a month that has not started. `done` is
-      // deliberately zero here, so the count that gets printed is `marked`.
-      under = '<div class="obj-strip-l">' +
-        (t.marked ? 'Marked done for ' + escapeHtml(objMonthShort(data.period))
-                  : 'Not marked yet') + '</div>';
-    } else if (t.missed) {
-      under = '<div class="obj-strip-l is-bad">' + t.done + ' of ' +
-        t.elapsed + ' &middot; ' + t.missed + ' missed</div>';
-    } else if (t.silent) {
-      under = '<div class="obj-strip-l is-bad">' + t.done + ' of ' +
-        t.elapsed + ' &middot; ' + t.silent + ' not marked</div>';
-    } else {
-      under = '<div class="obj-strip-l">' + t.done + ' of ' + t.elapsed +
-        ' done</div>';
-    }
-
     return '<div class="obj-card">' +
       '<div>' +
         '<div class="obj-card-s" style="margin:0 0 4px;font-weight:700;' +
           'letter-spacing:.3px">' + escapeHtml(t.id) + '</div>' +
         '<div class="obj-card-t">' + escapeHtml(t.name) + '</div>' +
-        '<div class="obj-meta">' +
-          '<span class="obj-freq" data-f="' + escapeHtml(freq) + '">' +
-            escapeHtml(t.frequency) + '</span>' +
-          '<span class="obj-chip">' + escapeHtml(t.group) + '</span>' +
-          '<span class="obj-chip">' + escapeHtml(t.area) + '</span>' +
-          (t.kpi ? '<span class="obj-chip">KPI</span>' : '') +
-        '</div>' +
+        objChips(t) +
       '</div>' +
-      '<div>' + objStrip(t) + under + '</div>' +
+      '<div>' + objStrip(t, data) + objStripSays(t, data) + '</div>' +
       '<div class="obj-acts">' + act + '</div>' +
     '</div>';
   }
@@ -6713,6 +7128,9 @@
       const sheet = e.target.closest('[data-obj-sheet]');
       if (sheet) { objShowSheet(sheet.getAttribute('data-obj-sheet')); return; }
 
+      const face = e.target.closest('[data-ov]');
+      if (face) { openOverall(face.getAttribute('data-ov')); return; }
+
       const step = e.target.closest('[data-obj-step]');
       if (step) {
         const m = OBJ.note && objSmartById(OBJ.note.ref);
@@ -6820,6 +7238,11 @@
       .addEventListener('click', function () { objShowSheet('task'); });
     document.getElementById('objTabAll')
       .addEventListener('click', function () { objShowSheet('all'); });
+    document.getElementById('objTabOver')
+      .addEventListener('click', function () { objShowSheet('overall'); });
+    wireOverall();
+    setInterval(objLiveBeat, OBJ_LIVE_MS);
+    document.addEventListener('visibilitychange', objLiveBeat);
 
     document.getElementById('objPrev').addEventListener('click', function () {
       objStepMonth(-1);
@@ -7609,10 +8032,12 @@
 
 
   function objShowSheet(which) {
-    OBJ.sheet = (which === 'task' || which === 'all') ? which : 'plan';
+    OBJ.sheet = ['task', 'all', 'overall'].indexOf(which) !== -1
+      ? which : 'plan';
     OBJ.openId = '';
     OBJ.note = null;
     if (OBJ.data) renderObj(OBJ.data);
+    objLiveBeat();
   }
 
 
@@ -9506,6 +9931,11 @@
     objSmart: objSmart,
     objSmartById: objSmartById,
     OBJ: OBJ,
+    ovShares: ovShares,
+    openOverall: openOverall,
+    closeOverall: closeOverall,
+    objLiveBeat: objLiveBeat,
+    OV: OV,
 
     loadTeam: loadTeam,
     renderTeam: renderTeam,

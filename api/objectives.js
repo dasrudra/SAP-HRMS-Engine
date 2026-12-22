@@ -161,9 +161,17 @@ const WORK_DAYS = (function () {
  * Built with local-time Dates exactly as the original does. A date made at
  * local midnight and read with getDay() gives the weekday of that calendar
  * date, which is the question being asked.
+ *
+ * REMEMBERED, because a month's working days do not change while the server
+ * is up, and this is asked once for every square of every person: it was
+ * most of the time the page took to answer. A copy each time, so nobody who
+ * changes theirs changes everybody's.
  */
+const workingDaysOf = {};
 function objWorkingDays(period) {
   const key = String(period);
+  if (workingDaysOf[key]) return workingDaysOf[key].slice();
+
   const y = Number(key.slice(0, 4));
   const m = Number(key.slice(5, 7));
   const out = [];
@@ -173,7 +181,8 @@ function objWorkingDays(period) {
   for (let d = 1; d <= last; d++) {
     if (WORK_DAYS.indexOf(new Date(y, m - 1, d).getDay()) !== -1) out.push(d);
   }
-  return out;
+  workingDaysOf[key] = out;
+  return out.slice();
 }
 
 

@@ -586,13 +586,37 @@ async function setDetails(actor, employeeId, fullName, email) {
  * must change its password, and a boot call is not worth failing over this.
  */
 async function mustChangeFor(employeeId) {
+  return (await standingOf(employeeId)).mustChange;
+}
+
+
+/**
+ * What the account says about somebody NOW: the two things a token was
+ * signed with and cannot be corrected on.
+ *
+ *   { mustChange: false, role: 'ADMIN' }
+ *
+ * THE ROLE IS HERE FOR THE REASON must_change IS. "Make admin" used to
+ * reach the person only the next time they signed in, because every route
+ * asked the token and the token was signed in the morning: the Accounts
+ * page said Admin, and their screens went on being a viewer's all day.
+ * Taking it away waited for the same thing.
+ *
+ * An empty role is "the account does not say" - there is no row, or it
+ * could not be read - and the caller goes by the token.
+ */
+async function standingOf(employeeId) {
   try {
     const rows = await db.query(
-      'SELECT must_change FROM account WHERE employee_id = $1', [employeeId]);
-    return rows.length ? Boolean(rows[0].must_change) : false;
+      'SELECT must_change, role FROM account WHERE employee_id = $1',
+      [employeeId]);
+    return {
+      mustChange: rows.length ? Boolean(rows[0].must_change) : false,
+      role: rows.length ? String(rows[0].role || '') : ''
+    };
   } catch (e) {
-    console.error('[accounts] could not read must_change: ' + e.message);
-    return false;
+    console.error('[accounts] could not read the account: ' + e.message);
+    return { mustChange: false, role: '' };
   }
 }
 
@@ -666,7 +690,7 @@ module.exports = {
   logAuth, pruneAuthLog, auditLog,
   listAccounts, alertEmails, countMasters,
   setRole, removeAccount, resetPassword, grantToEmployeeId, setDetails,
-  noteSignIn, changeMyPassword, mustChangeFor,
+  noteSignIn, changeMyPassword, mustChangeFor, standingOf,
   oneTimePassword, cleanName, isRealRole, said, ensureAccountFor,
   AUTH_LOG_DAYS, EMP_ID_MIN, EMP_ID_MAX, MIN_PASSWORD
 };

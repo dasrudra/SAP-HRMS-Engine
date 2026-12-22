@@ -60,7 +60,16 @@ async function requireAuth(req, res, next) {
   tokenOk(req, res, async function () {
     try {
       if (OPEN_WHILE_MUST_CHANGE.indexOf(req.path) !== -1) return next();
-      if (!(await accounts.mustChangeFor(req.user.employeeId))) return next();
+
+      /*
+        AND THE ROLE IS THE ACCOUNT'S, NOT THE TOKEN'S. A token is signed at
+        sign-in and good for the day, so somebody made an admin at ten was
+        a viewer until they signed out - on every screen here, because
+        every one of them reads req.user. See standingOf.
+      */
+      const now = await accounts.standingOf(req.user.employeeId);
+      if (now.role) req.user.role = now.role;
+      if (!now.mustChange) return next();
       return res.status(403).json({
         ok: false,
         mustChange: true,
@@ -443,6 +452,10 @@ app.get('/vendor/:file', function (req, res) {
 // Timing, so the speed is a number and not an impression.
 // ---------------------------------------------------------------------------
 app.use(function (req, res, next) {
+  // Asked every few seconds by every open Everyone tab. A line for each
+  // would bury the ones that matter.
+  if (req.path === '/api/objectives/stamp') return next();
+
   const started = Date.now();
   res.on('finish', function () {
     console.log('[api] ' + res.statusCode + '  ' + (Date.now() - started) +
@@ -1021,6 +1034,52 @@ app.get('/api/presence', requireAuth, async function (req, res) {
 });
 
 
+/** The month asked for, or this one if that is not a month of the period. */
+function objAskedFor(period, periods, now) {
+  const want = String(period || '').trim();
+  if (periods.indexOf(want) !== -1) return want;
+  const current = obj.objPeriodOf(now);
+  return periods.indexOf(current) !== -1
+    ? current
+    : periods[periods.length - 1];   // past the end: show the last month
+}
+
+
+/**
+ * One unique role with one month's marks on it, as the page draws it.
+ *
+ * WHAT THE PAGE DRAWS, and nothing else. Measurement, Remarks and
+ * Responsible Person are real columns that no part of this screen puts on
+ * screen - three hundred bytes an objective, ninety times over, serialised
+ * twice on the way out for nobody.
+ */
+function objTaskRow(t, entry, want, now, mine) {
+  const state = obj.objTaskState(t, entry ? entry.marks : '', want, now,
+                                 entry ? entry.markedAt : null);
+  return {
+    id: t.id, category: t.category, name: t.name, group: t.group,
+    area: t.area, kpi: t.kpi, description: t.description,
+    target: t.target, frequency: t.frequency,
+    marks: state.marks, slots: state.slots, elapsed: state.elapsed,
+    done: state.done, missed: state.missed, silent: state.silent,
+    marked: state.marked, late: state.late,
+    // See objStateChars: the colours, one character each.
+    states: obj.objStateChars(state.cells),
+    times: obj.objCellTimes(state.cells),
+    open: state.open, onSchedule: state.onSchedule, due: state.due,
+    dueIn: obj.objDueIn(t, want),
+    mine: mine,
+    // One per period that counts, keyed by slot.
+    notes: entry ? entry.notes : {},
+    // The month note, from before notes were kept per period. Shown
+    // under the grid where a row has one; never written any more.
+    note: entry ? entry.note : '',
+    by: entry ? entry.by : '',
+    at: entry ? entry.at : 0
+  };
+}
+
+
 // ===========================================================================
 // GET /api/objectives - the objectives page.
 // ===========================================================================
@@ -1039,23 +1098,16 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
   try {
     const periods = obj.objPeriods();
     const now = new Date();
-
-    let want = String(req.query.period || '').trim();
-    if (periods.indexOf(want) === -1) {
-      const current = obj.objPeriodOf(now);
-      want = periods.indexOf(current) !== -1
-        ? current
-        : periods[periods.length - 1];   // past the end: show the last month
-    }
+    const want = objAskedFor(req.query.period, periods, now);
 
     /*
-      THE LOG IS READ AS THE PERSON LOOKING AT IT.
-
-      readObjLog lays their own TASK squares over the shared keys, so
-      every ported function below computes THEIR progress without any of
-      them having to learn what an owner is. See its own header.
+      THE STAMP FIRST, and the log after it. A note saved between the two is
+      then in what is drawn and not in the stamp, and the page asks once
+      more than it had to. The other way round it would be in the stamp and
+      not on the page, and nothing would ever ask for it.
     */
-    const [me, sheet, tasks] = await Promise.all([
+    const [stamp, me, sheet, tasks] = await Promise.all([
+      objRead.objStamp(),
       objWrite.objWhoAmI(req.user.employeeId, req.user.role),
       objRead.readObjPlan(), objRead.readObjTasks()
     ]);
@@ -1095,34 +1147,26 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
     /*
       THE TWO SUMMARY CARDS DESCRIBE WHAT THE READER CAN SEE.
 
-      An ordinary account is shown its own unique roles, so a card
-      counting all ninety - most of them somebody else's - would be a
-      percentage of work they cannot see and are not measured on. Theirs
-      are counted once each, against their own squares.
+      The Unique Roles tab is the reader's own work, so a card counting
+      all ninety - most of them somebody else's - would be a percentage
+      of work they are not measured on. Theirs are counted once each,
+      against their own squares.
 
-      AN ADMIN IS SHOWN EVERYBODY'S, SO THEIRS COUNTS PAIRS. Counting 96
-      objectives once each would score most of them off a row the admin
-      does not own and nobody writes to any more. The department's
-      position is 453 pieces of work, and that is the figure an admin is
-      there to track.
+      EVERYONE COUNTS PAIRS. Counting 96 objectives once each would score
+      most of them off a row nobody writes to any more. The department's
+      position is 453 pieces of work, and that is the figure that tab is
+      there to show.
 
       The SMART card is unaffected either way: those milestones are
       shared and `plan` is the same list for everybody.
-    */
-    const canSeeAll = me.admin;
 
-    /*
       A UNIQUE ROLE IS INDIVIDUAL, AND THAT IS TRUE OF AN ADMIN TOO.
 
-      This read `if (canSeeAll) return true` and so handed an admin all
-      ninety-six on the Unique Roles tab - which is the Everyone tab's
-      job, and leaves the admin with no screen that shows their OWN
-      work. Two tabs saying the same thing is not more access, it is one
-      tab missing.
-
-      So the filter is the same for everybody: the KPI objectives, the
-      ones they are named on, and the ones nobody is named on yet.
-      Everything else belongs to somebody, and belongs on Everyone.
+      An admin was handed all ninety-six on the Unique Roles tab, which
+      left them with no screen that shows their OWN work. So the filter
+      is the same for everybody: the KPI objectives, the ones they are
+      named on, and the ones nobody is named on yet. Everything else
+      belongs to somebody, and an admin reads it on Overall.
     */
     const visible = tasks.tasks.filter(function (t) {
       if (t.kpi) return true;
@@ -1139,32 +1183,44 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       passed: objProgressAll reads the plan from `plan` and `autoAll`,
       both of which are the department's and the same for everybody.
 
-      `progressAll` is the department's, for the Everyone tab, where
-      counting PAIRS is the point: six people on one monthly check are
-      six pieces of work, and five of them having ticked is five done.
+      `progressAll` is the department's, for the Everyone and Overall
+      tabs, where counting PAIRS is the point: six people on one monthly
+      check are six pieces of work, and five of them having ticked is
+      five done.
     */
     const progress =
       obj.objProgressAll(plan, visible, log, periods, want, now, autoAll);
-    const progressAll = canSeeAll
-      ? obj.objProgressAll(plan, deptTasks, deptLog, periods, want, now, autoAll)
-      : null;
+    const progressAll =
+      obj.objProgressAll(plan, deptTasks, deptLog, periods, want, now, autoAll);
 
     /*
-      ---- and the third screen, which only an admin is sent ----
+      ---- the third screen, which is everybody's ----
 
       One row per person with how many roles they hold and how many of
       their squares are ticked, from the same expanded list and the same
       pair-keyed log the department card above is computed from. Totalling
       the table has to give the card.
     */
-    let everyone = null;
-    if (canSeeAll) {
-      const roster = await db.query(
-        'SELECT employee_id, full_name FROM team');
-      const rows = objAll.named(
-        objAll.tally(deptTasks, deptLog.byKey, periods, now), roster);
-      everyone = { rows: rows, total: objAll.total(rows) };
-    }
+    const roster = await db.query('SELECT employee_id, full_name FROM team');
+    const rows = objAll.named(
+      objAll.tally(deptTasks, deptLog.byKey, periods, now), roster);
+    const everyone = { rows: rows, total: objAll.total(rows) };
+
+    /*
+      ---- and the fourth, which only an admin is sent ----
+
+      Each person's month in the colours of their squares. Pressing one of
+      them asks for their roles by name - see /api/objectives/person.
+      BY NAME, so that somebody saving a note changes a ring on this page
+      and does not move the faces about.
+    */
+    const overall = me.admin
+      ? { rows: objAll.named(objAll.month(deptTasks, function (t) {
+            return objRead.rowOf(log, want, t.objectiveId, t.ownerId);
+          }, want, now), roster).sort(function (a, b) {
+            return (a.name || a.id).localeCompare(b.name || b.id);
+          }) }
+      : null;
 
     /*
       THREE FIGURES THE READER DOES NOT RETURN, worked out here.
@@ -1300,43 +1356,14 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       screen rather than protect anything. It shrinks to nothing as the
       names are confirmed.
 
-      AN ADMIN IS NOT AN EXCEPTION HERE. Everybody's unique roles are the
-      Everyone tab, which an admin alone is sent; this tab is the
-      reader's own work, and an admin has some. Showing them all ninety
-      here left them with two tabs saying the same thing and no screen
-      of their own.
+      AN ADMIN IS NOT AN EXCEPTION HERE. This tab is the reader's own
+      work, and an admin has some. Everybody else's roles are the Overall
+      tab, one person at a time.
     */
     const taskList = visible.map(function (t) {
-      const entry = log.byKey[obj.objLogKey(want, obj.OBJ_KIND_TASK, t.id)];
-      const state = obj.objTaskState(t, entry ? entry.marks : '', want, now,
-                                     entry ? entry.markedAt : null);
-      return {
-        /*
-          WHAT THE PAGE DRAWS, and nothing else. Measurement, Remarks and
-          Responsible Person are real columns that no part of this screen
-          puts on screen - three hundred bytes an objective, ninety times
-          over, serialised twice on the way out for nobody.
-        */
-        id: t.id, category: t.category, name: t.name, group: t.group,
-        area: t.area, kpi: t.kpi, description: t.description,
-        target: t.target, frequency: t.frequency,
-        marks: state.marks, slots: state.slots, elapsed: state.elapsed,
-        done: state.done, missed: state.missed, silent: state.silent,
-        marked: state.marked, late: state.late,
-        // See objStateChars: the colours, one character each.
-        states: obj.objStateChars(state.cells),
-        times: obj.objCellTimes(state.cells),
-        open: state.open, onSchedule: state.onSchedule, due: state.due,
-        dueIn: obj.objDueIn(t, want),
-        mine: objWrite.objMayTick(me, t),
-        // One per period that counts, keyed by slot.
-        notes: entry ? entry.notes : {},
-        // The month note, from before notes were kept per period. Shown
-        // under the grid where a row has one; never written any more.
-        note: entry ? entry.note : '',
-        by: entry ? entry.by : '',
-        at: entry ? entry.at : 0
-      };
+      return objTaskRow(
+        t, log.byKey[obj.objLogKey(want, obj.OBJ_KIND_TASK, t.id)], want, now,
+        objWrite.objMayTick(me, t));
     });
 
     res.json({
@@ -1356,12 +1383,7 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         the squares rather than take it on trust.
       */
       progress: progress,
-      /*
-        The department's, for the Everyone tab's cards. null for anybody
-        who is not sent that tab - the figures are not shipped to a page
-        that does not draw them, because a tab hidden on the page and
-        sent anyway is one devtools tab away from being read.
-      */
+      // The department's, for the cards above Everyone and Overall.
       progressAll: progressAll,
       // What the ninety are doing this month, which is also what the
       // UNIQUE_ROLES milestone is scored from.
@@ -1434,7 +1456,7 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         sends the tab its badge, and a badge reading 96 over a grid of
         four is a page disagreeing with itself. How many there are in
         all is `counts.objectives` plus `counts.hidden` for anyone who
-        needs it, and the Everyone tab for an admin.
+        needs it.
       */
       tasks: { list: taskList, count: taskList.length, groups: tasks.groups,
                filled: tasks.filled },
@@ -1447,16 +1469,21 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       score: obj.objScore({ rows: plan.rows, weight: planWeight },
                           log, want, { auto: autoAll[want] || {} }),
 
-      /*
-        ---- everybody's unique roles, for an admin and nobody else ----
-
-        Not filtered on the page. An ordinary account never receives it,
-        because a list of who is behind on what is exactly the thing the
-        Unique Roles screen keeps private - and a page that is handed it
-        and chooses not to draw it is one devtools tab away from handing
-        it over anyway. See the leave ledger, which had the same fault.
-      */
+      // How far along each person is, for everybody.
       everyone: everyone,
+
+      /*
+        ---- and whose roles can be opened, for an admin and nobody else ----
+
+        Not filtered on the page. An ordinary account never receives it: a
+        page that is handed something and chooses not to draw it is one
+        devtools tab away from handing it over anyway. See the leave
+        ledger, which had the same fault.
+      */
+      overall: overall,
+
+      // What this was drawn from. See /api/objectives/stamp.
+      stamp: stamp,
 
       me: { id: me.id, name: me.name, admin: me.admin,
             groups: me.groups, all: me.all, reason: me.reason,
@@ -1464,6 +1491,90 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
             // open before that still does, and would lock an admin out.
             planner: true }
     });
+  } catch (err) {
+    fail(res, err, 'could not read the objectives');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/objectives/person/:id - one person's unique roles, for an admin.
+// ---------------------------------------------------------------------------
+/*
+  What the card on the Overall Unique Roles tab shows: every role somebody
+  is named on, with one month's squares and the notes on them, as that
+  person has them on their own Unique Roles tab.
+
+  TO BE READ, whoever asks. Each person marks their own, so `mine` is false
+  on every one of them - on an admin's own card too, which is here to be
+  looked at and has a tab of its own to be written on.
+*/
+app.get('/api/objectives/person/:id', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const id = String(req.params.id || '').trim();
+      const periods = obj.objPeriods();
+      const now = new Date();
+      const want = objAskedFor(req.query.period, periods, now);
+
+      const [stamp, who, tasks] = await Promise.all([
+        objRead.objStamp(),
+        db.query(`SELECT employee_id, full_name, designation, module
+                    FROM team WHERE employee_id = $1`, [id]),
+        objRead.readObjTasks()
+      ]);
+      if (!who.length) {
+        return res.status(404).json({ ok: false,
+          error: 'Nobody in the team directory has that employee ID.' });
+      }
+
+      const log = await objRead.readObjLog(id);
+      const theirs = objRead.expandByOwner(tasks.tasks, log.owners)
+        .filter(function (t) { return t.ownerId === id && !t.kpi; });
+      const rowFor = function (t) {
+        return objRead.rowOf(log, want, t.objectiveId, id);
+      };
+
+      res.json({
+        ok: true,
+        stamp: stamp,
+        period: want,
+        periods: periods,
+        current: obj.objPeriodOf(now),
+        days: { count: obj.objDaysInMonth(want),
+                work: obj.objWorkingDays(want) },
+        person: { id: id, name: who[0].full_name || '',
+                  designation: who[0].designation || '',
+                  module: who[0].module || '' },
+        // The same figures as the ring this was opened from.
+        month: objAll.month(theirs, rowFor, want, now)[0] || null,
+        roles: theirs.map(function (t) {
+          const row = objTaskRow(t, rowFor(t), want, now, false);
+          row.id = t.objectiveId;
+          return row;
+        })
+      });
+    } catch (err) {
+      fail(res, err, 'could not read their unique roles');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// GET /api/objectives/stamp - whether anything has been recorded since.
+// ---------------------------------------------------------------------------
+/*
+  Everyone and Overall are about what other people are doing, so they keep
+  themselves up to date: the page asks this every few seconds and reads the
+  objectives again only when the answer has changed. One small question to
+  the database, so thirty-six open tabs cost less than one of them reloading.
+
+  tokenOk AND NOT requireAuth, which would make it two questions, and print
+  one of them. What it answers with is a count and a time and nobody's name.
+*/
+app.get('/api/objectives/stamp', tokenOk, async function (req, res) {
+  try {
+    res.json({ ok: true, stamp: await objRead.objStamp() });
   } catch (err) {
     fail(res, err, 'could not read the objectives');
   }
