@@ -14,6 +14,7 @@
  */
 
 const db = require('./db');
+const group = require('./objective-group');
 
 
 /**
@@ -145,8 +146,12 @@ async function readObjTasks() {
  * jsonb hands back an object whose keys are already strings - but the
  * VALUES arrive as JSON numbers and must stay numbers, because they are
  * compared against objSlotEnd's millisecond timestamp.
+ *
+ * `leadOf` is objective-group's, for whoever has folded the plan with
+ * onePerObjective: the months recorded against any milestone of an
+ * objective then come back as that objective's, under its first.
  */
-async function readObjLog(ownerId) {
+async function readObjLog(ownerId, leadOf) {
   /*
     TAKEN FROM objectives.js AND NOT COPIED. These two characters are the
     marks string's whole alphabet; a second copy here would read as
@@ -156,10 +161,10 @@ async function readObjLog(ownerId) {
     require('./objectives');
   const mine = String(ownerId === null || ownerId === undefined ? '' : ownerId).trim();
 
-  const rows = await db.query(`
+  const rows = group.foldLog(await db.query(`
     SELECT period, kind, ref_id, owner_id, marks, value, status, note,
            by_name, by_id, at, history, marked_at, notes
-      FROM obj_log`);
+      FROM obj_log`), leadOf);
 
   const byKey = {};
   rows.forEach(function (r) {

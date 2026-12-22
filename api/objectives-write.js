@@ -12,6 +12,7 @@
 
 const db = require('./db');
 const obj = require('./objectives');
+const group = require('./objective-group');
 
 const ROLE_RANK = { USER: 1, ADMIN: 2, MASTER: 3 };
 const HISTORY_KEPT = 20;          // Config.gs OBJECTIVE.HISTORY_KEPT
@@ -171,8 +172,12 @@ function objTickOwner(me, task) {
  *
  * A lock around only the write is not a lock. The read has to be inside
  * it, which means the caller's arithmetic has to be inside it too.
+ *
+ * `others` is the rest of a SMART objective's milestones. An objective has
+ * one row a month, under its first; what was recorded on the others before
+ * that was so is read as part of it here, and goes into it with this write.
  */
-async function writeObjLog(period, kind, ref, compute, who, ownerId) {
+async function writeObjLog(period, kind, ref, compute, who, ownerId, others) {
   /*
     WHOSE SQUARE. '' means shared, which is what a SMART milestone is and
     what every row written before 31-objective-roles.sql holds. A caller
@@ -188,12 +193,12 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId) {
     const key = obj.objLogKey(period, kind, ref, owner);
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key]);
 
-    const had = (await client.query(
-      `SELECT marks, value, status, note, by_name, by_id, at, history,
+    const had = group.oneRow((await client.query(
+      `SELECT ref_id, marks, value, status, note, by_name, by_id, at, history,
               marked_at, notes
          FROM obj_log
-        WHERE period = $1 AND kind = $2 AND ref_id = $3 AND owner_id = $4`,
-      [period, kind, ref, owner])).rows[0] || null;
+        WHERE period = $1 AND kind = $2 AND ref_id = ANY($3) AND owner_id = $4`,
+      [period, kind, [ref].concat(others || []), owner])).rows, ref);
 
     /*
       The caller's arithmetic runs HERE, on the row as it is under the
@@ -216,29 +221,7 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId) {
       to describe: `at` is null on a row that has never been saved.
     */
     if (had && had.at) {
-      const entry = {
-        at: new Date(had.at).getTime(),
-        by: had.by_name || '',
-        byId: had.by_id || '',
-        value: value === null ? null : Number(value),
-        status: status,
-        note: note,
-        marks: marks
-      };
-      /*
-        WHAT A NOTE SAID BEFORE IT WAS EDITED, and only that. The timeline
-        cannot carry the whole Notes column, so an edit leaves behind the
-        one note it replaced, cut to a couple of lines. That answers "what
-        did it say before", which is the only question anybody asks of an
-        edited note, and it is bounded by the number of versions rather
-        than the number of notes.
-      */
-      if (fields.noteSlot !== undefined) {
-        const was = notes[String(fields.noteSlot)];
-        entry.noteSlot = Number(fields.noteSlot);
-        entry.noteWas = was ? String(was.t || was).slice(0, 240) : '';
-      }
-      history = [entry].concat(history);
+      history = [group.historyOf(had, fields.noteSlot)].concat(history);
     }
     history = history.slice(0, HISTORY_KEPT);
 
@@ -272,6 +255,13 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId) {
        JSON.stringify(history), JSON.stringify(next.markedAt),
        JSON.stringify(next.notes)]);
 
+    if (others && others.length) {
+      await client.query(
+        `DELETE FROM obj_log WHERE period = $1 AND kind = $2
+            AND ref_id = ANY($3) AND owner_id = $4`,
+        [period, kind, others, owner]);
+    }
+
     await client.query('COMMIT');
     return { at: Date.now(), by: who.name, history: history };
 
@@ -284,4 +274,47 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId) {
 }
 
 
-module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog, ROLE_RANK };
+/**
+ * Puts the months of some milestones under another one, where a new workbook
+ * has made that the one its objective is kept under. See moved().
+ *
+ * Inside the caller's transaction, because the milestones they are coming
+ * from go in the same one.
+ *
+ * `alike` is those of them whose figures are the same kind of thing: ninety-
+ * five per cent is not ninety-five sessions. Any other figure stays in the
+ * timeline and out of the count.
+ */
+async function moveObjLog(client, to, from, alike) {
+  const leadOf = {};
+  from.forEach(function (id) { leadOf[id] = to; });
+  const rows = (await client.query(
+    `DELETE FROM obj_log WHERE kind = $1 AND ref_id = ANY($2)
+     RETURNING period, kind, ref_id, owner_id, marks, value, status, note,
+               by_name, by_id, at, history, marked_at, notes`,
+    [obj.OBJ_KIND_PLAN, [to].concat(from)])).rows;
+
+  rows.forEach(function (r) {
+    if (r.value === null || r.ref_id === to ||
+        alike.indexOf(r.ref_id) !== -1) return;
+    r.history = [group.historyOf(r, 0)].concat(r.history || []);
+    r.value = null;
+  });
+
+  const kept = group.foldLog(rows, leadOf);
+  for (let i = 0; i < kept.length; i++) {
+    const r = kept[i];
+    await client.query(
+      `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, value,
+         status, note, by_name, by_id, at, history, marked_at, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [r.period, r.kind, r.ref_id, r.owner_id, r.marks, r.value, r.status,
+       r.note, r.by_name, r.by_id, r.at,
+       JSON.stringify((r.history || []).slice(0, HISTORY_KEPT)),
+       JSON.stringify(r.marked_at || {}), JSON.stringify(r.notes || {})]);
+  }
+}
+
+
+module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog,
+                   moveObjLog, ROLE_RANK };

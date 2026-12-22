@@ -1634,8 +1634,10 @@
         It showed up on attachments: the reply named the SQL file to
         run and the dialog said "could not attach that file" instead.
       */
-      throw new Error((data && (data.error || data.message)) ||
-                      ('the server answered ' + res.status));
+      const refused = new Error((data && (data.error || data.message)) ||
+                                ('the server answered ' + res.status));
+      refused.data = data;
+      throw refused;
     }
     return data;
   }
@@ -4486,8 +4488,8 @@
   // whole design. The department's objective workbook has two sheets and
   // they ask different questions of whoever is recording:
   //
-  //   SMART Objective   "how many did we do this month?"   a counter
-  //   Unique Roles      "did we do today's check?"          one tick
+  //   SMART Objective   "what did we do this month?"   a figure and a note
+  //   Unique Roles      "did we do today's check?"      a note
   //
   // A page that used one control for both would make either the twenty-nine
   // tedious or the ninety impossible - thirty of the ninety are daily, and
@@ -4503,33 +4505,25 @@
     sheet: 'plan',        // which of the two is on screen
     period: '',           // the month being recorded against
     openId: '',           // the card that is open, if any
-    /*
-      What is in that card before it is saved, BY MILESTONE:
-      { 'OBJ-009': { value: 3 } }. One objective can have three figures to
-      type on one card, and saving one must not throw away the other two.
-    */
-    draft: null,
-    saving: {},           // which milestones have a Save in flight, by id
-    said: {},             // which were just saved, and for which month
     asked: 0,             // the newest request for this page - see below
-    loading: false,       // the whole page is being fetched, list and all
     group: 'ALL',         // the module filter, on the Unique Roles side
     weight: 'ALL',        // the weight filter, on the SMART Objective side
     freq: 'ALL',          // the frequency filter, on the Unique Roles side
     busy: false,          // a new objective is being created
-    sending: {},          // which SQUARES have a tick in flight, by id|slot
     /*
       The period whose note is open, and whether it is being written.
 
       { kind: 'TASK', ref: 'OJT-007', period: '2026-11', slot: 2,
-        editing: false, busy: false }
+        editing: false, busy: false, seen: 0, draft: 'text', value: 3,
+        said: '' }
 
       One at a time, and it belongs to the card that is open rather than to
-      the page: closing the card closes the note with it.
+      the page: closing the card closes the note with it. `draft` and
+      `value` are what has been put in it and not saved yet, and only a
+      SMART objective has a value. `seen` is the time of the note that was
+      there when the box was opened, and `said` is why it was not saved.
     */
-    note: null,
-    // Marks waiting to see whether a second click is coming. See objPress.
-    pending: {}
+    note: null
   };
 
   const OBJ_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
@@ -4557,7 +4551,12 @@
   }
 
 
-  function loadObjective(period) {
+  /**
+   * `quiet` is this page again after something on it was saved. That is on
+   * screen already, so if no answer comes the page stays as it is and the
+   * next load brings the rest.
+   */
+  function loadObjective(period, quiet) {
     const list = document.getElementById('objList');
     if (list && !OBJ.data) {
       list.innerHTML = '<div class="obj-wait">Loading the objectives...</div>';
@@ -4573,24 +4572,21 @@
     // after adopting - was waiting on undefined: the screen redrew anyway,
     // a moment later, so nothing looked wrong and nothing would have.
     //
-    // AND ONLY THE NEWEST ANSWER IS DRAWN. Two figures saved one after the
+    // AND ONLY THE NEWEST ANSWER IS DRAWN. Two notes saved one after the
     // other ask twice, and the first answer can arrive second - from before
-    // the second figure was written, and drawn over the top of it.
+    // the second note was written, and drawn over the top of it.
     const mine = ++OBJ.asked;
-    OBJ.loading = true;
     return get('/api/objectives?period=' +
         encodeURIComponent(period || OBJ.period || ''))
       .then(function (data) {
         if (mine !== OBJ.asked) return;
-        OBJ.loading = false;
         ((data.tasks && data.tasks.list) || []).forEach(objExpand);
         OBJ.data = data;
         OBJ.period = data.period;
         renderObj(data);
       })
       .catch(function (err) {
-        if (mine !== OBJ.asked) return;
-        OBJ.loading = false;
+        if (mine !== OBJ.asked || quiet) return;
         if (list) {
           list.innerHTML = '<div class="obj-empty"><strong>Could not load</strong>' +
             '<span>' + escapeHtml(String(err && err.message || err)) +
@@ -4600,80 +4596,35 @@
   }
 
 
-  /**
-   * The figures at the top, brought up to date after a square has landed.
-   *
-   * ONLY THE TILES, AND ONLY WHAT THE TILES ARE DRAWN FROM. The square is
-   * right already - it was painted when it was pressed and corrected from
-   * the answer. Taking the rest of the reply as well put new lines into the
-   * list the next time it was drawn, which was the first click of the next
-   * double-click: the card grew between the two clicks and the second one
-   * landed on something else.
-   *
-   * It waits while any other press is on its way, because that one asks
-   * again when it lands and an answer from before it would be a step back.
-   */
-  function objCatchUp() {
-    const waiting = function () {
-      return Object.keys(OBJ.pending).length || Object.keys(OBJ.sending).length;
-    };
-    if (waiting()) return;
-    /*
-      THE WHOLE PAGE IS ALREADY ON ITS WAY, and was asked for before this
-      square landed. Its answer would be thrown away for this newer one,
-      with a figure in it that the list has not drawn yet - so it is the
-      whole page that is asked for again.
-    */
-    if (OBJ.loading) { loadObjective(OBJ.period); return; }
-
-    const period = OBJ.period;
-    const mine = ++OBJ.asked;
-    get('/api/objectives?period=' + encodeURIComponent(period))
-      .then(function (data) {
-        if (mine !== OBJ.asked || period !== OBJ.period || waiting()) return;
-        OBJ.data.progress = data.progress;
-        OBJ.data.progressAll = data.progressAll;
-        renderObjStats(OBJ.data);
-      })
-      .catch(function () { /* the next load brings them up to date */ });
-  }
-
-
-  /**
-   * The objectives of the SMART sheet, each with its own milestones.
-   *
-   * The server says which milestones make up each one, because it is the
-   * server that has the sheet. A page saved a minute before the server under
-   * it gets no such list, and then every milestone is an objective of its
-   * own - what this page drew before, and better than an empty screen.
-   */
-  function objObjectives(data) {
-    const byId = {};
-    const every = [];
+  /** The SMART objectives, in the order of the sheet. One is one entry. */
+  function objSmart(data) {
+    const out = [];
     ((data.plan && data.plan.rows) || []).forEach(function (r) {
-      (r.milestones || []).forEach(function (m) {
-        byId[m.id] = m;
-        every.push({ id: m.id, title: '', milestones: [m] });
-      });
+      (r.milestones || []).forEach(function (m) { out.push(m); });
     });
-
-    const said = data.plan && data.plan.objectives;
-    if (!said) return every;
-    return said.map(function (o) {
-      return {
-        id: o.id, title: o.title,
-        milestones: o.milestones
-          .map(function (id) { return byId[id]; }).filter(Boolean)
-      };
-    }).filter(function (o) { return o.milestones.length; });
+    return out;
   }
 
 
-  /** The objective a milestone belongs to, out of what is loaded. */
-  function objObjectiveOf(id) {
-    return objObjectives(OBJ.data || {}).filter(function (o) {
-      return o.milestones.some(function (m) { return m.id === id; });
+  /** One of them, out of what is loaded. */
+  function objSmartById(id) {
+    return objSmart(OBJ.data || {}).filter(function (m) {
+      return m.id === id;
     })[0] || null;
+  }
+
+
+  /** One month of one of them, as the server sent it. */
+  function objMonthOf(m, period) {
+    return (m.months || []).filter(function (mo) {
+      return mo.period === period;
+    })[0] || {};
+  }
+
+
+  /** Whether that month is marked, on time or late. */
+  function objMarked(mo) {
+    return mo.state === 'done' || mo.state === 'late';
   }
 
 
@@ -4898,9 +4849,7 @@
 
     ANYBODY CAN CHECK THESE BY EYE, which is the point of counting squares
     rather than averaging scores. The ring is the six pips on every card
-    added up; the month's figure is this month's column of them. On a card
-    with several milestones a pip is green when every part of it is.
-    No weights, no bands, no average of averages. See objProgressAll.
+    added up; the month's figure is this month's column of them. No weights, no bands, no average of averages. See objProgressAll.
   */
   function renderObjStats(data) {
     const box = document.getElementById('objStats');
@@ -5072,9 +5021,8 @@
     if (OBJ.sheet === 'plan') {
       const byWeight = {};
       let all = 0;
-      objObjectives(data).forEach(function (o) {
-        const w = o.milestones[0].weight;
-        byWeight[w] = (byWeight[w] || 0) + 1;
+      objSmart(data).forEach(function (m) {
+        byWeight[m.weight] = (byWeight[m.weight] || 0) + 1;
         all++;
       });
 
@@ -5305,10 +5253,38 @@
   }
 
 
+  /**
+   * Draws the list, and leaves whoever is writing in it where they were.
+   *
+   * It is rebuilt whole, so the box somebody is typing in is thrown away and
+   * another put in its place. What they typed is kept by the input listener;
+   * this keeps the cursor. Without it, a note half written when the answer
+   * to the last one arrived went on being typed into nothing.
+   */
   function renderObjList(data) {
     const box = document.getElementById('objList');
     if (!box) return;
 
+    const at = document.activeElement;
+    const step = at && at.getAttribute('data-obj-step');
+    const typing = Boolean(at && at.matches('[data-obj-nbox]'));
+    const was = typing
+      ? [at.selectionStart, at.selectionEnd, at.scrollTop] : [];
+
+    objDrawList(box, data);
+
+    const now = typing ? box.querySelector('[data-obj-nbox]')
+      : step ? box.querySelector('[data-obj-step="' + step + '"]') : null;
+    if (!now) return;
+    now.focus({ preventScroll: true });
+    if (typing) {
+      now.setSelectionRange(was[0], was[1]);
+      now.scrollTop = was[2];
+    }
+  }
+
+
+  function objDrawList(box, data) {
     if (OBJ.sheet === 'all') {
       box.innerHTML = renderObjEveryone(data);
       return;
@@ -5336,29 +5312,14 @@
         }
       });
 
-      /*
-        ONE CARD PER OBJECTIVE, WHICH IS HOW THE SHEET COUNTS THEM.
-
-        It was one per milestone, and for most of the sheet that is the
-        same thing. Two objectives have three milestones each, and they
-        were six cards on a page for a sheet of thirteen.
-      */
-      let html = '';
-      let shown = 0;
-      objObjectives(data).forEach(function (o) {
-        const m = o.milestones[0];
-        if (OBJ.weight !== 'ALL' && String(m.weight) !== String(OBJ.weight)) {
-          return;
-        }
-        shown++;
-        const open = o.id === OBJ.openId;
-        const c = colour[m.category];
-        html += o.milestones.length > 1
-          ? (open ? objGroupOpen(o, data, c) : objGroupCard(o, data, c))
-          : (open ? objPlanOpen(m, data, c) : objPlanCard(m, data, c));
+      const shown = objSmart(data).filter(function (m) {
+        return OBJ.weight === 'ALL' || String(m.weight) === String(OBJ.weight);
       });
-
-      box.innerHTML = shown ? html
+      box.innerHTML = shown.length
+        ? shown.map(function (m) {
+            return (m.id === OBJ.openId ? objPlanOpen : objPlanCard)(
+              m, data, colour[m.category]);
+          }).join('')
         : '<div class="obj-empty"><strong>Nothing at that weight</strong>' +
           '<span>No category carries a weight of ' + escapeHtml(OBJ.weight) +
           '.</span></div>';
@@ -5400,7 +5361,7 @@
 
   // ------------------------------------------------------------------ plan
   /**
-   * The six pips under a milestone's bar - one per month of the period.
+   * The six pips under an objective's bar - one per month of the period.
    *
    * A MONTH THAT HAS NOT HAPPENED YET IS BLANK, and that is tested against
    * data.current rather than against the month being looked at. It matters
@@ -5432,43 +5393,6 @@
   }
 
 
-  /**
-   * The same six pips, for an objective with several milestones.
-   *
-   * EACH PIP IS CUT INTO ITS MILESTONES, in their order and each in its own
-   * colour. One colour for the three of them would need a rule nobody can
-   * see from here - is two out of three green? - and this row is on the card
-   * to be read by eye.
-   */
-  function objPipsSplit(o, data) {
-    let pips = '', letters = '';
-    (o.milestones[0].months || []).forEach(function (mo) {
-      pips += '<i class="is-split' +
-        (mo.period === data.period ? ' is-now' : '') + '">' +
-        o.milestones.map(function (m) {
-          return '<b class="' + objMonthCls(m, mo.period) + '"></b>';
-        }).join('') + '</i>';
-      letters += '<span>' + objMonthLetter(mo.period) + '</span>';
-    });
-    return '<div class="obj-pips">' + pips + '</div>' +
-           '<div class="obj-pipl">' + letters + '</div>';
-  }
-
-
-  /** What state one of a milestone's months is in, as the server said it. */
-  function objMonthState(m, period) {
-    const mo = (m.months || []).filter(function (x) {
-      return x.period === period;
-    })[0];
-    return mo ? mo.state : 'pending';
-  }
-
-  /** The same, as the class every square and pip on this page is drawn in. */
-  function objMonthCls(m, period) {
-    return OBJ_CELL[objMonthState(m, period)] || '';
-  }
-
-
   function objFill(fraction) {
     if (fraction >= 1) return 'obj-fill-g';
     if (fraction > 0) return 'obj-fill-a';
@@ -5476,8 +5400,53 @@
   }
 
 
+  /** '2. Achieve 100%...' -> 'Achieve 100%...', beside a number of our own. */
+  function objUnnumbered(text) {
+    return String(text || '').replace(/^\s*\d{1,2}\s*[.)](?!\d)\s*/, '');
+  }
+
+
+  /**
+   * What is written under an objective, where the sheet has several lines.
+   *
+   * To be read, and nothing else. They are the words of one objective, which
+   * has one square a month and one note on it.
+   */
+  function objParts(m) {
+    if (!(m.parts || []).length) return '';
+    return '<ol class="obj-ms-list">' + m.parts.map(function (text, i) {
+      const said = escapeHtml(objUnnumbered(text));
+      return '<li><span class="obj-ms-n">' + (i + 1) + '</span>' +
+        '<span title="' + said + '">' + said + '</span></li>';
+    }).join('') + '</ol>';
+  }
+
+
+  /** Whether a figure is typed for it, or only a note. */
+  function objTyped(m) {
+    return m.countType !== 'DONE' && m.auto !== 'UNIQUE_ROLES';
+  }
+
+
+  /** Whether its figure is every month's added together. */
+  function objWhole(m) {
+    return m.countType === 'NUMBER' && m.per === 'PERIOD' && !m.auto;
+  }
+
+
+  /** A figure in the unit it is counted in. */
+  function objUnit(m, value) {
+    return value + (m.countType === 'PERCENT' ? '%' : '');
+  }
+
+
   function objPlanCard(m, data, colour) {
     const pct = Math.round(m.fraction * 100);
+    const mo = objMonthOf(m, data.period);
+    const who = escapeHtml(m.by || 'somebody');
+    const figure = objTyped(m) && typeof mo.value === 'number'
+      ? ' &middot; ' + objUnit(m, m.value) + ' of ' + objUnit(m, m.target) +
+        (objWhole(m) ? ' so far' : '') : '';
 
     let note = '';
     if (m.auto === 'UNIQUE_ROLES' && data.unique) {
@@ -5493,21 +5462,17 @@
     } else if (m.auto === 'LEARN') {
       note = '<span class="is-auto">counted automatically</span> from ' +
         'Learnings &middot; ' + m.value + ' updated this month';
-    } else if (m.countType === 'DONE') {
-      const mo = (m.months || []).filter(function (x) {
-        return x.period === data.period;
-      })[0] || {};
-      note = mo.state === 'done' || mo.state === 'late'
-        ? 'Marked by ' + escapeHtml(m.by || 'somebody') +
-          (mo.state === 'late' ? ' &middot; after the month closed' : '')
-        : 'Not marked for ' + escapeHtml(objMonthName(data.period));
-    } else if (m.recorded) {
-      note = 'Recorded by ' + escapeHtml(m.by || 'somebody') +
-        ' &middot; ' + m.value + ' of ' + m.target;
+    } else if (objMarked(mo)) {
+      note = 'Recorded by ' + who + figure +
+        (mo.state === 'late' ? ' &middot; after the month closed' : '');
+    } else if (typeof mo.value === 'number') {
+      // From before a month was marked by its note.
+      note = 'Saved by ' + who + figure +
+        ' &middot; <span class="is-bad">its note is missing</span>';
     } else {
       note = 'Nothing recorded for ' + escapeHtml(objMonthName(data.period));
-      const behind = (m.months || []).filter(function (mo) {
-        return mo.state === 'missed' && !m.auto;
+      const behind = (m.months || []).filter(function (x) {
+        return x.state === 'missed';
       }).length;
       if (behind > 1) {
         note += ' &middot; <span class="is-bad">' + behind +
@@ -5515,20 +5480,22 @@
       }
     }
 
+    // One the portal counts is never marked; it is recorded once there is
+    // something on it.
+    const on = m.auto ? Boolean(mo.note) || typeof mo.value === 'number'
+                      : objMarked(mo);
     const act = m.auto === 'UNIQUE_ROLES'
       ? '<button class="obj-btn is-wide" data-obj-sheet="task">View roles</button>'
-      : '<button class="obj-btn is-wide' +
-          ((m.recorded || m.countType === 'DONE') ? '' : ' is-primary') +
+      : '<button class="obj-btn is-wide' + (on ? '' : ' is-primary') +
           '" data-obj-open="' + escapeHtml(m.id) + '">' +
-          (m.countType === 'DONE' ? 'Open'
-                                  : (m.recorded ? 'Update' : 'Record')) +
-        '</button>';
+          (on ? 'Update' : 'Record') + '</button>';
 
     return '<div class="obj-card">' +
       '<div>' +
         '<span class="obj-tag" data-c="' + colour + '">' +
           escapeHtml(m.category) + '</span>' +
         '<div class="obj-card-t">' + escapeHtml(m.milestone) + '</div>' +
+        objParts(m) +
         '<div class="obj-card-s">' + note + '</div>' +
       '</div>' +
       '<div><div class="obj-prog-top"><b>' + pct + '%</b><span>' +
@@ -5544,169 +5511,9 @@
 
 
   /**
-   * How far an objective has got: its milestones, averaged.
-   *
-   * The same sum the scoring does with the milestones of one line, so the
-   * card and the score cannot disagree about it.
+   * The card that is open: the six months on the left and the entry for one
+   * of them on the right, the same two halves a unique role opens onto.
    */
-  function objFractionOf(o) {
-    return o.milestones.reduce(function (sum, m) {
-      return sum + (Number(m.fraction) || 0);
-    }, 0) / o.milestones.length;
-  }
-
-
-  /** '2. Achieve 100%...' -> 'Achieve 100%...', beside a number of our own. */
-  function objUnnumbered(text) {
-    return String(text || '').replace(/^\s*\d{1,2}\s*[.)](?!\d)\s*/, '');
-  }
-
-
-  /** The number in front of a milestone, in the colour of its month. */
-  function objMsNumber(m, i, data) {
-    return '<span class="obj-ms-n ' + objMonthCls(m, data.period) + '">' +
-      (i + 1) + '</span>';
-  }
-
-
-  /**
-   * An objective with several milestones, closed.
-   *
-   * The objective is the title and its milestones are the lines under it,
-   * the way the sheet has them: one cell on the left, three lines on the
-   * right. One percentage, one row of months and one button, because it is
-   * one objective.
-   */
-  function objGroupCard(o, data, colour) {
-    const fraction = objFractionOf(o);
-    const pct = Math.round(fraction * 100);
-    const n = o.milestones.length;
-
-    const marked = o.milestones.filter(function (m) {
-      const st = objMonthState(m, data.period);
-      return st === 'done' || st === 'late';
-    }).length;
-
-    /*
-      THE BUTTON SAYS WHAT IS WAITING INSIDE, by the same rule the other
-      cards go by: Record while a figure is still to be typed for the
-      month, Update once they all are, and Open where there is nothing to
-      type.
-    */
-    const typed = o.milestones.filter(function (m) {
-      return !m.auto && m.countType !== 'DONE';
-    });
-    const wanting = typed.some(function (m) { return !m.recorded; });
-
-    return '<div class="obj-card is-group">' +
-      '<div>' +
-        '<span class="obj-tag" data-c="' + colour + '">' +
-          escapeHtml(o.milestones[0].category) + '</span>' +
-        '<div class="obj-card-t">' + escapeHtml(o.title) + '</div>' +
-        '<ol class="obj-ms-list">' +
-          o.milestones.map(function (m, i) {
-            const said = escapeHtml(objUnnumbered(m.milestone));
-            return '<li>' + objMsNumber(m, i, data) +
-              '<span title="' + said + '">' + said + '</span></li>';
-          }).join('') +
-        '</ol>' +
-        '<div class="obj-card-s">' + marked + ' of ' + n +
-          ' milestones marked for ' + escapeHtml(objMonthName(data.period)) +
-        '</div>' +
-      '</div>' +
-      '<div><div class="obj-prog-top"><b>' + pct + '%</b><span>' +
-        objMonthShort(data.period) + '</span></div>' +
-        '<div class="obj-bar"><i class="' + objFill(fraction) +
-          '" style="width:' + Math.max(pct, fraction > 0 ? 3 : 0) +
-          '%"></i></div>' +
-        objPipsSplit(o, data) +
-      '</div>' +
-      '<div class="obj-acts"><button class="obj-btn is-wide' +
-        (wanting ? ' is-primary' : '') + '" data-obj-open="' +
-        escapeHtml(o.id) + '">' +
-        (!typed.length ? 'Open' : (wanting ? 'Record' : 'Update')) +
-        '</button></div>' +
-    '</div>';
-  }
-
-
-  /** The same objective, open: every milestone with its own months. */
-  function objGroupOpen(o, data, colour) {
-    const first = o.milestones[0];
-    /*
-      The details paragraph belongs to the line of the sheet, so each of
-      its milestones carries the same one. Said once, under the objective.
-    */
-    const shared = o.milestones.every(function (m) {
-      return m.details === first.details;
-    });
-
-    return '<div class="obj-card is-open is-group">' +
-      '<div class="obj-up-head">' +
-        '<div>' +
-          '<span class="obj-tag" data-c="' + colour + '">' +
-            escapeHtml(first.category) + '</span>' +
-          '<div class="obj-card-t">' + escapeHtml(o.title) + '</div>' +
-          '<div class="obj-card-s">' + o.milestones.length +
-            ' milestones &middot; recording <b>' +
-            escapeHtml(objMonthName(data.period)) + '</b></div>' +
-          (shared && first.details
-            ? '<div class="obj-says"><div class="obj-says-r"><b>Details</b>' +
-              '<span>' + escapeHtml(first.details) + '</span></div></div>'
-            : '') +
-        '</div>' +
-        '<button class="obj-up-x" data-obj-close aria-label="Close">&times;</button>' +
-      '</div>' +
-
-      '<div class="obj-ms-all">' +
-        o.milestones.map(function (m, i) {
-          return '<section class="obj-ms">' +
-            '<div class="obj-ms-h">' + objMsNumber(m, i, data) +
-              '<div class="obj-ms-w">' +
-                '<div class="obj-ms-t">' +
-                  escapeHtml(objUnnumbered(m.milestone)) + '</div>' +
-                objPlanSays(m, shared) +
-              '</div>' +
-              '<b class="obj-ms-p">' + Math.round(m.fraction * 100) +
-                '%</b>' +
-            '</div>' +
-            objPlanBody(m, data, true) +
-          '</section>';
-        }).join('') +
-      '</div>' +
-
-      '<div class="obj-ms-foot">' +
-        '<span class="obj-up-who">Press a month to mark it, press it again ' +
-          'to change your mind &middot; double-click it for its note</span>' +
-        '<button class="obj-btn" data-obj-close>Close</button>' +
-      '</div>' +
-      objHistory(o.milestones) +
-    '</div>';
-  }
-
-
-  /**
-   * The figure the box is showing: what has been typed since the card was
-   * opened, or else what is on record FOR THIS MONTH.
-   *
-   * Not `m.value`, which for a milestone counted over the whole period is
-   * every month so far added together. The box asks how many THIS month,
-   * and opening it on the total meant pressing + once and saving recorded
-   * the total again on top of itself.
-   */
-  function objFigure(m) {
-    const d = (OBJ.draft && OBJ.draft[m.id]) || {};
-    if (d.value !== undefined) return d.value;
-    return objOwnFigure(m);
-  }
-
-  function objOwnFigure(m) {
-    // A counted milestone has no figure of its own; it shows its count.
-    return Number(m.auto || m.own === undefined ? m.value : m.own) || 0;
-  }
-
-
-  /** The card that is open: the counter, the months, the note, the history. */
   function objPlanOpen(m, data, colour) {
     return '<div class="obj-card is-open">' +
       '<div class="obj-up-head">' +
@@ -5714,142 +5521,103 @@
           '<span class="obj-tag" data-c="' + colour + '">' +
             escapeHtml(m.category) + '</span>' +
           '<div class="obj-card-t">' + escapeHtml(m.milestone) + '</div>' +
-          '<div class="obj-card-s">' +
-            (m.objective ? escapeHtml(m.objective) + ' &middot; ' : '') +
-            'recording <b>' + escapeHtml(objMonthName(data.period)) + '</b>' +
-          '</div>' +
+          (objParts(m) || (m.objective ? '<div class="obj-card-s">' +
+            escapeHtml(m.objective) + '</div>' : '')) +
           objPlanSays(m) +
         '</div>' +
         '<button class="obj-up-x" data-obj-close aria-label="Close">&times;</button>' +
       '</div>' +
-      objPlanBody(m, data, false) +
+
+      '<div class="obj-up-body">' +
+        '<div>' +
+          '<label class="obj-fl">The six months <i>click one and write its ' +
+            'note' + (m.auto ? '' : ' to mark it') +
+            ' &middot; double-click to change it</i></label>' +
+          objPlanMonths(m, data) +
+        '</div>' +
+        '<div>' + objPlanEntry(m) + '</div>' +
+        '<div class="obj-up-foot">' +
+          '<button class="obj-btn" data-obj-close>Close</button>' +
+        '</div>' +
+        objHistory(m, data) +
+      '</div>' +
     '</div>';
   }
 
 
-  /**
-   * What can be done to one milestone: its figure, its six months, the note
-   * on one of them and what has been recorded before.
-   *
-   * The whole of a card for an objective with one milestone, and one
-   * section of the card for an objective with three. `among` says which:
-   * the help, the updates and the Close are at the foot of that card once
-   * rather than three times down it.
-   */
-  function objPlanBody(m, data, among) {
-    const value = objFigure(m);
-    const openNote = objNoteOpenRef('PLAN', m.id);
-
-    /*
-      THE FIGURE, AND NOTHING ELSE.
-
-      There used to be a row of On track / At risk / Missed buttons under
-      this. Nobody sets them: a status typed by the person being measured
-      is an opinion about a number that is already on the screen, and for
-      a yes-or-no milestone it was a SECOND way of saying what the month
-      square says - two controls meaning the same thing and free to
-      disagree. The square is the record of the month; this is the
-      achievement in it.
-    */
-    const yesNo = (m.countType === 'DONE');
-    let control;
-    if (m.auto === 'UNIQUE_ROLES') {
-      // Only ever reached beside other milestones: on its own this one is
-      // a link to the roles it counts and does not open.
-      control = '<label class="obj-fl">Counted automatically</label>' +
-        '<p class="obj-np-none">It moves as the unique roles are ticked, ' +
-        'so there is nothing to type.</p>';
-    } else if (yesNo && among) {
-      control = '<label class="obj-fl">Done or not done</label>' +
-        '<p class="obj-np-none">There is no figure to type. Press the month ' +
-        'it was done in.</p>';
-    } else if (yesNo) {
-      control = '<label class="obj-fl">This one is done or it is not' +
-          ' <i>press the month beside it</i></label>' +
-        '<p class="obj-np-none">Marking a month green says it happened in ' +
-        'that month. There is no figure to type - the square is the whole ' +
-        'of the answer, and it comes off again if it is pressed twice.</p>';
-    } else {
-      const unit = m.countType === 'PERCENT' ? '%' : '';
-      /*
-        A MILESTONE COUNTED OVER THE PERIOD IS SHORT BY WHAT ITS OTHER
-        MONTHS HAVE NOT MADE UP. Two sessions between October and March,
-        one held in October: December needs one more, not two.
-      */
-      const whole = (m.per === 'PERIOD' && !m.auto);
-      const total = whole
-        ? (Number(m.value) || 0) - objOwnFigure(m) + value : value;
-      const short = Math.max(0, m.target - total);
-      control = '<label class="obj-fl">' +
-          (m.countType === 'PERCENT' ? 'What percentage this month?'
-                                     : 'How many this month?') +
-          ' <i>target ' + m.target + unit +
-          (whole ? ' for the whole period' : '') + '</i></label>' +
-        '<div class="obj-step">' +
-          '<button type="button" data-obj-step="-1" aria-label="Less">' +
-            '&minus;</button>' +
-          '<div class="obj-step-v">' + value + '</div>' +
-          '<button type="button" data-obj-step="1" aria-label="More">' +
-            '+</button>' +
-          '<div class="obj-step-of">' +
-            (whole
-              ? '<b>' + total + '</b> of <b>' + m.target + unit +
-                '</b> so far'
-              : 'of <b>' + m.target + unit + '</b>') +
-            (short > 0 ? '<br><span class="is-warn">' + short + unit +
-              ' more to meet it</span>' : '') +
-          '</div>' +
-        '</div>';
+  /** The entry of the month that is open: its figure, its note and who. */
+  function objPlanEntry(m) {
+    const n = objNoteOpenRef('PLAN', m.id);
+    if (!n) {
+      return '<div class="obj-np is-hint"><p class="obj-np-none">Click a ' +
+        'month to write its note.</p></div>';
     }
+    return objNotePanel({ label: objMonthName(n.period), smart: m, mine: true,
+                          note: objNoteAt(n) });
+  }
 
-    const typed = !yesNo && m.auto !== 'UNIQUE_ROLES';
-    const month = escapeHtml(objMonthName(data.period));
-    /*
-      Beside three milestones the card stays open after a Save, so it has
-      to say which of them that was. A card with one closes and needs not.
-    */
-    const say = OBJ.said[m.id] === data.period
-      ? '<b class="is-saved">Saved</b> for ' + month
-      : among
-        ? 'Will be saved for ' + month + ' with your name and the time'
-      : yesNo
-        ? 'Marked against ' + month +
-          ' &middot; your name and the time are recorded'
-        : 'Saved against ' + month +
-          ' &middot; your name and the time are recorded';
-    const save = '<button class="obj-btn is-primary" data-obj-save="' +
-      escapeHtml(m.id) + '">Save update</button>';
 
-    return '<div class="obj-up-body" data-obj-ms="' + escapeHtml(m.id) + '">' +
-        '<div>' + control + '</div>' +
-        '<div>' +
-          '<label class="obj-fl">The six months' +
-            (among ? '' : ' <i>press to mark, press again to change your ' +
-              'mind &middot; double-click one for its note</i>') +
-          '</label>' +
-          objPlanMonths(m, data) +
-          (openNote
-            ? objNotePanel({
-                label: objMonthName(openNote.period),
-                note: objPlanNoteFor(m, openNote.period),
-                mine: true
-              })
-            : among ? ''
-            : '<p class="obj-np-none">Each month keeps its own note - why ' +
-              'the figure is what it is, or why nothing could be recorded. ' +
-              'A month with one has a dot in its corner.</p>') +
+  /**
+   * The figure in the open entry: what it has been stepped to, or else what
+   * is on record FOR THAT MONTH.
+   *
+   * Not `m.value`, which on an objective counted over the whole period is
+   * every month so far added together. The box asks how many that month, and
+   * opening it on the total meant pressing + once and saving recorded the
+   * total again on top of itself.
+   */
+  function objFigure(m, n) {
+    if (n.value !== undefined) return n.value;
+    const mo = objMonthOf(m, n.period);
+    if (typeof mo.value === 'number') return mo.value;
+    // One the portal counts opens on its count.
+    return m.auto && n.period === OBJ.data.period ? Number(m.value) || 0 : 0;
+  }
+
+
+  /** What the figure comes to: the month's own, or all of them up to it. */
+  function objSoFar(m, period, value) {
+    if (!objWhole(m)) return value;
+    return (m.months || []).reduce(function (sum, mo) {
+      return sum + (mo.period < period ? Number(mo.value) || 0 : 0);
+    }, value);
+  }
+
+
+  /** The figure of an entry, being written. */
+  function objFigureBox(m, n) {
+    const value = objFigure(m, n);
+    const total = objSoFar(m, n.period, value);
+    const short = Math.max(0, m.target - total);
+    return '<label class="obj-fl">' +
+        (m.countType === 'PERCENT' ? 'What percentage this month?'
+                                   : 'How many this month?') + '</label>' +
+      '<div class="obj-step">' +
+        '<button type="button" data-obj-step="-1" aria-label="Less">' +
+          '&minus;</button>' +
+        '<div class="obj-step-v">' + value + '</div>' +
+        '<button type="button" data-obj-step="1" aria-label="More">' +
+          '+</button>' +
+        '<div class="obj-step-of">' +
+          (objWhole(m) ? '<b>' + total + '</b> of <b>' + m.target +
+                         '</b> so far'
+                       : 'of <b>' + objUnit(m, m.target) + '</b>') +
+          (short > 0 ? '<br><span class="is-warn">' + objUnit(m, short) +
+            ' more to meet it</span>' : '') +
         '</div>' +
-
-        (among && !typed ? '' :
-        '<div class="obj-up-foot">' +
-          '<span class="obj-up-who" data-obj-say>' + say + '</span>' +
-          (among ? '' : '<button class="obj-btn" data-obj-close>' +
-            (yesNo ? 'Close' : 'Cancel') + '</button>') +
-          (typed ? save : '') +
-        '</div>') +
-
-        (among ? '' : objHistory([m])) +
       '</div>';
+  }
+
+
+  /** The figure of an entry, saved. */
+  function objFigureSaid(m, period) {
+    const mo = objMonthOf(m, period);
+    if (typeof mo.value !== 'number') return '';
+    return '<p class="obj-np-v">' + (objWhole(m)
+      ? '<b>' + mo.value + '</b> this month &middot; ' +
+        objSoFar(m, period, mo.value) + ' of ' + m.target + ' so far'
+      : '<b>' + objUnit(m, mo.value) + '</b> of ' + objUnit(m, m.target)) +
+      '</p>';
   }
 
 
@@ -5876,7 +5644,7 @@
     from here, which matters because a milestone imported from the
     workbook had its counting read off its own English.
   */
-  function objPlanSays(m, saidAbove) {
+  function objPlanSays(m) {
     const bits = [];
     const line = function (label, text) {
       if (!text) return;
@@ -5884,16 +5652,15 @@
                 '<span>' + escapeHtml(text) + '</span></div>');
     };
 
-    const t = m.countType === 'PERCENT' ? m.target + '%'
-            : m.countType === 'DONE' ? 'done or not done'
-            : m.target;
     const per = m.per === 'MONTH' ? 'a month'
               : m.per === 'QUARTER' ? 'a quarter'
               : 'for the whole period';
-    line('Counted', (m.auto ? 'from the unique roles, ' : '') + t + ' ' + per);
+    line('Counted', m.countType === 'DONE' ? 'done or not done, each month'
+      : (m.auto ? 'from the unique roles, ' : '') +
+        objUnit(m, m.target) + ' ' + per);
     line('Produce', m.trackedBy);
     line('From', m.source);
-    if (!saidAbove) line('Details', m.details);
+    line('Details', m.details);
 
     const can = OBJ.data && OBJ.data.me && OBJ.data.me.admin;
     if (can) {
@@ -5908,23 +5675,14 @@
 
 
   /**
-   * Correct how one milestone is counted.
+   * Correct how one objective is counted.
    *
-   * ONLY THE ARITHMETIC. The words of the milestone belong to the
-   * workbook: changing them here would break the text match on the next
-   * upload, and the sheet would quietly put the old wording back and
-   * leave an orphan behind.
+   * ONLY THE ARITHMETIC. The words belong to the workbook: changing them
+   * here would break the text match on the next upload, and the sheet would
+   * quietly put the old wording back and leave an orphan behind.
    */
   async function objCounting(id) {
-    const m = (function () {
-      let found = null;
-      ((OBJ.data && OBJ.data.plan.rows) || []).forEach(function (r) {
-        (r.milestones || []).forEach(function (x) {
-          if (x.id === id) found = x;
-        });
-      });
-      return found;
-    })();
+    const m = objSmartById(id);
     if (!m) return;
 
     const pick = function (name, now, opts) {
@@ -5955,7 +5713,7 @@
               ['PERIOD', 'the whole period']]) +
         '<p class="obj-np-none">Done or not done is always out of one, ' +
         'and a percentage out of a hundred unless you say otherwise. ' +
-        'Changing this changes what every month of this milestone has ' +
+        'Changing this changes what every month of this objective has ' +
         'scored, including the ones already recorded.</p>'
     });
     if (!got) return;
@@ -5974,60 +5732,41 @@
   }
 
 
-  /** The note on one month of one milestone, or nothing. */
-  function objPlanNoteFor(m, period) {
-    let found = null;
-    (m.months || []).forEach(function (mo) {
-      if (mo.period === period && mo.note) found = mo.note;
-    });
-    return found;
+  /** What one line of the timeline did, in words. */
+  function objDid(m, h) {
+    const figure = h.value !== null && h.value !== undefined;
+    if (figure && (m.countType !== 'DONE' || !h.marked)) {
+      return 'set it to <b>' + objUnit(m, h.value) + '</b>';
+    }
+    return h.marked ? 'marked it' : (h.note ? 'wrote a note' : 'cleared it');
   }
 
 
   /**
-   * The Updates timeline.
+   * The Updates timeline, of the month on screen.
    *
    * It is what makes this a record rather than a scoreboard: a number on its
    * own cannot be questioned, and a number with who put it there, when, and
    * what they said about it can be.
    */
-  function objHistory(milestones) {
-    /*
-      ONE LIST FOR THE CARD, HOWEVER MANY MILESTONES ARE ON IT, and at the
-      foot of it. A list under each of the three grew by a line on every
-      save, and pushed the next milestone's buttons away from the hand
-      that was on its way to them.
-    */
-    const several = milestones.length > 1;
-    let all = [];
-    milestones.forEach(function (m, i) {
-      const now = m.recorded ? [{
-        at: m.at, by: m.by, value: objOwnFigure(m), status: m.status,
-        note: m.note
-      }] : [];
-      all = all.concat(now.concat(m.history || []).map(function (h) {
-        return { h: h, n: i + 1 };
-      }));
-    });
+  function objHistory(m, data) {
+    const mo = objMonthOf(m, data.period);
+    const all = (m.at ? [{
+      at: m.at, by: m.by, value: mo.value, marked: objMarked(mo),
+      status: m.status, note: (mo.note && mo.note.t) || m.note
+    }] : []).concat(m.history || []);
     if (!all.length) return '';
-    if (several) {
-      all.sort(function (a, b) {
-        return (Number(b.h.at) || 0) - (Number(a.h.at) || 0);
-      });
-    }
 
-    let html = '<div class="obj-hist"><div class="obj-hist-h">Updates</div>';
-    all.slice(0, 8).forEach(function (one) {
-      const h = one.h;
+    let html = '<div class="obj-hist"><div class="obj-hist-h">Updates for ' +
+      escapeHtml(objMonthName(data.period)) + '</div>';
+    all.slice(0, 8).forEach(function (h) {
       const who = String(h.by || 'Somebody');
       const initials = who.split(/\s+/).slice(0, 2)
         .map(function (w) { return w.charAt(0); }).join('').toUpperCase();
       html += '<div class="obj-hi"><div class="obj-av">' +
         escapeHtml(initials || '?') + '</div><div>' +
-        '<div class="obj-hi-t"><b>' + escapeHtml(who) + '</b> set ' +
-          (several ? 'milestone ' + one.n : 'it') + ' to <b>' +
-          (h.value === null || h.value === undefined ? '-' : h.value) +
-          '</b>' + (h.status ? ' &middot; ' +
+        '<div class="obj-hi-t"><b>' + escapeHtml(who) + '</b> ' +
+          objDid(m, h) + (h.status ? ' &middot; ' +
             escapeHtml(h.status.toLowerCase().replace(/_/g, ' ')) : '') +
         '</div>' +
         (h.note ? '<div class="obj-hi-n">' + escapeHtml(h.note) + '</div>' : '') +
@@ -6131,12 +5870,6 @@
   }
 
 
-  /** What pressing a slot should send: marked goes back to clear, clear to marked. */
-  function objNextMark(state) {
-    return (state === 'done' || state === 'late') ? '.' : 'Y';
-  }
-
-
   /** 'Marked 12 Nov 2026', for the tooltip on a late square. */
   function objMarkedWhen(ms) {
     const d = new Date(Number(ms) || 0);
@@ -6217,18 +5950,25 @@
    *
    * `mine` is whether this person may write. Everybody can READ - a square
    * is red in public and the reason for it should be too.
+   *
+   * `smart` is the SMART objective, on that sheet. Its month is one entry, so
+   * its figure is in here with its note and one Save takes both. And one of
+   * its months is always open, so there is nothing here to close.
    */
   function objNotePanel(opts) {
     const n = OBJ.note;
     if (!n) return '';
 
     const note = opts.note || null;
+    const smart = opts.smart || null;
     const editing = Boolean(n.editing) || !note;
     const max = 1000;
-    const head = '<div class="obj-np-h"><b>Note</b><span>' +
-      escapeHtml(opts.label) + '</span>' +
-      '<button class="obj-np-x" data-obj-note-shut aria-label="Close">' +
-      '&times;</button></div>';
+    const head = smart
+      ? '<div class="obj-np-h"><b>' + escapeHtml(opts.label) + '</b></div>'
+      : '<div class="obj-np-h"><b>Note</b><span>' +
+        escapeHtml(opts.label) + '</span>' +
+        '<button class="obj-np-x" data-obj-note-shut aria-label="Close">' +
+        '&times;</button></div>';
 
     if (!opts.mine && !note) {
       return '<div class="obj-np">' + head +
@@ -6240,18 +5980,27 @@
       // The draft, if there is one, is what has been typed since the box
       // was opened - see the input listener in wireObjective.
       const text = (n.draft === undefined) ? (note ? note.t : '') : n.draft;
+      const bare = smart && !note && objMarked(objMonthOf(smart, n.period));
       return '<div class="obj-np is-edit">' + head +
+        (smart && objTyped(smart) ? objFigureBox(smart, n) : '') +
         '<textarea class="obj-np-in" rows="4" maxlength="' + max + '" ' +
-          'data-obj-nbox placeholder="Why this one could not be recorded, ' +
-          'or what was checked. Anybody looking at this square will see ' +
-          'it.">' + escapeHtml(text) + '</textarea>' +
+          'data-obj-nbox placeholder="' + (smart
+            ? 'What was done this month. Everybody can read it.'
+            : 'Why this one could not be recorded, or what was checked. ' +
+              'Anybody looking at this square will see it.') +
+          '">' + escapeHtml(text) + '</textarea>' +
         '<div class="obj-np-f">' +
-          '<span class="obj-np-who" data-obj-nsay>' +
-            (note ? 'Editing a note saved by ' + escapeHtml(note.by || 'somebody')
-                  : 'Your name and the time are saved with it') + '</span>' +
-          '<button class="obj-btn" data-obj-note-cancel>Cancel</button>' +
+          '<span class="obj-np-who' + (n.said ? ' is-bad' : '') +
+            '" data-obj-nsay>' +
+            (n.said ? escapeHtml(n.said)
+              : note ? 'Editing a note saved by ' +
+                       escapeHtml(note.by || 'somebody')
+              : bare ? 'Marked already, without a note'
+              : 'Your name and the time are saved with it') + '</span>' +
+          (smart && !note ? ''
+            : '<button class="obj-btn" data-obj-note-cancel>Cancel</button>') +
           '<button class="obj-btn is-primary" data-obj-note-keep>' +
-            'Save note</button>' +
+            (smart ? 'Save' : 'Save note') + '</button>' +
         '</div>' +
       '</div>';
     }
@@ -6272,6 +6021,7 @@
     }
 
     return '<div class="obj-np">' + head +
+      (smart && objTyped(smart) ? objFigureSaid(smart, n.period) : '') +
       '<p class="obj-np-t">' + escapeHtml(note.t) + '</p>' +
       '<div class="obj-np-f">' +
         '<span class="obj-np-who" data-obj-nsay>' + who + '</span>' +
@@ -6294,9 +6044,9 @@
   /**
    * The note open on this thing in ANY month.
    *
-   * A milestone shows all six of its months at once, so the note being
-   * read may belong to October while the page is recording November. The
-   * ninety show one month at a time and use the stricter test above.
+   * A SMART objective shows all six of its months at once, so the note being
+   * read may belong to October while the page is on November. The ninety show
+   * one month at a time and use the stricter test above.
    */
   function objNoteOpenRef(kind, ref) {
     const n = OBJ.note;
@@ -6305,18 +6055,15 @@
 
 
   /**
-   * A milestone's six months, as the squares its notes hang off.
+   * An objective's six months, as the squares its notes hang off.
    *
-   * THE SMART OBJECTIVE IS MONITORED TOO, and a milestone is recorded once
-   * a month - so a month IS its monitoring period, the same way a day is a
-   * daily objective's. That makes the four colours mean the same thing on
-   * both sheets: green recorded while the month was still running, yellow
-   * written up after it closed, red a month that ended with nothing, blank
-   * one that has not come round.
-   *
-   * One press marks the month and another takes the mark back; two quick
-   * ones open its note. The figure is typed beside it and is a separate
-   * thing: what was achieved, not that somebody looked.
+   * THE SMART OBJECTIVE IS MONITORED TOO, and it is recorded once a month -
+   * so a month IS its monitoring period, the same way a day is a daily
+   * objective's. That makes the four colours mean the same thing on both
+   * sheets: green recorded while the month was still running, yellow written
+   * up after it closed, red a month that ended with nothing, blank one that
+   * has not come round. And they are reached the same way: a click opens the
+   * month, a double-click opens it to be changed, and its note marks it.
    */
   function objPlanMonths(m, data) {
     const open = objNoteOpenRef('PLAN', m.id);
@@ -6333,15 +6080,8 @@
                          : ' - counted by the portal, nothing to tick';
       }
       if (has) title += ' - has a note';
-      /*
-        STILL PRESSABLE WHEN THERE IS NOTHING TO TICK.
-
-        A counted milestone has no mark to make, but its note can still be
-        read and written, and a disabled button cannot be double-clicked
-        at all. So the square stays live with no mark to send: one click
-        does nothing, two open the note. Only a month that has not come
-        round is dead, because there is nothing yet to say about it.
-      */
+      // Only a month that has not come round is dead, because there is
+      // nothing yet to say about it.
       cells += '<button class="obj-day is-week ' +
         (OBJ_CELL[mo.state] || '') +
         (mo.period === data.period ? ' is-now' : '') +
@@ -6352,8 +6092,7 @@
         ' title="' + escapeHtml(title) + '"' +
         ' data-obj-tick="' + escapeHtml(m.id) + '"' +
         ' data-kind="PLAN" data-slot="0"' +
-        ' data-period="' + escapeHtml(mo.period) + '"' +
-        ' data-mark="' + (m.auto ? '' : objNextMark(mo.state)) + '">' +
+        ' data-period="' + escapeHtml(mo.period) + '">' +
         objMonthShort(mo.period) + '</button>';
     });
     return '<div class="obj-days is-months">' + cells + '</div>';
@@ -6508,7 +6247,7 @@
         (past ? '' : ' disabled') +
         (title ? ' title="' + escapeHtml(title) + '"' : '') +
         ' data-obj-tick="' + escapeHtml(t.id) + '" data-slot="' + slot +
-        '" data-mark="' + objNextMark(c.state) + '">' + label + '</button>';
+        '">' + label + '</button>';
     };
 
     let cells = '';
@@ -6576,7 +6315,7 @@
         '</div>' +
 
         '<div class="obj-up-foot">' +
-          '<span class="obj-up-who" data-obj-say>' +
+          '<span class="obj-up-who">' +
             (t.by ? 'Last saved by ' + escapeHtml(t.by) : 'Nothing saved yet') +
           '</span>' +
           '<button class="obj-btn" data-obj-close>Close</button>' +
@@ -6619,265 +6358,6 @@
 
 
   // ------------------------------------------------------------------ saving
-  function objSay(text, bad, id) {
-    let el = document.querySelector('[data-obj-say]');
-    // Beside the milestone it is about, on a card that has several.
-    document.querySelectorAll('[data-obj-ms]').forEach(function (box) {
-      if (id && box.getAttribute('data-obj-ms') === id) {
-        el = box.querySelector('[data-obj-say]');
-      }
-    });
-    if (!el) return;
-    el.textContent = text;
-    el.classList.toggle('is-bad', Boolean(bad));
-  }
-
-
-  /*
-    Recording a milestone is its figure and its status. The note is not
-    here any more: it belongs to a month, and a milestone has six of them
-    - so it hangs off the month squares beside this form, where October's
-    note can be read in November instead of only by stepping back to it.
-  */
-  function objSave(id) {
-    const m = objMilestoneById(id);
-    if (!m || OBJ.saving[id]) return;
-    const period = OBJ.period;
-    const typed = function () { return OBJ.draft && OBJ.draft[id]; };
-    /*
-      WHAT THE BOX SAYS IS WHAT IS SAVED. It used to send only what had
-      been changed, so opening a card on 0 and pressing Save recorded
-      nothing - and "none this month" is a figure. A counted milestone is
-      the exception: its box shows the count, and a count nobody typed is
-      not to be put on record as if somebody had.
-    */
-    const sent = (m.auto && !typed()) ? undefined : objFigure(m);
-
-    OBJ.saving[id] = true;
-    objSay('Saving...', false, id);
-
-    post('/api/objectives/record-milestone', {
-      milestone_id: id, period: period, value: sent
-    }).then(function () {
-      delete OBJ.saving[id];
-      const o = objObjectiveOf(id);
-      if (o && o.milestones.length > 1) {
-        // There are others on this card still to record, so it stays open -
-        // and a figure changed again while this one was on its way is kept.
-        if (typed() && typed().value === sent) delete OBJ.draft[id];
-        if (!typed()) OBJ.said[id] = period;
-      } else if (OBJ.openId === id) {
-        OBJ.openId = '';
-        OBJ.draft = null;
-        OBJ.note = null;
-      }
-      loadObjective(OBJ.period);
-    }).catch(function (err) {
-      delete OBJ.saving[id];
-      objSay(String(err && err.message || err), true, id);
-    });
-  }
-
-
-  /**
-   * Marks a slot, and shows it marked at once.
-   *
-   * THREE THINGS WERE WRONG WITH THE FIRST VERSION, and together they made
-   * the buttons look broken.
-   *
-   *   It reloaded the whole page after every press. A tick cost two round
-   *   trips - the write, then six tab reads and the ninety scored again -
-   *   to change one square from grey to green.
-   *
-   *   It refused to do anything while one was in flight, because of a
-   *   single OBJ.busy shared by the whole screen. Pressing Mark on three
-   *   rows in a row therefore recorded the first and silently dropped the
-   *   other two.
-   *
-   *   And when a press DID fail, the message went to objSay, which writes
-   *   into the open card's footer - so with no card open it went nowhere.
-   *   A refusal looked exactly like a button that did not work.
-   *
-   * So: paint it immediately, send it, and patch the row from what comes
-   * back. Only that row is busy, not the page. If the server refuses, the
-   * square goes back to what it was and says why.
-   */
-  /*
-    HOW LONG A MARK WAITS TO SEE WHETHER A SECOND CLICK IS COMING.
-
-    One click marks a square; two open its note. The two cannot both be
-    true the instant the first click lands, so the mark is PAINTED at once
-    and SENT after this - and a second click inside the window cancels the
-    send and puts the square back instead.
-
-    Four hundred milliseconds because that is comfortably longer than a
-    real double-click (a hundred to two hundred) and comfortably under the
-    half-second most systems will still count as one. It costs nothing a
-    person can see: the square has already changed colour: only the
-    network call is held.
-  */
-  const OBJ_DOUBLE = 400;
-
-
-  /** One square, on either sheet, named so a press can be held for it. */
-  function objHeld(kind, ref, period, slot) {
-    return kind + '|' + ref + '|' + period + '|' + slot;
-  }
-
-
-  /**
-   * The second click of a double-click: take the mark back, do not send.
-   *
-   * Returns whether there was anything to take back, which is also the
-   * answer to "was that first click already on its way". Inside the window
-   * it always is not.
-   */
-  function objUnpress(held) {
-    const waiting = OBJ.pending[held];
-    if (!waiting) return false;
-
-    clearTimeout(waiting.timer);
-    delete OBJ.pending[held];
-
-    /*
-      PUT IT BACK AS IT WAS, rather than working it out again.
-
-      objRecount GUESSES green from yellow - it has the marks but not the
-      moment each was made, so it reads a square further back than today
-      as caught up on. That guess is right for a mark being made and
-      wrong for one being taken back: double-clicking a green square to
-      read its note left it yellow, because the cancelled press had
-      already wiped the cell the server's own answer was in. So every
-      press keeps what it is about to change, and cancelling restores it.
-    */
-    if (waiting.undo) waiting.undo();
-    return true;
-  }
-
-
-  /*
-    objTick, objTickSend and objRowSnapshot USED TO LIVE HERE.
-
-    They were the one-click-marks path on a unique role: paint the
-    square, hold the mark back for a moment in case a second click
-    turned the press into a note, then send it. A click opens the note
-    now and the note is what marks the square, so there was nothing
-    left for any of the three to do - and leaving them would have left
-    a function that posts a tick the server refuses, for the next
-    person to find and wonder about.
-
-    The milestone press below still works the old way on purpose: the
-    SMART sheet records a value and a status, and its note explains
-    that figure rather than being the record itself.
-  */
-
-  /**
-   * The same press, on a SMART milestone's month.
-   *
-   * A milestone is monitored once a month, so a month is its square and it
-   * behaves exactly as a day does on the other sheet: press to mark, press
-   * again to clear, a month that ends unmarked goes red on its own, and a
-   * mark made after the month closed is yellow carrying the date. It was
-   * the one part of the two sheets that still worked differently - the
-   * squares opened notes and nothing else - and there was no good reason
-   * for the SMART objective to be the sheet you cannot tick.
-   *
-   * The figure beside it is a separate claim and is left alone. "We did
-   * two RCAs" and "somebody reviewed this in November" are different
-   * things to say, and only the second one is a square.
-   */
-  function objPlanTick(id, period, mark) {
-    const m = objMilestoneById(id);
-    const held = objHeld('PLAN', id, period, 0);
-    if (!m || OBJ.sending[held] || OBJ.pending[held]) return;
-
-    let mo = null;
-    (m.months || []).forEach(function (x) { if (x.period === period) mo = x; });
-    if (!mo) return;
-
-    const was = { state: mo.state, at: mo.at, by: m.by };
-    const marked = (mark === 'Y');
-    /*
-      GREEN OR YELLOW, GUESSED, until the server says - the same guess the
-      other sheet makes. A month still running is on time; one already
-      closed is being caught up on.
-    */
-    objPlanPaint(m, period, marked
-      ? (period < String(OBJ.data.current || period) ? 'late' : 'done')
-      : (period < String(OBJ.data.current || period) ? 'missed' : 'pending'),
-      marked ? Date.now() : 0);
-    renderObjList(OBJ.data);
-
-    OBJ.pending[held] = {
-      undo: function () { objPlanPaint(m, period, was.state, was.at); },
-      timer: setTimeout(function () {
-        delete OBJ.pending[held];
-        objPlanTickSend(id, period, mark, was);
-      }, OBJ_DOUBLE)
-    };
-  }
-
-
-  /**
-   * Puts one month of a milestone into a state, on the page only.
-   *
-   * A YES-OR-NO MILESTONE'S FIGURE IS ITS SQUARE, so its percentage moves
-   * with the press. It used to wait for the next load, and an objective is
-   * the average of its milestones: the square would go green and the
-   * percentage beside it would go on saying it had not.
-   */
-  function objPlanPaint(m, period, state, at) {
-    (m.months || []).forEach(function (x) {
-      if (x.period !== period) return;
-      x.state = state;
-      x.at = at;
-    });
-    if (m.countType === 'DONE' && !m.auto && period === OBJ.data.period) {
-      m.fraction = (state === 'done' || state === 'late') ? 1 : 0;
-      m.value = m.fraction;
-    }
-  }
-
-
-  function objPlanTickSend(id, period, mark, was) {
-    const held = objHeld('PLAN', id, period, 0);
-    if (OBJ.sending[held]) return;
-    OBJ.sending[held] = true;
-
-    post('/api/objectives/tick-milestone',
-         { milestone_id: id, period: period, mark: mark })
-      .then(function (fresh) {
-        delete OBJ.sending[held];
-        const m = objMilestoneById(id);
-        if (m && fresh) {
-          objPlanPaint(m, period, fresh.state, fresh.at);
-          // Who marked it is on the card too, and that is the reader now.
-          if (period === OBJ.data.period && fresh.by) m.by = fresh.by;
-        }
-        renderObjList(OBJ.data);
-        objCatchUp();
-      })
-      .catch(function (err) {
-        delete OBJ.sending[held];
-        const m = objMilestoneById(id);
-        if (m) objPlanPaint(m, period, was.state, was.at);
-        renderObjList(OBJ.data);
-        objWarn(String(err && err.message || err));
-      });
-  }
-
-
-  /** One of the twenty-nine, by id, out of what is loaded. */
-  function objMilestoneById(id) {
-    let found = null;
-    ((OBJ.data && OBJ.data.plan.rows) || []).forEach(function (r) {
-      (r.milestones || []).forEach(function (m) { if (m.id === id) found = m; });
-    });
-    return found;
-  }
-
-
-  /** The half of a press that reaches the server, once nothing cancelled it. */
   /**
    * Opens the note on one period, which is what a click means now.
    *
@@ -6898,18 +6378,38 @@
       like it had ignored the press.
     */
     if (same && !edit) {
-      OBJ.note = null;
-    } else if (same) {
-      now.editing = true;
+      // On a SMART objective one of the months is always open.
+      if (kind !== 'PLAN') OBJ.note = null;
     } else {
-      OBJ.note = {
-        kind: kind, ref: ref, period: period, slot: Number(slot),
-        /* nothing written yet opens ready to write; see objNotePanel,
-           where `editing` is already true when there is no note. */
-        editing: Boolean(edit), draft: undefined, busy: false
-      };
+      if (!same) {
+        OBJ.note = { kind: kind, ref: ref, period: period,
+                     slot: Number(slot), editing: false, busy: false };
+      }
+      // Nothing written yet opens ready to write.
+      if (!OBJ.note.editing && (edit || !objNoteAt(OBJ.note))) objEditNote();
     }
     renderObjList(OBJ.data);
+  }
+
+
+  /** What is written against the square that is open, out of what is loaded. */
+  function objNoteAt(n) {
+    if (n.kind === 'PLAN') {
+      return objMonthOf(objSmartById(n.ref) || {}, n.period).note || null;
+    }
+    return ((objTaskById(n.ref) || {}).notes || {})[String(n.slot)] || null;
+  }
+
+
+  /** Opens the box on it, with what is there already. */
+  function objEditNote() {
+    const n = OBJ.note;
+    const note = objNoteAt(n);
+    n.editing = true;
+    n.draft = undefined;
+    n.value = undefined;
+    n.seen = note ? note.at : 0;
+    n.said = '';
   }
 
 
@@ -6921,41 +6421,46 @@
   }
 
 
-  /** Says something in the note panel"s own footer, not the card"s. */
-  function objNoteSay(text, bad) {
-    const el = document.querySelector('[data-obj-nsay]');
-    if (!el) return;
-    el.textContent = text;
-    el.classList.toggle('is-bad', Boolean(bad));
-  }
-
-
   /**
    * Saves the note on one period of one objective, on either sheet.
    *
    * ONE ENDPOINT FOR BOTH because it is one idea. A note against the 3rd
-   * of November on a daily objective and a note against November on a
-   * milestone are the same thing recorded against different-sized
-   * periods, and two code paths for that would be two sets of rules about
-   * who may write one.
+   * of November on a daily objective and a note against November on a SMART
+   * one are the same thing recorded against different-sized periods, and two
+   * code paths for that would be two sets of rules about who may write one.
    */
   function objSaveNote() {
     const n = OBJ.note;
     if (!n || n.busy) return;
 
     const text = objNoteBoxText();
+    const sent = { kind: n.kind, ref_id: n.ref, period: n.period,
+                   slot: n.slot, note: text };
+    /*
+      WHAT THE BOX SAYS IS WHAT IS SAVED. A nought that was not touched is a
+      figure too: none this month. Except on one the portal counts, whose box
+      opens on the count - a count nobody typed is not to be put on record as
+      if somebody had.
+    */
+    const smart = n.kind === 'PLAN' ? objSmartById(n.ref) : null;
+    if (smart) sent.seen = n.seen;
+    if (smart && objTyped(smart) && (!smart.auto || n.value !== undefined)) {
+      sent.value = objFigure(smart, n);
+    }
+
     n.busy = true;
     n.draft = text;
-    objNoteSay('Saving the note...');
+    n.said = '';
+    const foot = document.querySelector('[data-obj-nsay]');
+    if (foot) { foot.textContent = 'Saving...'; foot.className = 'obj-np-who'; }
 
-    post('/api/objectives/note',
-         { kind: n.kind, ref_id: n.ref, period: n.period, slot: n.slot,
-           note: text })
+    post('/api/objectives/note', sent)
       .then(function (fresh) {
         n.busy = false;
         n.editing = false;
-        n.draft = undefined;
-        objKeepNote(n, (fresh && fresh.note) || null);
+        objKeepNote(n, fresh || {});
+        // Removed, so the box is empty and ready for another.
+        if (OBJ.note === n && !objNoteAt(n)) objEditNote();
         /*
           AND THE SQUARE TAKES ITS NEW COLOUR FROM THE SAME ANSWER.
 
@@ -6975,32 +6480,40 @@
           });
           objExpand(task);
         }
-        renderObjStats(OBJ.data);
         renderObjList(OBJ.data);
+        // The square is right; the percentages, the tiles and the updates
+        // are worked out on the server.
+        loadObjective(OBJ.period, true);
       })
       .catch(function (err) {
         n.busy = false;
-        objNoteSay(String(err && err.message || err), true);
-        objWarn(String(err && err.message || err));
+        n.said = String(err && err.message || err);
+        /*
+          SOMEBODY ELSE SAVED THIS MONTH WHILE IT WAS BEING WRITTEN HERE.
+
+          Theirs goes in the box above what was typed, so neither is lost
+          and the next Save is made by somebody who has seen both.
+        */
+        const theirs = err && err.data && err.data.note;
+        if (theirs) {
+          n.draft = [theirs.t, text].filter(Boolean).join('\n');
+          n.seen = theirs.at;
+          loadObjective(OBJ.period, true);
+        }
+        renderObjList(OBJ.data);
+        objWarn(n.said);
       });
   }
 
 
-  /**
-   * Puts what the server saved back into the month already loaded.
-   *
-   * Rather than reloading the page for it. getObjectives is six tab reads
-   * and the whole ninety scored; a note is one string, and the answer
-   * carries it.
-   */
-  function objKeepNote(n, note) {
+  /** Puts what the server saved back into the month already loaded. */
+  function objKeepNote(n, fresh) {
+    const note = fresh.note || null;
     if (n.kind === 'PLAN') {
-      // The one the note is ON. The card that is open can hold three.
-      const m = objMilestoneById(n.ref);
-      if (!m) return;
-      (m.months || []).forEach(function (mo) {
-        if (mo.period === n.period) mo.note = note;
-      });
+      const mo = objMonthOf(objSmartById(n.ref) || {}, n.period);
+      mo.note = note;
+      if (fresh.state) { mo.state = fresh.state; mo.at = fresh.at; }
+      if (fresh.value !== undefined) mo.value = fresh.value;
       return;
     }
 
@@ -7023,68 +6536,10 @@
 
 
   /**
-   * The counters on a row, worked out from its marks.
-   *
-   * The same arithmetic objTaskState does on the server, so that a row
-   * painted before the answer comes back says the same thing the answer
-   * will. Only the counts - the slot count and what has elapsed are facts
-   * about the calendar and do not change because somebody pressed a button.
-   */
-  function objRecount(t) {
-    let done = 0, missed = 0, late = 0;
-    const cells = [];
-
-    for (let i = 0; i < t.slots; i++) {
-      const ch = t.marks.charAt(i);
-      const was = (t.cells || []).filter(function (c) { return c.slot === i; })[0];
-
-      if (ch === 'Y') {
-        if (i < t.elapsed) done++;
-        /*
-          GREEN OR YELLOW, GUESSED, until the server says.
-
-          A square whose own period is still the current one is on time;
-          one further back is being caught up on. The server decides this
-          properly - it has the moment the mark was made and the moment
-          the period closed - and its answer lands a moment later. This is
-          only so that the square does not flash the wrong colour first.
-        */
-        const fresh = !was || was.state === 'pending' || was.state === 'missed';
-        const isLate = fresh ? (i < t.elapsed - 1)
-                             : (was.state === 'late');
-        if (isLate) late++;
-        cells.push({ slot: i, state: isLate ? 'late' : 'done',
-                     at: (was && was.at) || Date.now() });
-      } else if (ch === 'N') {
-        if (i < t.elapsed) missed++;
-        cells.push({ slot: i, state: 'missed', at: 0 });
-      } else if (i < t.elapsed) {
-        cells.push({ slot: i, state: 'missed', at: 0 });
-      } else {
-        cells.push({ slot: i, state: 'pending', at: 0 });
-      }
-    }
-
-    t.cells = cells;
-    t.done = done;
-    t.missed = missed;
-    t.late = late;
-    t.silent = Math.max(0, t.elapsed - done - missed);
-    t.marked = (t.marks.match(/Y/g) || []).length;
-    t.onSchedule = t.elapsed === 0 ? true : done === t.elapsed;
-    // OPEN, not elapsed - the same test the server makes. Today's square
-    // is the one waiting to be pressed, and it has not elapsed yet.
-    const live = objLive(t);
-    t.due = live > 0 && t.marks.charAt(Math.max(0, live - 1)) === '.';
-  }
-
-
-  /**
    * Something went wrong, said where it can actually be seen.
    *
-   * objSay writes into the open card's footer, which is the right place for
-   * a failed Save and no place at all for a failed tick - most ticks happen
-   * with no card open, and the message went nowhere.
+   * The note panel says it too, but by the time an answer comes somebody may
+   * have moved on to another square, and then there is no panel to say it in.
    */
   function objWarn(text) {
     const box = document.getElementById('objWarn');
@@ -7163,7 +6618,7 @@
       'aria-hidden="true"><path d="M13 2L4.1 13.3a.9.9 0 00.7 1.5H11l-1 ' +
       '7.2 8.9-11.3a.9.9 0 00-.7-1.5H12z"/></svg><div>Weighting stays at ' +
       '<b>100</b>. ' + escapeHtml(row.category) + ' is worth ' + row.weight +
-      ', shared across ' + was + ' milestone' + (was === 1 ? '' : 's') +
+      ', shared across ' + was + ' objective' + (was === 1 ? '' : 's') +
       ' today and <b>' + (was + 1) + '</b> after this. The total does not ' +
       'move.</div>';
   }
@@ -7238,16 +6693,18 @@
       const open = e.target.closest('[data-obj-open]');
       if (open) {
         OBJ.openId = open.getAttribute('data-obj-open');
-        OBJ.draft = null;
-        OBJ.said = {};
         OBJ.note = null;
-        renderObjList(OBJ.data);
+        // A SMART objective opens on the entry for the month on screen.
+        if (OBJ.sheet === 'plan') {
+          objOpenNote('PLAN', OBJ.openId, OBJ.data.period, 0);
+        } else {
+          renderObjList(OBJ.data);
+        }
         return;
       }
 
       if (e.target.closest('[data-obj-close]')) {
         OBJ.openId = '';
-        OBJ.draft = null;
         OBJ.note = null;
         renderObjList(OBJ.data);
         return;
@@ -7258,23 +6715,15 @@
 
       const step = e.target.closest('[data-obj-step]');
       if (step) {
-        const box = step.closest('[data-obj-ms]');
-        const m = box && objMilestoneById(box.getAttribute('data-obj-ms'));
+        const m = OBJ.note && objSmartById(OBJ.note.ref);
         if (!m) return;
-        const by = Number(step.getAttribute('data-obj-step'));
-        const next = Math.max(0, objFigure(m) + by *
-          (m.countType === 'PERCENT' ? 5 : 1));
-        OBJ.draft = OBJ.draft || {};
-        OBJ.draft[m.id] = {
-          value: m.countType === 'PERCENT' ? Math.min(100, next) : next
-        };
-        delete OBJ.said[m.id];
+        const pc = m.countType === 'PERCENT';
+        const next = Math.max(0, objFigure(m, OBJ.note) +
+          Number(step.getAttribute('data-obj-step')) * (pc ? 5 : 1));
+        OBJ.note.value = pc ? Math.min(100, next) : next;
         renderObjList(OBJ.data);
         return;
       }
-
-      const save = e.target.closest('[data-obj-save]');
-      if (save) { objSave(save.getAttribute('data-obj-save')); return; }
 
       // ---- the note panel ----
       if (e.target.closest('[data-obj-note-shut]')) {
@@ -7283,12 +6732,16 @@
         return;
       }
       if (e.target.closest('[data-obj-note-edit]')) {
-        if (OBJ.note) { OBJ.note.editing = true; OBJ.note.draft = undefined; }
+        if (OBJ.note) objEditNote();
         renderObjList(OBJ.data);
         return;
       }
       if (e.target.closest('[data-obj-note-cancel]')) {
-        if (OBJ.note) { OBJ.note.editing = false; OBJ.note.draft = undefined; }
+        // Back to the note, or to an empty box where there is none.
+        if (OBJ.note) {
+          objEditNote();
+          OBJ.note.editing = !objNoteAt(OBJ.note);
+        }
         renderObjList(OBJ.data);
         return;
       }
@@ -7297,28 +6750,24 @@
       /*
         ONE SQUARE, ONE HANDLER, BOTH SHEETS.
 
-        A milestone's month and one of the ninety's days are the same
+        An objective's month and one of the ninety's days are the same
         thing - the period that objective is monitored over - so they
         answer to the same press rather than to two sets of rules that
-        could drift apart. Only where the mark is sent differs.
+        could drift apart.
       */
       const tick = e.target.closest('[data-obj-tick]');
       if (tick && !tick.disabled) {
-        const id = tick.getAttribute('data-obj-tick');
-        const slot = tick.getAttribute('data-slot');
-        const kind = tick.getAttribute('data-kind') || 'TASK';
-        const period = tick.getAttribute('data-period') || OBJ.period;
         /*
           ==============================================================
-           ON A UNIQUE ROLE, A CLICK OPENS THE NOTE. IT NEVER MARKS.
+           A CLICK OPENS THE NOTE. IT NEVER MARKS.
           ==============================================================
 
-          One click used to tick the square there and then. Three things
+          One click used to mark the square there and then. Three things
           came of that, and all three are gone with it:
 
             - a square could go green with nothing written on it, and
               the green is a claim that somebody checked
-            - clicking a square that was ALREADY ticked untickED it, so
+            - clicking a square that was ALREADY marked cleared it, so
               going back to read a note you had just posted turned the
               square white. Reported as "after posting its become white
               if I close by clicking in Week or Date", and it was not a
@@ -7334,31 +6783,16 @@
                           it opens to be read
             double-click  open it ready to change
 
-          THE SMART SHEET IS NOT THIS. A milestone carries a value and a
-          status of its own and its note explains that figure rather than
-          standing in for it, so a press there still marks, and still has
-          to be held back for the double-click.
-
           The count is read off the click rather than from a dblclick
           listener, because the first click redraws the list - so the two
           clicks land on two different elements and the browser fires
           dblclick on their common ancestor, which is the whole list and
           says nothing about which square was pressed.
         */
-        if (kind !== 'PLAN') {
-          // data-mark is absent on a square nobody may record against.
-          // It still opens, because the notes on it can be read.
-          objOpenNote(kind, id, period, slot, e.detail >= 2);
-          return;
-        }
-        if (e.detail >= 2) {
-          objUnpress(objHeld(kind, id, period, slot));
-          objOpenNote(kind, id, period, slot);
-          return;
-        }
-        const mark = tick.getAttribute('data-mark');
-        if (!mark) return;
-        objPlanTick(id, period, mark);
+        objOpenNote(tick.getAttribute('data-kind') || 'TASK',
+                    tick.getAttribute('data-obj-tick'),
+                    tick.getAttribute('data-period') || OBJ.period,
+                    tick.getAttribute('data-slot'), e.detail >= 2);
       }
     });
 
@@ -7885,13 +7319,12 @@
       '</ul>');
 
     const how = function (r) {
-      const t = r.countType === 'PERCENT' ? r.target + '%'
-              : r.countType === 'DONE' ? 'done or not'
-              : r.target;
+      if (r.countType === 'DONE') return 'done or not done, each month';
       const per = r.per === 'MONTH' ? 'a month'
                 : r.per === 'QUARTER' ? 'a quarter'
                 : 'for the period';
-      return (r.auto ? 'counted from the unique roles, ' : '') + t + ' ' + per;
+      return (r.auto ? 'counted from the unique roles, ' : '') +
+             objUnit(r, r.target) + ' ' + per;
     };
 
     if (c.added) {
@@ -7909,7 +7342,7 @@
       bits.push('<p class="obj-book-note">What a milestone counts is read ' +
         'off its own words, because the sheet has no column for it. Put ' +
         'any of them right afterwards with <b>How it is counted</b> on ' +
-        'the milestone itself.</p>');
+        'the objective itself.</p>');
     }
 
     if (c.changed) {
@@ -7934,13 +7367,17 @@
       bits.push('<ul class="obj-book-rows is-gone">' +
         sm.removed.map(function (r) {
           return '<li><code>' + escapeHtml(r.id) + '</code> ' +
-                 escapeHtml(r.text) + '</li>';
+                 escapeHtml(r.text) + (r.monthsStay
+                   ? '<br><span class="obj-book-dif">Its objective is still ' +
+                     'in the file, so what is recorded stays.</span>' : '') +
+                 '</li>';
         }).join('') + '</ul>');
       bits.push('<p class="obj-book-note">The sheet is the whole plan for ' +
         'the period, so what is not on it has been retired. Anything ' +
-        'recorded against these goes with them. A milestone is matched on ' +
-        'its own words, so one that was REWORDED rather than retired ' +
-        'appears here too &#x2014; read the list before you adopt.</p>');
+        'recorded against these goes with them, unless the line says it ' +
+        'stays. A milestone is matched on its own words, so one that was ' +
+        'REWORDED rather than retired appears here too &#x2014; read the ' +
+        'list before you adopt.</p>');
     }
 
     if (sm.problems && sm.problems.length) {
@@ -8174,7 +7611,6 @@
   function objShowSheet(which) {
     OBJ.sheet = (which === 'task' || which === 'all') ? which : 'plan';
     OBJ.openId = '';
-    OBJ.draft = null;
     OBJ.note = null;
     if (OBJ.data) renderObj(OBJ.data);
   }
@@ -8188,7 +7624,6 @@
     if (next < 0 || next >= periods.length) return;
     OBJ.period = periods[next];
     OBJ.openId = '';
-    OBJ.draft = null;
     OBJ.note = null;
     loadObjective(OBJ.period);
   }
@@ -10068,8 +9503,8 @@
     objWhen: objWhen,
     objSlotLabel: objSlotLabel,
     objTaskById: objTaskById,
-    objMilestoneById: objMilestoneById,
-    objObjectives: objObjectives,
+    objSmart: objSmart,
+    objSmartById: objSmartById,
     OBJ: OBJ,
 
     loadTeam: loadTeam,

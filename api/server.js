@@ -1055,17 +1055,25 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       every ported function below computes THEIR progress without any of
       them having to learn what an owner is. See its own header.
     */
-    const [me, plan, tasks] = await Promise.all([
+    const [me, sheet, tasks] = await Promise.all([
       objWrite.objWhoAmI(req.user.employeeId, req.user.role),
       objRead.readObjPlan(), objRead.readObjTasks()
     ]);
+
+    /*
+      ONE OBJECTIVE, ONE ENTRY. The table holds milestones, and two lines of
+      the sheet have three under one objective. From here down the plan has
+      one per objective and the log one row a month for it, so every figure,
+      square and count below is about objectives - see objective-group.js.
+    */
+    const plan = objGroup.onePerObjective(sheet);
 
     /*
       THE LOG IS READ AS THE PERSON LOOKING AT IT. readObjLog lays their
       own TASK squares over the shared keys; objWhoAmI is read beside it
       because the cards below need both.
     */
-    const log = await objRead.readObjLog(req.user.employeeId);
+    const log = await objRead.readObjLog(req.user.employeeId, plan.leadOf);
 
     /*
       THE DEPARTMENT'S VIEW, NOT THIS PERSON'S.
@@ -1221,13 +1229,23 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
               // What the portal counted that month, for the tooltip. The
               // colour alone cannot say "0 of 85"; this can.
               says: ms ? obj.objCountedSays(m, autoAll[p] || {}, ms) : '',
-              note: (e && e.notes && e.notes['0']) || null
+              note: (e && e.notes && e.notes['0']) || null,
+              /*
+                WHAT WAS TYPED FOR THAT MONTH, which is not always `value`
+                below. An objective counted over the whole period adds its
+                months up, so in December `value` is October, November and
+                December together - and a box asking "how many this month?"
+                that opened on that total saved it as December's own.
+              */
+              value: e ? e.value : null
             };
           });
 
           return {
             id: m.id, rowId: m.rowId, category: m.category, weight: m.weight,
             objective: m.objective, milestone: m.milestone,
+            // The milestones under it, on an objective that has several.
+            parts: m.parts,
             countType: m.countType, target: s.target, per: m.per,
             auto: m.auto,
             /*
@@ -1240,18 +1258,6 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
             trackedBy: m.trackedBy || '',
             source: m.source || '',
             value: s.value, fraction: s.fraction,
-            /*
-              WHAT WAS TYPED FOR THIS MONTH, which is not always `value`.
-              A milestone counted over the whole period adds its months
-              up, so in December `value` is October, November and December
-              together - and a box asking "how many this month?" that
-              opened on that total saved it again as December's own.
-            */
-            own: entry && entry.value !== undefined ? entry.value : null,
-            // Whether a figure has been typed for the month on screen,
-            // which is a different question from whether it was marked.
-            recorded: Boolean(entry && entry.value !== null &&
-                              entry.value !== undefined),
             status: entry ? entry.status : '',
             note: entry ? entry.note : '',
             by: entry ? entry.by : '',
@@ -1264,10 +1270,11 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
             */
             history: entry
               ? entry.history.slice(0, OBJ_HISTORY_SHOWN).map(function (h) {
-                  // What the timeline prints, and not the marks string it
-                  // also keeps - twenty-six characters a line for nobody.
+                  // What the timeline prints: the month as it was left, with
+                  // the note that was on it.
                   return { at: h.at, by: h.by, value: h.value,
-                           status: h.status, note: h.note };
+                           marked: obj.objMarksRead(h.marks, 1) === obj.OBJ_DONE,
+                           status: h.status, note: h.note || h.noteWas || '' };
                 })
               : [],
             months: months
@@ -1275,27 +1282,6 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         })
       };
     });
-
-    /*
-      ---- and the OBJECTIVES those milestones belong to ----
-
-      The workbook lists objectives and this table lists milestones, and
-      two lines of the sheet have one objective with three milestones
-      under it. The page draws a card per objective and counts objectives,
-      so both are worked out here - see objective-group.js.
-
-      progress.plan IS REPLACED, AND NOT IN objProgressAll. That function
-      is a port that is proved identical to Objective.gs, and it counts
-      milestones. Everything else in this reply still does: the scoring,
-      the rows, the log and every square are per milestone as they were.
-    */
-    const objectives = objGroup.objectivesOf(
-      planRows.reduce(function (all, row) {
-        return all.concat(row.milestones);
-      }, []));
-    progress.plan = objGroup.progressOf(objectives, want,
-      periods.filter(function (p) { return p <= obj.objPeriodOf(now); }));
-    if (progressAll) progressAll.plan = progress.plan;
 
     /*
       ---- the ninety, with this month's marks on each ----
@@ -1381,8 +1367,12 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       // UNIQUE_ROLES milestone is scored from.
       unique: (autoAll[want] || {}).UNIQUE_ROLES || null,
       counts: {
-        smart: objectives.length,
-        milestones: planCount,
+        smart: planCount,
+        // What is written under them, which is what the workbook lists.
+        milestones: plan.rows.reduce(function (sum, r) {
+          return r.milestones.reduce(function (n, m) {
+            return n + m.ids.length; }, sum);
+        }, 0),
         /* the same list the grid draws, not all ninety */
         objectives: visible.length,
         eas: progress.tasks.base,
@@ -1436,21 +1426,9 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       days: { count: obj.objDaysInMonth(want),
               work: obj.objWorkingDays(want) },
 
-      /*
-        `count` is OBJECTIVES, the way the sheet counts them, and it is
-        the badge on the tab. `objectives` says which milestones make up
-        each one, by id, in the order to draw them; the milestones
-        themselves are in `rows`.
-      */
+      // `count` is objectives, and it is the badge on the tab.
       plan: { rows: planRows, weight: planWeight,
-              filled: plan.rows.length > 0,
-              count: objectives.length, milestones: planCount,
-              objectives: objectives.map(function (o) {
-                return { id: o.id, title: o.title,
-                         milestones: o.milestones.map(function (m) {
-                           return m.id;
-                         }) };
-              }) },
+              filled: plan.rows.length > 0, count: planCount },
       /*
         `count` is WHAT THIS READER IS SHOWN, not how many exist. It
         sends the tab its badge, and a badge reading 96 over a grid of
@@ -1648,7 +1626,7 @@ app.get('/api/objectives/book/names', requireAuth, requireAdmin,
 
 
 /*
-  HOW A MILESTONE IS COUNTED - correcting it, not setting it afresh.
+  HOW AN OBJECTIVE IS COUNTED - correcting it, not setting it afresh.
 
   The workbook has no column for count type, target or per, so a milestone
   imported from it has those read off its own English. "achieve at least
@@ -1660,6 +1638,9 @@ app.get('/api/objectives/book/names', requireAuth, requireAdmin,
   ONLY THE ARITHMETIC. The words of the milestone are the workbook's to
   say and are left alone here; changing them would break the match on the
   next upload and the sheet would put the old wording straight back.
+
+  AND EVERY MILESTONE OF THE OBJECTIVE GETS THE SAME ANSWER. It has one
+  figure between them, so there is one way of counting it.
 */
 app.post('/api/objectives/milestone/counting', requireAuth, requireAdmin,
   async function (req, res) {
@@ -1668,7 +1649,7 @@ app.post('/api/objectives/milestone/counting', requireAuth, requireAdmin,
       const id = String(body.id || '').trim();
       if (!id) {
         return res.status(400).json({ ok: false,
-          error: 'Which milestone?' });
+          error: 'Which objective?' });
       }
 
       const countType = String(body.countType || '').trim().toUpperCase();
@@ -1694,27 +1675,24 @@ app.post('/api/objectives/milestone/counting', requireAuth, requireAdmin,
           error: 'That target is not a number.' });
       }
 
-      const was = await db.query(
-        'SELECT count_type, target, per FROM obj_plan WHERE milestone_id = $1',
-        [id]);
-      if (!was.length) {
+      const was = await findSmart(id);
+      if (!was) {
         return res.status(404).json({ ok: false,
-          error: 'There is no milestone with the id ' + id + '.' });
+          error: 'There is no objective with the id ' + id + '.' });
       }
 
       await db.query(
         'UPDATE obj_plan SET count_type = $2, target = $3, per = $4 ' +
-        'WHERE milestone_id = $1',
-        [id, countType, target, per]);
+        'WHERE milestone_id = ANY($1)',
+        [was.ids, countType, target, per]);
 
-      res.json({ ok: true, id: id,
-                 was: { countType: was[0].count_type,
-                        target: Number(was[0].target),
-                        per: was[0].per },
+      res.json({ ok: true, id: was.id,
+                 was: { countType: was.countType, target: was.target,
+                        per: was.per },
                  now: { countType: countType, target: target, per: per } });
 
     } catch (err) {
-      fail(res, err, 'could not change how that milestone is counted');
+      fail(res, err, 'could not change how that objective is counted');
     }
   });
 
@@ -1781,6 +1759,19 @@ app.post('/api/objectives/milestone', requireAuth, requireAdmin,
       }
 
       /*
+        UNDER AN OBJECTIVE THAT IS THERE ALREADY it is one more line of the
+        same entry, so it is counted the way that objective is.
+      */
+      const every = [];
+      plan.rows.forEach(function (r) {
+        r.milestones.forEach(function (m) { every.push(m); });
+      });
+      const counted = objGroup.countJoining(every, [{
+        id: 'new', category: row.category, objective: objective,
+        countType: countType, target: target, per: per, auto: ''
+      }]).new;
+
+      /*
         THE ID AND THE ROW IN ONE STATEMENT. regexp_replace strips
         everything but the digits of each existing id, exactly as the
         original does in JavaScript, so 'OBJ-007' and a hand-typed 'OBJ 7'
@@ -1794,12 +1785,12 @@ app.post('/api/objectives/milestone', requireAuth, requireAdmin,
          SELECT 'OBJ-' || lpad((coalesce(max(
                    nullif(regexp_replace(milestone_id, '[^0-9]', '', 'g'),
                           '')::int), 0) + 1)::text, 3, '0'),
-                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, ''
+                $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
            FROM obj_plan
          RETURNING milestone_id`,
         [rowId, row.category, row.weight, objective, milestone,
-         String(body.outcome || '').trim(), countType, target, per,
-         String(body.owner || 'EAS Team').trim()]);
+         String(body.outcome || '').trim(), counted.countType, counted.target,
+         counted.per, String(body.owner || 'EAS Team').trim(), counted.auto]);
 
       /*
         NOTHING TO FORGET. The original ends with objForget(), because the
@@ -2030,146 +2021,23 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
 
 
 // ---------------------------------------------------------------------------
-// POST /api/objectives/tick-milestone - mark one month of one SMART milestone.
+// tick-milestone and record-milestone - gone, and saying where they went.
 // ---------------------------------------------------------------------------
 /*
-  Ported from tickObjMilestone [Objective.gs:2193].
-  Body: { milestone_id: 'OBJ-007', period: '2026-11', mark: 'Y' }
+  A SMART month used to be marked by one press here and its figure saved by
+  another there, and either without a word of explanation. The month is one
+  entry now - its note, its figure and its mark - and /note below is the
+  only way to make it.
 
-  ANY LOGIN. The SMART objectives are common to everybody, and so is keeping
-  them up to date; who did it and when is kept on every change. What stays
-  with the admins is the plan itself: adding a milestone, how one is counted
-  and the workbook.
-
-  A milestone has ONE square for the whole month, so there is no slot - the
-  mark is 'Y' or it is cleared, and nothing else.
+  These two still answer, because a page that was open before the change
+  goes on calling them until it is loaded again.
 */
-app.post('/api/objectives/tick-milestone', requireAuth, async function (req, res) {
-  try {
-    const body = req.body || {};
-    const milestoneId = String(body.milestone_id || '').trim();
-    const period = String(body.period || '').trim();
-    const mark = String(body.mark === undefined ? '' : body.mark);
-
-    const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
-
-    const periods = obj.objPeriods();
-    if (periods.indexOf(period) === -1) {
-      return res.status(400).json({ ok: false,
-        error: 'That month is outside the objective period (' + periods[0] +
-               ' to ' + periods[periods.length - 1] + ').' });
-    }
-
-    const milestone = await findMilestone(milestoneId);
-    if (!milestone) {
-      return res.status(404).json({ ok: false,
-        error: 'There is no milestone with that id.' });
-    }
-
-    if (milestone.auto) {
-      return res.status(400).json({ ok: false,
-        error: 'That milestone is counted by the portal itself, so there is ' +
-               'nothing to tick. It moves when the thing it counts moves.' });
-    }
-
-    const marks = (mark === obj.OBJ_DONE) ? obj.OBJ_DONE : obj.OBJ_PENDING;
-    // When, as well as whether - it is what tells green from yellow.
-    // Clearing the mark clears the time with it, so marking again is a
-    // fresh claim.
-    const markedAt = {};
-    if (marks === obj.OBJ_DONE) markedAt['0'] = Date.now();
-
-    await objWrite.writeObjLog(period, obj.OBJ_KIND_PLAN, milestone.id,
-      function () { return { marks: marks, markedAt: markedAt }; },
-      { name: me.name, id: me.id });
-
-    const state = obj.objPlanMonthState(milestone,
-      { marks: marks, markedAt: markedAt }, period, new Date(), false);
-
-    res.json({ ok: true, id: milestone.id, period: period, marks: marks,
-               state: state.state, at: state.at, by: me.name });
-
-  } catch (err) {
-    fail(res, err, 'could not mark that milestone');
-  }
-});
-
-
-// ---------------------------------------------------------------------------
-// POST /api/objectives/record-milestone - the FIGURE for one month.
-// ---------------------------------------------------------------------------
-/*
-  Ported from recordObjMilestone [Objective.gs:2013].
-  Body: { milestone_id: 'OBJ-007', period: '2026-11', value: 2 }
-
-  THE FIGURE ONLY. THE MARK IS THE SQUARE.
-
-  This used to set the mark as well, on the grounds that typing a figure is
-  reviewing the month. It made the square impossible to take back: press it
-  to clear November, save the figure for any reason, and November was
-  marked again - which is exactly what "I unclick it and it does not save"
-  looks like from the outside.
-
-  They are two claims and they are allowed to disagree. "We completed two
-  RCAs" is what was achieved; "somebody reviewed this in November" is the
-  monitoring, and only the square says that.
-
-  Note the refusal is narrower than tick-milestone's: only UNIQUE_ROLES is
-  rejected, because the other counted sources still allow a typed figure to
-  stand in when the source cannot be read.
-*/
-app.post('/api/objectives/record-milestone', requireAuth, async function (req, res) {
-  try {
-    const body = req.body || {};
-    const milestoneId = String(body.milestone_id || '').trim();
-    const period = String(body.period || '').trim();
-
-    const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
-
-    const periods = obj.objPeriods();
-    if (periods.indexOf(period) === -1) {
-      return res.status(400).json({ ok: false,
-        error: 'That month is outside the objective period (' + periods[0] +
-               ' to ' + periods[periods.length - 1] + ').' });
-    }
-
-    const milestone = await findMilestone(milestoneId);
-    if (!milestone) {
-      return res.status(404).json({ ok: false,
-        error: 'There is no milestone with that id.' });
-    }
-
-    if (milestone.auto === 'UNIQUE_ROLES') {
-      return res.status(400).json({ ok: false,
-        error: 'That milestone is counted from the ninety unique-role ' +
-               'objectives and is not recorded by hand. Tick those and this ' +
-               'moves with them.' });
-    }
-
-    const fields = {};
-    if (body.value !== undefined && body.value !== null && body.value !== '') {
-      const v = Number(body.value);
-      if (!(v >= 0)) {
-        return res.status(400).json({ ok: false,
-          error: 'That is not a number this can record.' });
-      }
-      if (milestone.countType === 'PERCENT' && v > 100) {
-        return res.status(400).json({ ok: false,
-          error: 'A percentage cannot be more than 100.' });
-      }
-      fields.value = v;
-    }
-
-    const written = await objWrite.writeObjLog(period, obj.OBJ_KIND_PLAN,
-      milestone.id, function () { return fields; },
-      { name: me.name, id: me.id });
-
-    res.json({ ok: true, at: written.at, by: written.by });
-
-  } catch (err) {
-    fail(res, err, 'could not record that milestone');
-  }
-});
+app.post(['/api/objectives/tick-milestone', '/api/objectives/record-milestone'],
+  requireAuth, function (req, res) {
+    res.status(400).json({ ok: false,
+      error: 'This page has changed. Press Ctrl+F5, then click the month, ' +
+             'write its note and save it.' });
+  });
 
 
 // ---------------------------------------------------------------------------
@@ -2179,10 +2047,15 @@ app.post('/api/objectives/record-milestone', requireAuth, async function (req, r
   Ported from saveObjSlotNote [Objective.gs:2270].
   Body: { kind: 'TASK', ref_id: 'OJT-014', period: '2026-11',
           slot: 7, note: 'text' }
+        { kind: 'PLAN', ref_id: 'OBJ-007', period: '2026-11',
+          slot: 0, note: 'text', value: 2, seen: 0 }
 
-  An empty note deletes it. The permission depends on the kind: anybody may
-  write one on a milestone, and an objective note needs the same module rule
-  as ticking it.
+  THE NOTE IS WHAT MARKS THE PERIOD, on both sheets, and an empty one takes
+  the mark away again. On a SMART objective that has a figure, the figure
+  goes in with it: one objective, one entry a month.
+
+  The permission depends on the kind: the SMART objectives are everybody's,
+  and a unique role needs the same rule as ticking it.
 */
 const NOTE_MAX = 1000;             // Config.gs OBJECTIVE.NOTE_MAX
 
@@ -2205,12 +2078,14 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     let slots;
     /* hoisted: the reply needs it to score the row the note just ticked. */
     let task = null;
+    let smart = null;
+    let figure;                      // the month's own, where one was sent
 
     /*
       A NOTE GOES ON THE SAME SQUARE AS THE TICK IT EXPLAINS.
 
-      A milestone is shared, so its note is shared - '' - as it always
-      was. A unique role is one square per person, and writing the note
+      A SMART objective is shared, so its note is shared - '' - as it
+      always was. A unique role is one square per person, and writing the note
       on the shared row while the tick went to their own would put the
       two in different places: the note would be saved, and the grid
       that wrote it would never show it again.
@@ -2218,13 +2093,31 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     let noteOwner = '';
 
     if (kind === obj.OBJ_KIND_PLAN) {
-      const milestone = await findMilestone(ref);
-      if (!milestone) {
+      smart = await findSmart(ref);
+      if (!smart) {
         return res.status(404).json({ ok: false,
-          error: 'There is no milestone with that id.' });
+          error: 'That objective is not in the plan any more. Press Ctrl+F5 ' +
+                 'to see the plan as it is now.' });
       }
-      // A milestone is recorded once a month, so its month is its one slot.
+      // It is recorded once a month, so its month is its one slot.
       slots = 1;
+
+      if (body.value !== undefined && body.value !== null && body.value !== '') {
+        figure = Number(body.value);
+        if (smart.auto === 'UNIQUE_ROLES' || smart.countType === 'DONE') {
+          return res.status(400).json({ ok: false,
+            error: 'There is no figure to record on this one. Press Ctrl+F5 ' +
+                   'and write its note.' });
+        }
+        if (!(figure >= 0)) {
+          return res.status(400).json({ ok: false,
+            error: 'That is not a number this can record.' });
+        }
+        if (smart.countType === 'PERCENT' && figure > 100) {
+          return res.status(400).json({ ok: false,
+            error: 'A percentage cannot be more than 100.' });
+        }
+      }
 
     } else if (kind === obj.OBJ_KIND_TASK) {
       const all = await objRead.readObjTasks();
@@ -2264,9 +2157,14 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
                'and this one is ' + text.length + '.' });
     }
 
+    // Kept under the first of its milestones, whichever was asked about.
+    const row = smart ? smart.id : ref;
+    const others = smart
+      ? smart.ids.filter(function (id) { return id !== row; }) : [];
+
     let saved = null;
     let noteMarks = null;
-    await objWrite.writeObjLog(period, kind, ref, function (had) {
+    await objWrite.writeObjLog(period, kind, row, function (had) {
       const notes = {};
       const hadNotes = (had && had.notes) || {};
       Object.keys(hadNotes).forEach(function (k) { notes[k] = hadNotes[k]; });
@@ -2274,6 +2172,32 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       const key = String(slot);
       const before = notes[key];
       const at = Date.now();
+
+      /*
+        IT IS EVERYBODY'S, SO TWO PEOPLE CAN BE WRITING IT AT ONCE. The page
+        says which note it was opened on, and one saved since then is handed
+        back instead of being written over by somebody who never saw it.
+      */
+      if (smart && body.seen !== undefined && before &&
+          Number(body.seen) !== before.at) {
+        const err = new Error((before.by || 'Somebody') + ' has written here ' +
+                              'since you opened it. Both notes are in the ' +
+                              'box: check it and press Save again.');
+        err.theirs = before;
+        throw err;
+      }
+
+      /*
+        NOTHING WRITTEN AND NOTHING TO TAKE AWAY. Letting it through would
+        clear a month marked before notes were asked for, on somebody who
+        opened it to look and pressed Save.
+      */
+      if (smart && !text && !before) {
+        const err = new Error('Write the note first. The month is saved ' +
+                              'with its note.');
+        err.said = true;
+        throw err;
+      }
 
       if (!text) {
         delete notes[key];
@@ -2320,11 +2244,18 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
                                              when this was last looked at
           note removed                       red, if the period has gone
 
-        A milestone is left alone: the SMART sheet records a value and a
-        status of its own, and its note explains that figure rather than
-        standing in for it.
+        A SMART OBJECTIVE IS THE SAME, once a month, and its figure is
+        part of the entry: it is saved with the note and it goes with the
+        note, because a red month that still counted towards the target
+        would be two answers to one question.
+
+        One the portal counts for itself is not marked by anybody. Its
+        note is only a note.
       */
-      if (kind !== obj.OBJ_KIND_TASK) return { notes: notes, noteSlot: slot };
+      const fields = { notes: notes, noteSlot: slot };
+      if (smart && !text) fields.value = null;
+      else if (figure !== undefined) fields.value = figure;
+      if (smart && smart.auto) return fields;
 
       const marks = obj.objMarksSet(
         obj.objMarksRead(had ? had.marks : '', slots), slot,
@@ -2339,9 +2270,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       if (text) markedAt[key] = at; else delete markedAt[key];
 
       noteMarks = { marks: marks, markedAt: markedAt };
-      return { notes: notes, noteSlot: slot,
-               marks: marks, markedAt: markedAt };
-    }, { name: me.name, id: me.id }, noteOwner);
+      return Object.assign(fields, noteMarks);
+    }, { name: me.name, id: me.id }, noteOwner, others);
 
     /*
       AND THE REPLY CARRIES THE SQUARE'S NEW COLOUR.
@@ -2370,21 +2300,30 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       });
     }
 
-    res.json({ ok: true, kind: kind, id: ref, period: period, slot: slot,
-               note: saved });
+    const now = noteMarks
+      ? obj.objPlanMonthState(smart, noteMarks, period, new Date(), false)
+      : {};
+    res.json({ ok: true, kind: kind, id: smart.id, period: period, slot: slot,
+               note: saved, state: now.state, at: now.at,
+               value: saved ? figure : null });
 
   } catch (err) {
+    if (err.theirs) {
+      return res.status(409).json({ ok: false, error: err.message,
+                                    note: err.theirs });
+    }
     fail(res, err, 'could not save that note');
   }
 });
 
 
-/** One milestone out of the plan, by id. Used by the three above. */
-async function findMilestone(id) {
-  const plan = await objRead.readObjPlan();
+/** The SMART objective a milestone belongs to, as the one entry it is. */
+async function findSmart(id) {
+  const plan = objGroup.onePerObjective(await objRead.readObjPlan());
+  const lead = plan.leadOf[id] || id;
   let found = null;
   plan.rows.forEach(function (row) {
-    row.milestones.forEach(function (m) { if (m.id === id) found = m; });
+    row.milestones.forEach(function (m) { if (m.id === lead) found = m; });
   });
   return found;
 }

@@ -3581,7 +3581,7 @@ async function main() {
   check('and it says what adding one will do to that category\'s weight',
         /Weighting stays at 100/.test(sheet.note) &&
         /worth 10/.test(sheet.note) &&
-        /shared across 1 milestone today and 2 after this/.test(sheet.note),
+        /shared across 1 objective today and 2 after this/.test(sheet.note),
         sheet.note);
   /*
     A PERCENTAGE IS OUT OF 100 AND DONE-OR-NOT IS OUT OF ONE. Taking the
@@ -3673,20 +3673,25 @@ async function main() {
           "AND milestone = 'x'", [OBJ_ROW]))[0].n === 0);
 
   /*
-    ---- ONE OBJECTIVE WITH THREE MILESTONES IS ONE CARD ----
+    ---- ONE OBJECTIVE, ONE CARD, ONE ENTRY ----
 
-    It was three. The page drew a card per milestone, and two lines of the
-    real sheet have one objective with three milestones under it, so a
-    sheet of thirteen objectives was seventeen cards.
+    Two lines of the real sheet have one objective with three milestones
+    under it. That was three cards, and then one card with three figures,
+    three rows of months and three Save buttons in it, which is still three
+    of everything: "One objective, one entry. Not 3 entries, one objective."
 
-    One of each kind of milestone, because each is recorded differently:
-    a figure added up over the period, a percentage of the month, and one
-    that is done or not. Two row ids, because that is what an upload
-    leaves behind. October already has a figure, so the box that asks for
-    THIS month's has a wrong answer it could give.
+    One of each kind of milestone, on two row ids, because that is what an
+    upload leaves behind. They cannot be counted one way, so the objective
+    is done or not done. October was marked from before a month needed a
+    note.
+
+    The fourth is an objective of its own with a figure, added up over the
+    period. October already has one, so the box that asks for THIS month's
+    has a wrong answer it could give.
   */
   const GRP = [OBJ_ROW + '-G1', OBJ_ROW + '-G2', OBJ_ROW + '-G3'];
   const GRP_SAID = 'TEST-PRT one objective with three parts.';
+  const SUM = OBJ_ROW + '-G4';
   await db.query(
     `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
                            milestone, expected_outcome, count_type, target,
@@ -3697,11 +3702,15 @@ async function main() {
        ($2, $2, 'TEST-PRT Grouped', 10, $4, '2. TEST-PRT part two', '',
         'PERCENT', 100, 'MONTH', '', ''),
        ($3, $1, 'TEST-PRT Grouped', 10, $4, '3. TEST-PRT part three', '',
-        'DONE', 1, 'PERIOD', '', '')`, GRP.concat('4. ' + GRP_SAID));
+        'DONE', 1, 'PERIOD', '', ''),
+       ($5, $5, 'TEST-PRT Grouped', 5, 'TEST-PRT adds up', 'TEST-PRT added up',
+        '', 'NUMBER', 2, 'PERIOD', '', '')`,
+    GRP.concat('4. ' + GRP_SAID, SUM));
   await db.query(
-    `INSERT INTO obj_log (period, kind, ref_id, marks, value, by_id)
-     VALUES ($1, 'PLAN', $2, 'Y', 1, $3)`,
-    [objSrv.periods[0], GRP[0], ADMIN_ID]);
+    `INSERT INTO obj_log (period, kind, ref_id, marks, value, by_id, at)
+     VALUES ($1, 'PLAN', $2, 'Y', 1, $4, now()),
+            ($1, 'PLAN', $3, 'Y', 1, $4, now())`,
+    [objSrv.periods[0], GRP[0], SUM, ADMIN_ID]);
 
   await p.evaluate(async function () {
     window.__portalScreen.objShowSheet('plan');
@@ -3731,6 +3740,7 @@ async function main() {
         return /TEST-PRT part/.test(text(c.querySelector('.obj-card-t')));
       }).length,
       buttons: mine[0] ? all(mine[0], 'button').map(text) : [],
+      bars: mine[0] ? all(mine[0], '.obj-bar').length : 0,
       pips: pips.map(function (i) { return i.children.length; }).join('')
     };
   }, GRP_SAID);
@@ -3740,170 +3750,280 @@ async function main() {
         one.parts.join('|') ===
           'TEST-PRT part one|TEST-PRT part two|TEST-PRT part three',
         JSON.stringify(one));
-  check('  with one button, and every month cut into the three',
+  check('  with one button, one percentage and one mark a month',
         one.buttons.length === 1 && one.buttons[0] === 'Record' &&
-        one.pips === '333333', JSON.stringify([one.buttons, one.pips]));
+        one.bars === 1 && one.pips === '000000',
+        JSON.stringify([one.buttons, one.bars, one.pips]));
   check('  AND THE BADGE, THE CHIP, THE TILE AND THE CARDS ARE ONE NUMBER',
         one.cards === one.count && one.badge === String(one.count) &&
         one.chip === 'All' + one.count && one.tile === String(one.count),
         JSON.stringify([one.cards, one.count, one.badge, one.chip, one.tile]));
 
-  /* ---- open, and what can be done to each of the three ---- */
-  await p.click('[data-obj-open="' + GRP[0] + '"]');
-  const box = function (i) { return '[data-obj-ms="' + GRP[i] + '"] '; };
-  const now3 = function () {
-    return p.evaluate(function (ids) {
-      return ids.map(function (id) {
-        const b = document.querySelector('[data-obj-ms="' + id + '"]');
-        if (!b) return null;
-        const t = function (sel) {
-          const n = b.querySelector(sel);
-          return n ? n.textContent.replace(/\s+/g, ' ').trim() : null;
-        };
-        const save = b.querySelector('[data-obj-save]');
-        /* on the card, not on the screen: the click before this one may
-           have scrolled the page to reach its button */
-        const from = b.closest('.obj-card').getBoundingClientRect().top;
-        return { v: t('.obj-step-v'), of: t('.obj-step-of'),
-                 say: t('[data-obj-say]'),
-                 top: save &&
-                      Math.round(save.getBoundingClientRect().top - from),
-                 days: Array.prototype.slice.call(
-                   b.querySelectorAll('.obj-day')).map(function (d) {
-                     return (d.className.match(/is-[yln]\b/) || ['-'])[0]; }),
-                 note: Boolean(b.querySelector('[data-obj-nbox]')),
-                 dots: b.querySelectorAll('.has-note').length };
-      });
-    }, GRP);
-  };
-  const openedOn = await now3();
-  check('it opens on the three of them, each with its own months',
-        openedOn.every(function (b) { return b && b.days.length === 6; }) &&
-        openedOn[0].v !== null && openedOn[1].v !== null && openedOn[2].v === null,
-        JSON.stringify(openedOn));
-  /*
-    THE FIGURE FOR THIS MONTH IS NOT THE FIGURE SO FAR. The box opened on
-    the total, so pressing + once and saving put October on record again
-    under this month's name - every month, a little more each time.
-  */
-  check('A FIGURE ADDED UP OVER THE PERIOD OPENS ON THIS MONTH\'S OWN',
-        openedOn[0].v === '0' && /^1 of 2 so far/.test(openedOn[0].of),
-        JSON.stringify(openedOn[0]));
-
-  await p.click(box(0) + '[data-obj-step="1"]');
-  await p.click(box(1) + '[data-obj-step="1"]');
-  const steppedOn = await now3();
-  check('the buttons beside one milestone move that one',
-        steppedOn[0].v === '1' && steppedOn[1].v === '5' &&
-        /^2 of 2 so far$/.test(steppedOn[0].of),
-        JSON.stringify([steppedOn[0], steppedOn[1]]));
-
-  await p.click(box(0) + '[data-obj-save]');
-  await p.waitForSelector(box(0) + '.is-saved', { timeout: 15000 });
-  const saved3 = await now3();
-  check('SAVING ONE LEAVES THE CARD OPEN AND THE OTHERS AS THEY WERE',
-        saved3[0] && /^Saved for/.test(saved3[0].say) && saved3[0].v === '1' &&
-        saved3[1].v === '5' && !/^Saved/.test(saved3[1].say),
-        JSON.stringify(saved3));
-  check('  without moving the next one\'s button from under the hand',
-        saved3[1].top === steppedOn[1].top,
-        steppedOn[1].top + ' then ' + saved3[1].top);
-  const wrote = await db.query(
-    "SELECT ref_id, value::float AS value FROM obj_log WHERE kind = 'PLAN' " +
-    'AND period = $1 AND ref_id = ANY($2) ORDER BY ref_id',
-    [objSrv.period, GRP]);
-  check('  AND WHAT IS ON RECORD IS WHAT WAS TYPED, for that one alone',
-        JSON.stringify(wrote) ===
-          JSON.stringify([{ ref_id: GRP[0], value: 1 }]),
-        JSON.stringify(wrote));
-
-  /* ---- marking it: two of three is not the objective done ---- */
-  const tileNow = function () {
+  /* ---- open, and what there is to do on it ---- */
+  const entryNow = function () {
     return p.evaluate(function () {
-      // innerText, so the figure before it on the tile does not run into it
-      return Number((document.getElementById('objStats').innerText
-        .match(/(\d+) of \d+ objectives/) || [])[1]);
+      const c = document.querySelector('.obj-card.is-open');
+      if (!c) return {};
+      const all = function (sel) {
+        return Array.prototype.slice.call(c.querySelectorAll(sel)); };
+      const t = function (sel) {
+        const n = c.querySelector(sel);
+        return n ? n.textContent.replace(/\s+/g, ' ').trim() : null;
+      };
+      const box = c.querySelector('[data-obj-nbox]');
+      return {
+        days: all('.obj-day').map(function (d) {
+          return (d.className.match(/is-([yln])\b/) || ['', '-'])[1] +
+                 (d.classList.contains('has-note') ? '*' : '');
+        }).join(' '),
+        lines: all('.obj-ms-list li').length,
+        boxes: all('[data-obj-nbox]').length,
+        saves: all('[data-obj-note-keep]').length,
+        figures: all('.obj-step').length,
+        month: t('.obj-np-h'), typed: box ? box.value : null,
+        read: t('.obj-np-t'), who: t('.obj-np-who') || '',
+        bad: Boolean(c.querySelector('.obj-np-who.is-bad')),
+        at: t('.obj-step-v'), of: t('.obj-step-of'), figure: t('.obj-np-v'),
+        lists: all('.obj-hist').length,
+        updates: all('.obj-hi-t').map(function (n) { return n.textContent; }),
+        tile: Number((document.getElementById('objStats').innerText
+          .match(/(\d+) of \d+ objectives/) || [])[1])
+      };
     });
   };
-  const nowDay = '.obj-day.is-now';
-  const tileWas = await tileNow();
-  let caught = p.waitForResponse(function (r) {
-    return /\/api\/objectives\?/.test(r.url()); }, { timeout: 15000 });
-  await p.click(box(0) + nowDay);
-  await p.click(box(1) + nowDay);
-  await caught;
-  await p.waitForTimeout(250);
-  const tileTwo = await tileNow();
-  caught = p.waitForResponse(function (r) {
-    return /\/api\/objectives\?/.test(r.url()); }, { timeout: 15000 });
-  await p.click(box(2) + nowDay);
-  await caught;
-  await p.waitForTimeout(250);
-  const tileThree = await tileNow();
-  check('TWO OF THE THREE MARKED IS NOT YET AN OBJECTIVE DONE, AND THE ' +
-        'THIRD MAKES IT ONE',
-        tileTwo === tileWas && tileThree === tileWas + 1,
-        [tileWas, tileTwo, tileThree].join(', ') +
-        ' - without the page being loaded again');
+  /** Presses Save and waits for the answer, and for the figures behind it. */
+  const keepEntry = async function (refused) {
+    const until = function (what) {
+      return p.waitForResponse(function (r) { return what.test(r.url()); },
+                               { timeout: 15000 });
+    };
+    const both = [until(/\/api\/objectives\/note/)];
+    if (!refused) both.push(until(/\/api\/objectives\?/));
+    await p.click('[data-obj-note-keep]');
+    await Promise.all(both);
+    await p.waitForTimeout(250);
+  };
+  const monthOn = function (id, period) {
+    return '[data-obj-tick="' + id + '"][data-period="' + period + '"]';
+  };
+  const lastMonth = objSrv.periods[0];
+  const atNow = objSrv.periods.indexOf(objSrv.period);
+
+  await p.click('[data-obj-open="' + GRP[0] + '"]');
+  const openedOn = await entryNow();
+  check('IT OPENS ON ONE ROW OF MONTHS AND ONE NOTE, and not three of each',
+        openedOn.days.split(' ').length === 6 && openedOn.boxes === 1 &&
+        openedOn.saves === 1 && openedOn.figures === 0 && openedOn.typed === '',
+        JSON.stringify(openedOn));
+  check('  with the three milestones there to be read', openedOn.lines === 3,
+        openedOn.lines + ' listed');
+  check('  the month on the page is the one that is open, ready to write',
+        openedOn.month === await p.evaluate(function (m) {
+          return window.__portalScreen.objMonthName(m); }, objSrv.period),
+        openedOn.month);
 
   /*
-    ---- a note, on the one it was opened on ----
-
-    TWO CLICKS ON ONE SQUARE, after figures and marks have gone in. The
-    list is drawn again on the first of them, and when that drawing was
-    taller than the last the second click landed on something else: no
-    note, and a month marked that nobody meant to mark.
+    THE NOTE IS WHAT MARKS THE MONTH. Without one there is no proof that
+    anybody looked, so nothing else on the card can make it green.
   */
-  await p.dblclick(box(2) + '.obj-day:nth-child(1)');
-  await p.waitForTimeout(700);
-  const noting = await now3();
-  check('A DOUBLE-CLICK OPENS THE NOTE UNDER THE MILESTONE IT WAS ON',
-        noting[2].note && !noting[0].note && !noting[1].note,
-        JSON.stringify(noting.map(function (b) { return b.note; })));
-  if (noting[2].note) {
-    await p.fill('[data-obj-nbox]', 'TEST-PRT note on part three');
-    await p.click('[data-obj-note-keep]');
-    await p.waitForSelector(box(2) + '.has-note', { timeout: 15000 });
-  }
-  const dotted = (await now3()).map(function (b) { return b.dots; });
-  const noted = await db.query(
-    "SELECT ref_id, period, marks, notes->'0'->>'t' AS said FROM obj_log " +
-    "WHERE ref_id = ANY($1) AND notes::text LIKE '%TEST-PRT note%'", [GRP]);
-  check('  and it is kept on that one and that month, unmarked',
-        dotted.join('') === '001' && noted.length === 1 &&
-        noted[0].ref_id === GRP[2] && noted[0].period === objSrv.periods[0] &&
-        String(noted[0].marks).indexOf('Y') === -1,
-        JSON.stringify([dotted, noted]));
+  await keepEntry(true);
+  const unsaid = await entryNow();
+  check('SAVING WITH NOTHING WRITTEN IS REFUSED, AND SAYS SO THERE',
+        unsaid.bad && /Write the note first/.test(unsaid.who) &&
+        unsaid.days === openedOn.days && unsaid.tile === openedOn.tile,
+        JSON.stringify([unsaid.who, unsaid.days]));
 
-  const updates = await p.evaluate(function () {
-    return {
-      lists: document.querySelectorAll('.obj-card.is-open .obj-hist').length,
-      said: (document.querySelector('.obj-card.is-open .obj-hi-t') || {})
-              .textContent || ''
-    };
+  await p.fill('[data-obj-nbox]', 'TEST-PRT all three were done');
+  await keepEntry();
+  const wrote1 = await entryNow();
+  check('AND THE NOTE TURNS THE MONTH GREEN',
+        wrote1.days.split(' ')[atNow] === 'y*' &&
+        wrote1.read === 'TEST-PRT all three were done' && wrote1.boxes === 0 &&
+        /^Saved by /.test(wrote1.who),
+        JSON.stringify(wrote1));
+  check('  ONE OBJECTIVE DONE, without the page being loaded again',
+        wrote1.tile === openedOn.tile + 1,
+        openedOn.tile + ' then ' + wrote1.tile);
+  const smRow1 = await db.query(
+    "SELECT ref_id, period, marks, notes->'0'->>'t' AS said, " +
+    '       value::float AS value ' +
+    "  FROM obj_log WHERE kind = 'PLAN' AND ref_id = ANY($1) AND period = $2",
+    [GRP, objSrv.period]);
+  check('  and there is one entry on record for it, not three',
+        JSON.stringify(smRow1) === JSON.stringify([{ ref_id: GRP[0],
+          period: objSrv.period, marks: 'Y',
+          said: 'TEST-PRT all three were done', value: null }]),
+        JSON.stringify(smRow1));
+
+  /*
+    ---- a month that has gone by ----
+
+    Marked already, from before notes were asked for: it opens ready to
+    write, says so, and turns yellow because it is being written up late.
+  */
+  await p.click(monthOn(GRP[0], lastMonth));
+  const past = await entryNow();
+  check('ONE CLICK ON ANOTHER MONTH OPENS THAT ONE',
+        past.boxes === 1 && past.typed === '' && past.saves === 1 &&
+        /without a note/.test(past.who) && past.days.split(' ')[0] === 'y',
+        JSON.stringify(past));
+  await p.fill('[data-obj-nbox]', 'TEST-PRT written up late');
+  /*
+    The figures behind the page are asked for again after every save. That
+    is held back here, because the square must not wait for it: on a slow
+    line a press that shows nothing looks like a press that did nothing.
+  */
+  const theRest = /\/api\/objectives\?/;
+  let letGo = null;
+  const heldBack = new Promise(function (go) { letGo = go; });
+  await p.route(theRest, async function (route) {
+    await heldBack;
+    await route.continue();
   });
-  check('its updates are one list, saying which milestone each was',
-        updates.lists === 1 && /set milestone 1 to 1/.test(updates.said),
-        JSON.stringify(updates));
+  const saving1 = keepEntry();
+  await p.waitForSelector('.obj-card.is-open .obj-np-t', { timeout: 15000 });
+  const atOnce = await entryNow();
+  letGo();
+  await saving1;
+  await p.unroute(theRest);
+  const late1 = await entryNow();
+  check('  and written up after the month closed it is yellow, at once',
+        atOnce.days.split(' ')[0] === 'l*' &&
+        late1.days.split(' ')[0] === 'l*' &&
+        late1.days.split(' ')[atNow] === 'y*',
+        atOnce.days + ' then ' + late1.days);
 
-  await p.click('.obj-ms-foot [data-obj-close]');
+  await p.click(monthOn(GRP[0], objSrv.period));
+  const readBack = await entryNow();
+  check('  ONE CLICK ON A MONTH WITH A NOTE SHOWS IT',
+        readBack.read === 'TEST-PRT all three were done' &&
+        readBack.boxes === 0, JSON.stringify(readBack));
+  await p.waitForTimeout(700);        // so the next two are a pair of their own
+  await p.dblclick(monthOn(GRP[0], objSrv.period));
+  await p.waitForTimeout(200);
+  const editing = await entryNow();
+  check('  AND A DOUBLE-CLICK OPENS IT TO BE CHANGED',
+        editing.boxes === 1 && editing.typed === 'TEST-PRT all three were done',
+        JSON.stringify(editing));
+  await p.fill('[data-obj-nbox]', '');
+  await keepEntry();
+  const taken = await entryNow();
+  check('TAKING THE NOTE AWAY TAKES THE MARK AWAY, and leaves the box ready',
+        taken.days.split(' ')[atNow] === '-' && taken.boxes === 1 &&
+        taken.typed === '' && !taken.bad && taken.tile === openedOn.tile,
+        JSON.stringify(taken));
+  check('its updates are one list, of the month on the page',
+        taken.lists === 1 && taken.updates.length === 2 &&
+        / cleared it$/.test(taken.updates[0]) &&
+        / marked it$/.test(taken.updates[1]),
+        JSON.stringify(taken.updates));
+
+  await p.click('.obj-up-foot [data-obj-close]');
   const shutAgain = await p.evaluate(function (id) {
     const b = document.querySelector('[data-obj-open="' + id + '"]');
     const card = b && b.closest('.obj-card');
     return { line: card ? card.querySelector('.obj-card-s').textContent : '',
              open: Boolean(document.querySelector('.obj-card.is-open')) };
   }, GRP[0]);
-  check('and closed again it says how much of it is marked',
+  check('and closed again it says there is nothing for this month',
         shutAgain.open === false &&
-        /^3 of 3 milestones marked/.test(shutAgain.line),
+        /^Nothing recorded for /.test(shutAgain.line),
         JSON.stringify(shutAgain));
 
   /*
-    What was marked goes now, and the three stay for the ordinary account
-    further down. One more objective done this month is a figure on the
+    ---- one with a figure ----
+
+    THE FIGURE FOR THIS MONTH IS NOT THE FIGURE SO FAR. The box opened on
+    the total, so pressing + once and saving put October on record again
+    under this month's name - every month, a little more each time.
+  */
+  await p.click('[data-obj-open="' + SUM + '"]');
+  const sum0 = await entryNow();
+  check('A FIGURE ADDED UP OVER THE PERIOD OPENS ON THIS MONTH\'S OWN',
+        sum0.figures === 1 && sum0.at === '0' && /^1 of 2 so far/.test(sum0.of),
+        JSON.stringify(sum0));
+  await p.fill('[data-obj-nbox]', 'TEST-PRT one more held');
+  await p.click('[data-obj-step="1"]');
+  const sum1 = await entryNow();
+  check('  + MOVES IT AND LEAVES WHAT WAS TYPED ALONE',
+        sum1.at === '1' && /^2 of 2 so far$/.test(sum1.of) &&
+        sum1.typed === 'TEST-PRT one more held', JSON.stringify(sum1));
+  await keepEntry();
+  const sum2 = await entryNow();
+  const row2 = await db.query(
+    "SELECT marks, value::float AS value, notes->'0'->>'t' AS said " +
+    "  FROM obj_log WHERE kind = 'PLAN' AND ref_id = $1 AND period = $2",
+    [SUM, objSrv.period]);
+  check('ONE SAVE KEEPS THE FIGURE, THE NOTE AND THE MARK',
+        JSON.stringify(row2) === JSON.stringify(
+          [{ marks: 'Y', value: 1, said: 'TEST-PRT one more held' }]) &&
+        sum2.figure === '1 this month \u00b7 2 of 2 so far' &&
+        sum2.days.split(' ')[atNow] === 'y*',
+        JSON.stringify([row2, sum2.figure, sum2.days]));
+  check('  and its update says what it was set to',
+        / set it to 1$/.test(sum2.updates[0] || ''),
+        JSON.stringify(sum2.updates));
+  await p.click('.obj-up-foot [data-obj-close]');
+  const sumLine = await p.evaluate(function (id) {
+    const b = document.querySelector('[data-obj-open="' + id + '"]');
+    return { button: b.textContent,
+             line: b.closest('.obj-card').querySelector('.obj-card-s')
+                     .textContent };
+  }, SUM);
+  check('  and closed, the card says who recorded it and how far it is',
+        sumLine.button === 'Update' &&
+        /^Recorded by .+ \u00b7 2 of 2 so far$/.test(sumLine.line),
+        JSON.stringify(sumLine));
+
+  await p.click('[data-obj-open="' + SUM + '"]');
+  await p.click('[data-obj-note-edit]');
+  await p.click('[data-obj-step="1"]');
+  await p.fill('[data-obj-nbox]', '');
+  await keepEntry();
+  const sum3 = await entryNow();
+  check('  AND TAKING ITS NOTE AWAY TAKES THE FIGURE, in the box as well',
+        sum3.days.split(' ')[atNow] === '-' && sum3.boxes === 1 &&
+        sum3.at === '0' && /^1 of 2 so far/.test(sum3.of),
+        JSON.stringify(sum3));
+  await p.click('.obj-up-foot [data-obj-close]');
+
+  /*
+    ---- two people on one month ----
+
+    It is everybody's, so somebody else can save it while it is being
+    written here. The second Save must not put theirs away unread.
+  */
+  await p.click('[data-obj-open="' + GRP[0] + '"]');
+  await p.fill('[data-obj-nbox]', 'TEST-PRT and this is mine');
+  const theirsAt = Date.now();
+  await db.query(
+    `UPDATE obj_log SET marks = 'Y', by_name = 'Prt Somebody', at = now(),
+            marked_at = $3, notes = $4
+      WHERE kind = 'PLAN' AND ref_id = $1 AND period = $2`,
+    [GRP[0], objSrv.period, JSON.stringify({ 0: theirsAt }),
+     JSON.stringify({ 0: { t: 'TEST-PRT this is theirs', by: 'Prt Somebody',
+                           at: theirsAt, made: theirsAt, n: 1 } })]);
+  await keepEntry();
+  const both1 = await entryNow();
+  check('A NOTE SAVED WHILE THIS ONE WAS BEING WRITTEN IS NOT WRITTEN OVER',
+        both1.boxes === 1 && both1.bad &&
+        /Prt Somebody has written here/.test(both1.who) &&
+        both1.typed === 'TEST-PRT this is theirs\nTEST-PRT and this is mine',
+        JSON.stringify(both1));
+  await keepEntry();
+  const both2 = await entryNow();
+  check('  and the next Save keeps the two of them',
+        both2.read === 'TEST-PRT this is theirs TEST-PRT and this is mine' &&
+        both2.days.split(' ')[atNow] === 'y*',
+        JSON.stringify(both2));
+
+  /*
+    What was marked goes now, and the objectives stay for the ordinary
+    account further down. One more done this month is a figure on the
     tiles, and what follows reads the tiles.
   */
-  await db.query('DELETE FROM obj_log WHERE ref_id = ANY($1)', [GRP]);
+  await db.query('DELETE FROM obj_log WHERE ref_id = ANY($1)',
+                 [GRP.concat(SUM)]);
   await p.evaluate(function () {
     return window.__portalScreen.loadObjective(); });
 
@@ -4074,23 +4194,33 @@ async function main() {
     The in-cell line breaks are the whole difficulty: one Milestones cell
     holds several numbered milestones separated by nothing but Alt+Enter,
     and a newline cannot travel as itself through a tab-separated stream
-    without inventing a row. So this drives the real input with a real
-    file and checks the milestones came out as milestones.
+    without inventing a row. This is a text file, so it carries the
+    character the page puts in their place, and the count at the top of
+    the card says whether they came out as milestones.
+
+    Its second line is the objective with three milestones from above, with
+    the first of them reworded: a milestone goes, and its objective does not.
   */
-  await p.evaluate(function () {
+  await p.evaluate(function (said) {
+    const inCell = String.fromCharCode(1);
     const head = ['', 'Category', 'Objective', 'Objective details',
                   'Milestones', 'Weightage', 'Expected Outcome'].join('\t');
     const row = ['', 'Prt browser category', 'Prt objective', 'Prt details',
-                 '1. Prt browser milestone one.\n2. Prt browser milestone two.',
+                 ['1. Prt browser milestone one.',
+                  '2. Prt browser milestone two.'].join(inCell),
                  '10', 'Prt outcome'].join('\t');
-    const file = new File([head + '\n' + row], 'smart.tsv',
+    const same = ['', 'TEST-PRT Grouped', said, '',
+                  ['1. Prt browser part one, reworded', '2. TEST-PRT part two',
+                   '3. TEST-PRT part three'].join(inCell),
+                  '10', ''].join('\t');
+    const file = new File([head + '\n' + row + '\n' + same], 'smart.tsv',
                           { type: 'text/tab-separated-values' });
     const dt = new DataTransfer();
     dt.items.add(file);
     const input = document.getElementById('objFile');
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  }, '4. ' + GRP_SAID);
   await p.waitForTimeout(1500);
 
   const smartCard = await p.evaluate(function () {
@@ -4098,8 +4228,19 @@ async function main() {
   });
   check('A SMART SHEET IS READ FROM THE SAME CARD',
         /SMART objectives/.test(smartCard) &&
-        /milestones? read/.test(smartCard),
+        /2 objectives, 5 milestones read/.test(smartCard),
         smartCard.replace(/\s+/g, ' ').slice(0, 140));
+
+  const staysOn = await p.evaluate(function () {
+    return Array.prototype.slice.call(
+      document.querySelectorAll('#objBookOut li'))
+      .filter(function (li) {
+        return /what is recorded stays/.test(li.textContent); })
+      .map(function (li) { return li.querySelector('code').textContent; });
+  });
+  check('  AND IT SAYS WHICH ONE KEEPS ITS MONTHS, its objective being there still',
+        JSON.stringify(staysOn) === JSON.stringify([GRP[0]]),
+        JSON.stringify(staysOn));
 
   /*
     =======================================================================
@@ -4115,7 +4256,7 @@ async function main() {
     screen, which is the only place anybody presses the button.
 
     THE REQUEST IS CAUGHT AND ANSWERED HERE, NOT LET THROUGH. This
-    fixture's sheet carries one milestone, so adopting it for real would
+    fixture's sheet carries two objectives, so adopting it for real would
     retire every other milestone in the database - which is the whole
     behaviour being added, and not something a UI test may do to the
     machine that keeps the record. So the call is intercepted, its body
@@ -5229,68 +5370,45 @@ async function main() {
 
     They are the whole department's, and an ordinary account could only
     read them: every button said Open and every square was fixed. So it is
-    done here from the page, the three ways there are of saying something,
-    and read back out of the table under the name it was done by.
+    done here from the page, and read back out of the table under the name
+    it was done by.
   */
   const mayKeep = await p.evaluate(function (id) {
-    const S = window.__portalScreen.OBJ.data;
-    const kinds = {};
-    S.plan.rows.forEach(function (r) {
-      r.milestones.forEach(function (m) {
-        kinds[m.id] = m.auto !== 'UNIQUE_ROLES' && m.countType !== 'DONE'; });
-    });
-    const grouped = {};
-    S.plan.objectives.forEach(function (o) {
-      grouped[o.milestones[0]] = o.milestones.some(function (k) {
-        return kinds[k]; });
-    });
+    const S = window.__portalScreen;
+    const byHand = S.objSmart(S.OBJ.data).filter(function (m) {
+      return m.auto !== 'UNIQUE_ROLES'; }).length;
     const said = Array.prototype.slice.call(
       document.querySelectorAll('#objList .obj-card [data-obj-open]'));
     return {
-      cards: said.length,
-      shut: said.filter(function (b) {
-        return grouped[b.getAttribute('data-obj-open')] &&
-               b.textContent === 'Open'; }).length,
-      three: said.filter(function (b) {
+      byHand: byHand,
+      offered: said.filter(function (b) {
+        return /^(Record|Update)$/.test(b.textContent); }).length,
+      mine: said.filter(function (b) {
         return b.getAttribute('data-obj-open') === id; })
           .map(function (b) { return b.textContent; }).join(),
       hint: document.getElementById('objHint').textContent
     };
   }, GRP[0]);
-  check('AN ORDINARY ACCOUNT IS OFFERED EVERY SMART FIGURE TO RECORD',
-        mayKeep.cards > 0 && mayKeep.shut === 0 &&
-        mayKeep.three === 'Record' && mayKeep.hint === '',
+  check('AN ORDINARY ACCOUNT IS OFFERED EVERY SMART OBJECTIVE TO RECORD',
+        mayKeep.byHand > 0 && mayKeep.offered === mayKeep.byHand &&
+        mayKeep.mine === 'Record' && mayKeep.hint === '',
         JSON.stringify(mayKeep));
 
-  await p.click('[data-obj-open="' + GRP[0] + '"]');
-  await p.click(box(0) + '[data-obj-step="1"]');
-  await p.click(box(0) + '[data-obj-save]');
-  await p.waitForSelector(box(0) + '.is-saved', { timeout: 15000 });
-
-  const marking = p.waitForResponse(function (r) {
-    return /tick-milestone/.test(r.url()); }, { timeout: 15000 });
-  await p.click(box(1) + nowDay);
-  await marking;
-
-  await p.dblclick(box(2) + '.obj-day:nth-child(1)');
-  await p.waitForSelector(box(2) + '[data-obj-nbox]', { timeout: 15000 });
+  await p.click('[data-obj-open="' + SUM + '"]');
+  await p.click('[data-obj-step="1"]');
   await p.fill('[data-obj-nbox]', 'TEST-PRT anybody may say why');
-  await p.click('[data-obj-note-keep]');
-  await p.waitForSelector(box(2) + '.has-note', { timeout: 15000 });
+  await keepEntry();
 
   const byThem = await db.query(
-    "SELECT ref_id || ' ' || period || ' ' || " +
-    "       coalesce(nullif(replace(marks, '.', ''), ''), '-') || ' ' || " +
+    "SELECT ref_id || ' ' || period || ' ' || marks || ' ' || " +
     "       coalesce(value::float::text, '-') || ' ' || " +
     "       coalesce(notes->'0'->>'t', '-') AS row, by_id " +
     "  FROM obj_log WHERE kind = 'PLAN' AND ref_id = ANY($1) " +
-    ' ORDER BY ref_id, period', [GRP]);
-  check('AND WHAT THEY SAVE, MARK AND WRITE IS KEPT UNDER THEIR NAME',
+    ' ORDER BY ref_id, period', [GRP.concat(SUM)]);
+  check('AND WHAT THEY SAVE IS KEPT, IN ONE ENTRY AND UNDER THEIR NAME',
         JSON.stringify(byThem) === JSON.stringify([
-          { row: GRP[0] + ' ' + objSrv.period + ' - 1 -', by_id: VIEWER_ID },
-          { row: GRP[1] + ' ' + objSrv.period + ' Y - -', by_id: VIEWER_ID },
-          { row: GRP[2] + ' ' + objSrv.periods[0] +
-                 ' - - TEST-PRT anybody may say why', by_id: VIEWER_ID }]),
+          { row: SUM + ' ' + objSrv.period +
+                 ' Y 1 TEST-PRT anybody may say why', by_id: VIEWER_ID }]),
         JSON.stringify(byThem));
   const notTheirs = await p.evaluate(function () {
     return { counting: document.querySelectorAll('[data-obj-counting]').length,
@@ -5301,26 +5419,19 @@ async function main() {
         JSON.stringify(notTheirs));
 
   /*
-    AND WHERE THE THREE ARE ON ONE CARD, a refusal is said beside the one
-    it is about - not beside the first of them, two buttons further up.
-    The second of the three goes while the page is open, which is what a
-    new workbook does to somebody who had the old one in front of them.
+    AND A REFUSAL IS SAID IN THE ENTRY IT IS ABOUT. The objective goes while
+    its card is open, which is what a new workbook does to somebody who had
+    the old one in front of them - and what they typed is still in the box.
   */
-  await db.query('DELETE FROM obj_log  WHERE ref_id = $1', [GRP[1]]);
-  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', [GRP[1]]);
-  await p.click('[data-obj-ms="' + GRP[1] + '"] [data-obj-save]');
-  await p.waitForSelector('[data-obj-ms] [data-obj-say].is-bad',
-                          { timeout: 15000 });
-  const told = await p.evaluate(function (ids) {
-    return ids.map(function (id) {
-      const n = document.querySelector('[data-obj-ms="' + id +
-                                       '"] [data-obj-say].is-bad');
-      return n ? n.textContent : '';
-    });
-  }, GRP);
-  check('A REFUSAL IS SAID BESIDE THE MILESTONE IT IS ABOUT',
-        told[0] === '' && /no milestone with that id/.test(told[1]) &&
-        told[2] === '',
+  await p.click('.obj-up-foot [data-obj-close]');
+  await p.click('[data-obj-open="' + GRP[0] + '"]');
+  await p.fill('[data-obj-nbox]', 'TEST-PRT too late for this one');
+  await db.query('DELETE FROM obj_plan WHERE milestone_id = ANY($1)', [GRP]);
+  await keepEntry(true);
+  const told = await entryNow();
+  check('A REFUSAL IS SAID IN THE ENTRY, AND WHAT WAS TYPED IS STILL THERE',
+        told.bad && /not in the plan any more/.test(told.who) &&
+        told.typed === 'TEST-PRT too late for this one',
         JSON.stringify(told));
 
   await open(p, 'ADMIN');
@@ -7078,9 +7189,11 @@ async function main() {
   ];
   const ON_PURPOSE = [
     '/api/objectives/milestone',   // the seven refusals, Objective section
-    // a figure for a milestone that went while the page was open. The 404
-    // and nothing else: any other answer is the page posting it wrong.
-    '404 ' + BASE + '/api/objectives/record-milestone',
+    // The three answers a SMART entry is refused with, each asked for once:
+    // nothing written, somebody else's note, and an objective that has gone.
+    '400 ' + BASE + '/api/objectives/note',
+    '409 ' + BASE + '/api/objectives/note',
+    '404 ' + BASE + '/api/objectives/note',
     '/api/knowledge',              // the untitled share, Knowledge section
     '/api/learn/add'               // the viewer's refused add, Learnings
   ];

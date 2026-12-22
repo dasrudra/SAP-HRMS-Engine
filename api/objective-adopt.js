@@ -31,6 +31,7 @@ const db = require('./db');
 const book = require('./objective-book');
 const roles = require('./objective-roles');
 const group = require('./objective-group');
+const write = require('./objectives-write');
 
 
 /*
@@ -237,6 +238,26 @@ function nextIds(stored, added, lineRow) {
 }
 
 
+/** What is on record and stays, as this workbook would leave it. */
+function staying(stored, diff) {
+  const gone = {};
+  diff.removed.forEach(function (r) { gone[r.id] = true; });
+  const now = {};
+  diff.changed.forEach(function (c) {
+    now[c.id] = {};
+    c.fields.forEach(function (f) { now[c.id][f.field] = f.to; });
+  });
+  return stored.filter(function (s) { return !gone[s.milestone_id]; })
+    .map(function (s) {
+      return Object.assign({
+        id: s.milestone_id, category: s.category, objective: s.objective,
+        countType: s.count_type, target: s.target, per: s.per,
+        auto: s.auto_source
+      }, now[s.milestone_id]);
+    });
+}
+
+
 /**
  * What the SMART half of the workbook would change. Writes nothing.
  * Returns null when the workbook has no SMART sheet in it.
@@ -256,6 +277,30 @@ async function smartLook(smartText, trackText) {
   const stored = await db.query(
     'SELECT ' + PLAN_COLUMNS + ' FROM obj_plan ORDER BY milestone_id');
   const diff = book.compareSmart(parsed, stored, track.placed);
+  const stay = staying(stored, diff);
+  let added = nextIds(stored, diff.added, diff.lineRow);
+  const counted = group.countJoining(stay, added);
+  added = added.map(function (a) {
+    return Object.assign({}, a, counted[a.id]); });
+
+  /*
+    A MILESTONE GOES AND ITS OBJECTIVE STAYS. The months belong to the
+    objective, so they stay with it: worked out here, once, because the
+    preview says which ones and writeSmart does it from the same list.
+  */
+  const moves = group.moved(
+    stored.map(function (s) {
+      return { id: s.milestone_id, category: s.category,
+               objective: s.objective };
+    }), stay.concat(added));
+  const type = {};
+  stored.forEach(function (s) { type[s.milestone_id] = s.count_type; });
+  added.forEach(function (a) { type[a.id] = a.countType; });
+  const moving = {};
+  moves.forEach(function (m) {
+    m.from.forEach(function (id) { moving[id] = true; });
+    m.alike = m.from.filter(function (id) { return type[id] === type[m.to]; });
+  });
 
   return {
     ok: true,
@@ -268,9 +313,12 @@ async function smartLook(smartText, trackText) {
     problems: parsed.problems,
     counts: { added: diff.added.length, changed: diff.changed.length,
               removed: diff.removed.length, same: diff.same },
-    added: nextIds(stored, diff.added, diff.lineRow),
+    added: added,
     changed: diff.changed,
-    removed: diff.removed,
+    removed: diff.removed.map(function (r) {
+      return Object.assign({ monthsStay: Boolean(moving[r.id]) }, r);
+    }),
+    moves: moves,
     track: { placed: Object.keys(track.placed).length,
              unplaced: track.unplaced }
   };
@@ -614,6 +662,16 @@ async function writeSmart(client, smart) {
     wrong.
   */
   const gone = (smart.removed || []).map(function (r) { return r.id; });
+  /*
+    EXCEPT THE MONTHS OF AN OBJECTIVE THAT IS STILL IN THE FILE. One of its
+    milestones was reworded or dropped, and the months are kept under the
+    first of them - so without this, putting a comma right in that one line
+    would empty six months of the objective it belongs to.
+  */
+  for (let i = 0; i < smart.moves.length; i++) {
+    const m = smart.moves[i];
+    await write.moveObjLog(client, m.to, m.from, m.alike);
+  }
   if (gone.length) {
     await client.query(
       "DELETE FROM obj_log WHERE kind = 'PLAN' AND ref_id = ANY($1)", [gone]);

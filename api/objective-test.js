@@ -2354,15 +2354,17 @@ chk('  a changed row is not also counted as unchanged',
 
   /*
     THE REAL SHEET'S OWN SHAPE, in miniature: a heading row that is not
-    row 1, a category carried down two continuation rows, one cell with
-    three numbered milestones and a paragraph under each, a total row,
-    and a block below it that must not be read.
+    row 1, a category carried down two continuation rows, a line with an
+    objective for each of its milestones, a cell with two numbered
+    milestones and a paragraph under each, a total row, and a block below
+    it that must not be read.
   */
   const smartSheet = [
     '\t\tSMART Objective',
     '',
     SHEAD,
-    srow('Zed Operation', 'Zed objective one', 'Zed details one',
+    srow('Zed Operation', '1. Zed objective one 2. Zed reviews',
+         'Zed details one',
          ['1. Zed monitor 40 processes and keep 99.5% uptime.',
           '2. Zed complete at least 2 reviews every month.'], '20',
          'Zed outcome one'),
@@ -2641,6 +2643,13 @@ chk('  a changed row is not also counted as unchanged',
   */
   const planWas = await db.query(
     'SELECT ' + adopt.PLAN_COLUMNS + ' FROM obj_plan ORDER BY milestone_id');
+  const planLog = function () {
+    return db.query(
+      "SELECT period, ref_id, marks, value, notes, history, marked_at, " +
+      "       (extract(epoch from at) * 1000)::float8 AS at " +
+      "  FROM obj_log WHERE kind = 'PLAN' ORDER BY period, ref_id");
+  };
+  const planLogWas = await planLog();
 
   /*
     =========================================================================
@@ -2802,7 +2811,8 @@ chk('  a changed row is not also counted as unchanged',
 
   /* ---- a correction, and what a correction may not touch ---- */
   const smEdited = smartDb
-    .replace('Zed Operation\tZed objective one', 'Zed Ops\tZed objective one!')
+    .replace('Zed Operation\t1. Zed objective one',
+             'Zed Ops\t1. Zed objective one!')
     .replace('\t20\tZed outcome one', '\t25\tZed outcome one');
   const look3 = await adopt.look({ smart: smEdited, track: trackSheet });
   /*
@@ -2971,6 +2981,128 @@ chk('  a changed row is not also counted as unchanged',
       smLeftAll[0].n === planWas.length + 1,
       smLeftAll[0].n + ', expected ' + (planWas.length + 1));
 
+  /*
+    ---- one line of an objective reworded, and the objective still there ----
+
+    A milestone is matched on its own words, so putting a word right in one
+    of them is a milestone removed and another added - and what is recorded
+    against a removed milestone goes with it. That is right for one that was
+    retired. The months of an OBJECTIVE are kept under the first of its
+    milestones, so rewording that one line would have emptied six months of
+    an objective nobody touched.
+  */
+  const cultureOf = function (lines, said) {
+    return withRecord([SHEAD,
+      srow('Zed Operation', 'Zed objective one!', 'Zed details one',
+           ['1. Zed monitor 40 processes and keep 99.5% uptime.'], '25',
+           'Zed outcome one')
+    ].concat(lines.length ? [srow('Zed People',
+                                  said || '4. Zed promote culture.', '',
+                                  lines, '10', '')] : []).join('\n'));
+  };
+  const adoptSmart = async function (sheet) {
+    const seen = await adopt.look({ smart: sheet });
+    const done = await adopt.adopt({ smart: sheet }, smBoss,
+                                   { smart: seen.smart.counts });
+    return Object.assign({ wrote: done.ok }, seen.smart);
+  };
+  const cultureIds = async function () {
+    return (await db.query(
+      "SELECT milestone_id AS id, milestone, count_type, target::float AS " +
+      "target, per FROM obj_plan WHERE objective LIKE '%Zed promote culture%'" +
+      ' ORDER BY milestone_id'));
+  };
+  const cultureLog = async function () {
+    return (await db.query(
+      "SELECT period, ref_id, marks, value::float AS value, history, " +
+      "       notes->'0'->>'t' AS said, by_name FROM obj_log " +
+      " WHERE kind = 'PLAN' AND ref_id = ANY($1) ORDER BY period",
+      [cultureSeen]));
+  };
+  const cultureSeen = [];
+
+  const joined3 = await adoptSmart(cultureOf(['1. Zed hold 2 sessions',
+    '2. Zed reach 100% taking part', '3. Zed keep to the policy']));
+  const was3 = await cultureIds();
+  was3.forEach(function (r) { cultureSeen.push(r.id); });
+  chk('THREE NEW LINES UNDER ONE OBJECTIVE ARE COUNTED ONE WAY',
+      joined3.wrote && was3.length === 3 && was3.every(function (r) {
+        return r.count_type === 'DONE' && r.target === 1 && r.per === 'MONTH';
+      }), JSON.stringify(was3));
+
+  /*
+    THE WAY THEY STAND ON A PLAN THAT IS ALREADY RUNNING: each counted its
+    own way, and a month recorded against more than one of them.
+  */
+  await db.query("UPDATE obj_plan SET count_type = 'NUMBER', target = 2, " +
+                 "per = 'PERIOD' WHERE milestone_id = $1", [was3[0].id]);
+  await db.query("UPDATE obj_plan SET count_type = 'PERCENT', target = 100 " +
+                 'WHERE milestone_id = $1', [was3[1].id]);
+  const putLog = function (period, ref, marks, value, said, name) {
+    return db.query(
+      `INSERT INTO obj_log (period, kind, ref_id, marks, value, notes,
+                            by_name, at)
+       VALUES ($1, 'PLAN', $2, $3, $4, $5, $6, now())`,
+      [period, ref, marks, value,
+       JSON.stringify(said ? { 0: { t: said, by: name, at: 1, made: 1, n: 1 } }
+                           : {}), name]);
+  };
+  await putLog('2026-10', was3[0].id, 'Y', 2, 'Zed two held', 'Zed Ann');
+  await putLog('2026-11', was3[1].id, 'Y', 95, '', 'Zed Bob');
+  await putLog('2026-11', was3[2].id, '', null, 'Zed all kept', 'Zed Cat');
+
+  const reworded = cultureOf(['1. Zed hold two sessions',
+    '2. Zed reach 100% taking part', '3. Zed keep to the policy']);
+  const lookWord = await adopt.look({ smart: reworded });
+  chk('REWORDING ONE OF THEM IS SAID TO LEAVE THE MONTHS WHERE THEY ARE',
+      lookWord.smart.removed.length === 1 &&
+      lookWord.smart.removed[0].id === was3[0].id &&
+      lookWord.smart.removed[0].monthsStay === true,
+      JSON.stringify(lookWord.smart.removed));
+
+  await adoptSmart(reworded);
+  const now3 = await cultureIds();
+  now3.forEach(function (r) { cultureSeen.push(r.id); });
+  const kept3 = await cultureLog();
+  chk('  AND THEY ARE: the objective has every month it had',
+      now3.length === 3 && now3[0].id === was3[1].id && kept3.length === 2 &&
+      kept3.every(function (r) {
+        return r.ref_id === now3[0].id && r.marks === 'Y'; }) &&
+      kept3[0].said === 'Zed two held' && kept3[1].said === 'Zed all kept',
+      JSON.stringify(kept3).slice(0, 240));
+  chk('  a figure of another kind is in the timeline and not in the count',
+      kept3[0].value === null && kept3[0].history.length === 1 &&
+      kept3[0].history[0].value === 2 && kept3[0].history[0].by === 'Zed Ann' &&
+      kept3[1].value === 95,
+      JSON.stringify(kept3.map(function (r) {
+        return [r.value, r.history]; })).slice(0, 200));
+
+  const lookTwo = await adopt.look({ smart: cultureOf([
+    '1. Zed hold two sessions', '2. Zed reach 100% taking part']) });
+  const lookNone = await adopt.look({ smart: cultureOf([]) });
+  chk('  dropping one line keeps them, and dropping the objective does not',
+      lookTwo.smart.removed.length === 1 &&
+      lookTwo.smart.removed[0].monthsStay === true &&
+      lookNone.smart.removed.length === 3 &&
+      lookNone.smart.removed.every(function (r) { return !r.monthsStay; }),
+      JSON.stringify([lookTwo.smart.removed, lookNone.smart.removed])
+        .slice(0, 200));
+  /* on its own words it would be four a month */
+  const lookSaid = await adopt.look({ smart: cultureOf([
+    '1. Zed hold two sessions', '2. Zed reach 100% taking part',
+    '3. Zed keep to the policy', '4. Zed hold 4 more sessions'],
+    '4. Zed promote culture and ethics.') });
+  chk('  A LINE ADDED AS THE OBJECTIVE IS REWORDED IS STILL COUNTED WITH IT',
+      lookSaid.smart.removed.length === 0 &&
+      lookSaid.smart.changed.length === 3 &&
+      lookSaid.smart.added.length === 1 &&
+      lookSaid.smart.added[0].countType === 'DONE',
+      JSON.stringify(lookSaid.smart.added).slice(0, 200));
+
+  await adoptSmart(cultureOf([]));
+  chk('  AND WHEN THE OBJECTIVE GOES, ITS MONTHS GO WITH IT',
+      (await cultureIds()).length === 0 && (await cultureLog()).length === 0);
+
 
   // =========================================================================
   console.log('');
@@ -3072,65 +3204,188 @@ chk('  a changed row is not also counted as unchanged',
         [0].milestones.map(function (m) { return m.id; }).join(' ') ===
       'OBJ-9 OBJ-10 OBJ-11');
 
-  /* ---- one square for the objective, out of its milestones' ---- */
-  const joined = [
-    [['done'], 'done'], [['late'], 'late'], [['missed'], 'missed'],
-    [['pending'], 'pending'], [['part'], 'part'],
-    [['done', 'done', 'done'], 'done'],
-    [['done', 'late', 'done'], 'late'],
-    [['done', 'done', 'pending'], 'part'],
-    [['done', 'missed', 'missed'], 'part'],
-    [['missed', 'pending', 'pending'], 'missed'],
-    [['pending', 'pending', 'pending'], 'pending'], [[], 'pending']];
-  const wrong = joined.filter(function (c) {
-    return grp.monthState(c[0]) !== c[1]; });
-  chk('AN OBJECTIVE IS DONE WHEN ALL OF IT IS, and one with a single ' +
-      'milestone counts as it always did',
-      wrong.length === 0,
-      wrong.map(function (c) {
-        return c[0].join('+') + ' came out ' + grp.monthState(c[0]);
-      }).join(' | '));
+  /*
+    ---- one objective, one entry ----
+
+    One way of counting it, one square a month, one note and one figure,
+    out of milestones that each had their own.
+  */
+  const equal = function (a, b) {
+    return JSON.stringify(a) === JSON.stringify(b); };
+  const zm = function (id, over) {
+    return Object.assign({ id: id, category: 'Zed', objective: '4. Zed one.',
+                           milestone: 'Zed ' + id, countType: 'NUMBER',
+                           target: 1, per: 'MONTH', auto: '' }, over);
+  };
+  const DONE_MONTHLY = { countType: 'DONE', target: 1, per: 'MONTH', auto: '' };
+  const zThree = [zm('Z-1', { target: 2, per: 'PERIOD' }),
+                  zm('Z-2', { countType: 'PERCENT', target: 100 }),
+                  zm('Z-3', { countType: 'DONE', per: 'PERIOD' })];
+  const zAlike = ['Z-1', 'Z-2', 'Z-3'].map(function (id) {
+    return zm(id, { target: 4, per: 'PERIOD' }); });
+
+  chk('THREE COUNTED THREE WAYS ARE DONE OR NOT DONE BETWEEN THEM',
+      equal(grp.countOf(zThree), DONE_MONTHLY),
+      JSON.stringify(grp.countOf(zThree)));
+  chk('  and three counted one way are counted that way',
+      equal(grp.countOf(zAlike),
+            { countType: 'NUMBER', target: 4, per: 'PERIOD', auto: '' }),
+      JSON.stringify(grp.countOf(zAlike)));
+
+  const zPlan = { rows: [
+    { rowId: 'R1', category: 'Zed', weight: 10, milestones: [zThree[0], zThree[2]] },
+    { rowId: 'R2', category: 'Zed', weight: 10, milestones: [zThree[1]] },
+    { rowId: 'R3', category: 'Zed', weight: 5,
+      milestones: [zm('Z-9', { objective: 'Zed two.', target: 7 })] }] };
+  const zFold = grp.onePerObjective(zPlan);
+  const zOne = zFold.rows[0].milestones[0];
+  chk('ITS THREE MILESTONES ARE ONE ENTRY, IN THE OBJECTIVE\'S OWN WORDS',
+      zFold.rows[0].milestones.length === 1 && zOne.id === 'Z-1' &&
+      zOne.milestone === 'Zed one.' &&
+      equal(zOne.parts, ['Zed Z-1', 'Zed Z-2', 'Zed Z-3']) &&
+      equal(zOne.ids, ['Z-1', 'Z-2', 'Z-3']) &&
+      equal(zFold.leadOf, { 'Z-2': 'Z-1', 'Z-3': 'Z-1' }) &&
+      zOne.countType === 'DONE' && zOne.target === 1,
+      JSON.stringify(zOne));
+  chk('  its weight counts once, though the plan had it on two rows',
+      equal(zFold.rows.map(function (r) { return r.weight; }), [10, 5]),
+      JSON.stringify(zFold.rows.map(function (r) { return r.rowId; })));
+  const zSolo = zFold.rows[1].milestones[0];
+  chk('  AND ONE WITH A SINGLE MILESTONE IS LEFT AS IT WAS',
+      zSolo.milestone === 'Zed Z-9' && zSolo.countType === 'NUMBER' &&
+      zSolo.target === 7 && equal(zSolo.parts, []) && equal(zSolo.ids, ['Z-9']),
+      JSON.stringify(zSolo));
+  chk('  the plan it was handed is not changed by it',
+      zPlan.rows.length === 3 && zThree[0].milestone === 'Zed Z-1' &&
+      zThree[0].ids === undefined);
+
+  /* ---- and the log says it the same way ---- */
+  const zDay = function (d) { return new Date(2026, 10, d, 12).getTime(); };
+  const zSaid = function (text, d) {
+    return { 0: { t: text, by: 'Zed', at: zDay(d), made: zDay(d), n: 1 } }; };
+  const zRow = function (id, d, over) {
+    return Object.assign({ period: '2026-11', kind: 'PLAN', ref_id: id,
+      owner_id: '', marks: '', value: null, status: '', note: '',
+      by_name: 'By ' + id, by_id: '', at: new Date(zDay(d)), history: [],
+      marked_at: {}, notes: {} }, over);
+  };
+  const zAlone = zRow('Z-9', 3, { marks: 'Y' });
+  const zTask = zRow('Z-2', 3, { kind: 'TASK', marks: 'Y' });
+  const zLog = grp.foldLog([
+    zRow('Z-2', 25, { value: '95', notes: zSaid('Zed all took part.', 25) }),
+    zRow('Z-1', 20, { value: '2', marks: 'Y', marked_at: { 0: zDay(20) },
+                      notes: zSaid('Zed two sessions.', 20) }),
+    zRow('Z-3', 9, { marks: 'Y', marked_at: { 0: zDay(9) } }),
+    zAlone, zTask], zFold.leadOf);
+  const zMonth = zLog.filter(function (r) { return r.ref_id === 'Z-1'; })[0] || {};
+  chk('A MONTH RECORDED ON THREE MILESTONES IS ONE MONTH OF THE OBJECTIVE',
+      zLog.length === 3 && zMonth.marks === 'Y' && zMonth.period === '2026-11',
+      zLog.map(function (r) { return r.kind + ' ' + r.ref_id; }).join(', '));
+  chk('  and what is not part of one is handed back untouched',
+      zLog.indexOf(zAlone) !== -1 && zLog.indexOf(zTask) !== -1);
+  chk('  MARKED WHEN THE FIRST OF THEM WAS, so one made in time stays green',
+      equal(zMonth.marked_at, { 0: zDay(9) }), JSON.stringify(zMonth.marked_at));
+  chk('  EVERY NOTE IS KEPT, in the order of the sheet',
+      zMonth.notes[0].t === 'Zed two sessions.\nZed all took part.' &&
+      zMonth.notes[0].at === zDay(25) && zMonth.notes[0].made === zDay(20),
+      JSON.stringify(zMonth.notes));
+  /*
+    2, 95 and nothing do not add up to anything. The first one down the
+    sheet is the figure, and the others stay readable where a figure that
+    was replaced always was.
+  */
+  chk('  the figure is the first one down the sheet, not a sum',
+      zMonth.value === 2, JSON.stringify(zMonth.value));
+  chk('  AND NOTHING ANYBODY RECORDED HAS GONE FROM THE TIMELINE',
+      equal(zMonth.history.map(function (h) { return [h.by, h.value]; }),
+            [['By Z-2', 95], ['By Z-1', 2], ['By Z-3', null]]),
+      JSON.stringify(zMonth.history));
+
+  const zUnmarked = grp.oneRow([zRow('Z-1', 5, { value: '1' }),
+                                zRow('Z-2', 6)], 'Z-1');
+  const zNoTime = grp.oneRow([
+    zRow('Z-1', 5, { marks: 'Y' }),
+    zRow('Z-2', 6, { marks: 'Y', marked_at: { 0: zDay(29) } })], 'Z-1');
+  chk('  a month nobody marked is not marked by being put together',
+      zUnmarked.marks === '' && equal(zUnmarked.marked_at, {}),
+      JSON.stringify([zUnmarked.marks, zUnmarked.marked_at]));
+  chk('  and one marked before times were kept still counts as in time',
+      zNoTime.marks === 'Y' && equal(zNoTime.marked_at, {}),
+      JSON.stringify(zNoTime.marked_at));
+  chk('  nothing recorded is nothing, and one row is that row',
+      grp.oneRow([], 'Z-1') === null &&
+      equal(grp.oneRow([zAlone], 'Z-9'), zAlone));
+
+  /* ---- where the months go when a workbook moves the lines about ---- */
+  const zOther = zm('Z-9', { objective: 'Zed two.' });
+  const zWas = zAlike.concat([zOther]);
+  const moves = function (after) { return grp.moved(zWas, after); };
+  chk('AN UPLOAD THAT CHANGES NOTHING MOVES NOTHING', equal(moves(zWas), []));
+  chk('  the first line reworded: they go to the one that is first now',
+      equal(moves([zAlike[1], zAlike[2], zm('Z-20'), zOther]),
+            [{ to: 'Z-2', from: ['Z-1', 'Z-3', 'Z-20'] }]),
+      JSON.stringify(moves([zAlike[1], zAlike[2], zm('Z-20'), zOther])));
+  chk('  a later line dropped: they stay under the first',
+      equal(moves([zAlike[0], zAlike[1], zOther]),
+            [{ to: 'Z-1', from: ['Z-2', 'Z-3'] }]),
+      JSON.stringify(moves([zAlike[0], zAlike[1], zOther])));
+  chk('  EVERY LINE REWORDED: the objective is known by its own words',
+      equal(moves([zm('Z-30'), zm('Z-31'), zOther]),
+            [{ to: 'Z-30', from: ['Z-1', 'Z-2', 'Z-3', 'Z-31'] }]),
+      JSON.stringify(moves([zm('Z-30'), zm('Z-31'), zOther])));
+  chk('  and one that was retired is not in the list at all',
+      equal(moves([zOther]), []), JSON.stringify(moves([zOther])));
+
+  /* ---- and how a line that joins one is counted ---- */
+  const zJoin = grp.countJoining(zAlike.slice(0, 2), [
+    zm('Z-3', { countType: 'PERCENT', target: 100 }),
+    zm('Z-7', { objective: 'Zed new.', countType: 'PERCENT', target: 90 }),
+    zm('Z-8', { objective: 'Zed pair.', target: 3 }),
+    zm('Z-10', { objective: 'Zed pair.', countType: 'PERCENT', target: 80 })]);
+  chk('A LINE ADDED UNDER AN OBJECTIVE IS COUNTED THE WAY THE OBJECTIVE IS',
+      equal(zJoin['Z-3'],
+            { countType: 'NUMBER', target: 4, per: 'PERIOD', auto: '' }),
+      JSON.stringify(zJoin['Z-3']));
+  chk('  a new objective is counted its own way, and a new pair one way',
+      zJoin['Z-7'].countType === 'PERCENT' && zJoin['Z-7'].target === 90 &&
+      equal(zJoin['Z-8'], DONE_MONTHLY) && equal(zJoin['Z-10'], DONE_MONTHLY) &&
+      Object.keys(zJoin).length === 4,
+      JSON.stringify(zJoin));
 
   /*
-    WITH NOTHING TO GROUP IT IS THE PORT'S OWN FIGURE. objProgressAll is
-    proved identical to the system this came from, and the figure on the
-    screen is no longer that one but this - so this has to be the same sum
-    wherever the two can be compared.
+    WITH NOTHING TO PUT TOGETHER IT IS SCORED AS IT ALWAYS WAS. "Smart
+    Objectives will be getting counted as it was before" - so a plan of
+    objectives with one milestone each has to come out of this scoring
+    exactly what it scored without it.
   */
   const WHEN = ['2026-10', '2026-11', '2026-12'];
   const NOW = new Date(2026, 11, 15, 12, 0, 0);
   const inOct = new Date(2026, 9, 20, 12, 0, 0).getTime();
   const inNov = new Date(2026, 10, 20, 12, 0, 0).getTime();
-  const plainOnes = ['Z-A', 'Z-B', 'Z-C'].map(function (id) {
-    return { id: id, countType: 'NUMBER', target: 1, per: 'MONTH', auto: '' };
-  });
+  const plainPlan = { rows: [{ rowId: 'R', category: 'Zed', weight: 100,
+    milestones: ['Z-A', 'Z-B', 'Z-C'].map(function (id) {
+      return zm(id, { objective: 'Zed ' + id }); }) }] };
   const byKey = {};
-  const put = function (period, id, at) {
+  const put = function (period, id, when) {
     byKey[obj.objLogKey(period, obj.OBJ_KIND_PLAN, id)] =
-      { marks: 'Y', markedAt: { 0: at }, value: null };
+      { marks: 'Y', markedAt: { 0: when }, value: null };
   };
   put('2026-10', 'Z-A', inOct);          // in its own month
   put('2026-10', 'Z-B', inNov);          // a month late
   put('2026-12', 'Z-A', NOW.getTime());
-  const plainMonths = plainOnes.map(function (m) {
-    return { id: m.id, category: 'Zed', objective: 'Zed ' + m.id,
-             months: WHEN.map(function (p) {
-               return { period: p, state: obj.objPlanMonthState(m,
-                 byKey[obj.objLogKey(p, obj.OBJ_KIND_PLAN, m.id)] || null,
-                 p, NOW, false).state };
-             }) };
-  });
-  const ported = obj.objProgressAll({ rows: [{ milestones: plainOnes }] }, [],
-    { byKey: byKey }, WHEN, '2026-12', NOW, {}).plan;
-  const grouped = grp.progressOf(grp.objectivesOf(plainMonths), '2026-12', WHEN);
+  const scored = function (plan) {
+    return obj.objProgressAll(plan, [], { byKey: byKey }, WHEN, '2026-12',
+                              NOW, {}).plan;
+  };
+  const ported = scored(plainPlan);
   chk('WHERE EVERY OBJECTIVE HAS ONE MILESTONE THE FIGURES ARE THE PORT\'S',
-      JSON.stringify(grouped) === JSON.stringify(ported) &&
+      equal(scored(grp.onePerObjective(plainPlan)), ported) &&
       ported.month.ticked === 1 && ported.overall.onTimeN === 2 &&
       ported.overall.lateN === 1,
-      JSON.stringify(grouped) + ' / ' + JSON.stringify(ported));
+      JSON.stringify(ported));
 
   chk('THE PREVIEW SAYS HOW MANY OBJECTIVES THE SHEET HOLDS',
-      lookBare.smart.objectives === 3 && lookBare.smart.read === 5,
+      lookBare.smart.objectives === 4 && lookBare.smart.read === 5,
       lookBare.smart.objectives + ' objectives, ' + lookBare.smart.read +
       ' milestones');
 
@@ -3157,73 +3412,98 @@ chk('  a changed row is not also counted as unchanged',
   const markNov = function (id, value) {
     return db.query(
       `INSERT INTO obj_log (period, kind, ref_id, marks, marked_at, value,
-                            by_id)
-       VALUES ($1, 'PLAN', $2, 'Y', $3, $4, $5)`,
+                            by_id, at)
+       VALUES ($1, 'PLAN', $2, 'Y', $3, $4, $5, clock_timestamp())`,
       [PERIOD, id, JSON.stringify({ 0: inNov }), value, BK[0]]);
   };
 
-  const planAfter = await screen(BK[0], 'MASTER');
-  const mine3 = planAfter.plan.objectives.filter(function (o) {
-    return o.milestones.indexOf('ZZG-1') !== -1; });
-  chk('THREE MILESTONES UNDER ONE OBJECTIVE ARRIVE AS ONE OBJECTIVE',
-      mine3.length === 1 && mine3[0].title === 'Zed grp, all of it.' &&
-      mine3[0].milestones.join(' ') === ZG.join(' '),
-      JSON.stringify(mine3));
-  chk('  so the plan is one objective bigger and three milestones',
-      planAfter.plan.count === planBefore.plan.count + 1 &&
-      planAfter.plan.milestones === planBefore.plan.milestones + 3,
-      planBefore.plan.count + ' to ' + planAfter.plan.count + ', ' +
-      planBefore.plan.milestones + ' to ' + planAfter.plan.milestones);
+  const entryOf = function (page, id) {
+    return [].concat.apply([], page.plan.rows.map(function (r) {
+      return r.milestones; })).filter(function (m) { return m.id === id; })[0];
+  };
+  const monthOf = function (m, period) {
+    return m.months.filter(function (x) { return x.period === period; })[0];
+  };
 
-  const sentIds = [].concat.apply([], planAfter.plan.rows.map(function (r) {
-    return r.milestones.map(function (m) { return m.id; }); })).sort();
-  const groupedIds = [].concat.apply([], planAfter.plan.objectives
-    .map(function (o) { return o.milestones; })).sort();
-  chk('  EVERY MILESTONE IN THE REPLY IS IN EXACTLY ONE OBJECTIVE',
-      JSON.stringify(sentIds) === JSON.stringify(groupedIds),
-      sentIds.length + ' and ' + groupedIds.length);
-  chk('  and the badge, the tile and the total are one number',
-      planAfter.plan.objectives.length === planAfter.plan.count &&
+  const planAfter = await screen(BK[0], 'MASTER');
+  const g1 = entryOf(planAfter, 'ZZG-1') || {};
+  chk('THREE MILESTONES UNDER ONE OBJECTIVE ARRIVE AS ONE ENTRY',
+      g1.milestone === 'Zed grp, all of it.' && (g1.parts || []).length === 3 &&
+      !entryOf(planAfter, 'ZZG-2') && !entryOf(planAfter, 'ZZG-3') &&
+      g1.countType === 'DONE' && g1.months.length === 6,
+      JSON.stringify(g1).slice(0, 200));
+  chk('  so the plan is one objective bigger, and one weight',
+      planAfter.plan.count === planBefore.plan.count + 1 &&
+      planAfter.plan.weight === planBefore.plan.weight + 10 &&
+      planAfter.counts.milestones === planBefore.counts.milestones + 3,
+      planBefore.plan.count + ' to ' + planAfter.plan.count + ', weight ' +
+      planBefore.plan.weight + ' to ' + planAfter.plan.weight);
+  chk('  and the badge, the tile and the entries are one number',
       planAfter.progress.plan.base === planAfter.plan.count &&
       planAfter.counts.smart === planAfter.plan.count &&
-      planAfter.counts.milestones === planAfter.plan.milestones,
-      JSON.stringify([planAfter.plan.objectives.length, planAfter.plan.count,
-                      planAfter.progress.plan.base, planAfter.counts]));
-
-  const doneNow = function (page) { return page.progress.plan.month.onTimeN; };
-  await markNov('ZZG-1', 1);
-  await markNov('ZZG-2', 100);
-  const planTwo = await screen(BK[0], 'MASTER');
-  await markNov('ZZG-3', null);
-  const planAll3 = await screen(BK[0], 'MASTER');
-  chk('TWO OF THE THREE MARKED IS NOT YET AN OBJECTIVE DONE',
-      doneNow(planTwo) === doneNow(planAfter),
-      doneNow(planAfter) + ' then ' + doneNow(planTwo));
-  chk('  AND THE THIRD MAKES IT ONE, not three',
-      doneNow(planAll3) === doneNow(planTwo) + 1,
-      doneNow(planTwo) + ' then ' + doneNow(planAll3));
+      planAfter.plan.rows.reduce(function (n, r) {
+        return n + r.milestones.length; }, 0) === planAfter.plan.count,
+      JSON.stringify([planAfter.plan.count, planAfter.progress.plan.base,
+                      planAfter.counts]));
 
   /*
-    WHAT WAS TYPED FOR THE MONTH, BESIDE THE TOTAL SO FAR. The box on the
-    page opened on the total, and saving it recorded October and November
-    a second time as November's own.
+    WHAT WAS ALREADY MARKED COUNTS. These were three squares until now, and
+    a month somebody marked on one of them is a month they recorded the
+    objective in - it must not turn red because the other two never were.
   */
-  await db.query(
-    `INSERT INTO obj_log (period, kind, ref_id, marks, value, by_id)
-     VALUES ('2026-10', 'PLAN', 'ZZG-1', 'Y', 3, $1)`, [BK[0]]);
-  const planSum = await screen(BK[0], 'MASTER');
-  const g1 = [].concat.apply([], planSum.plan.rows.map(function (r) {
-    return r.milestones; })).filter(function (m) { return m.id === 'ZZG-1'; })[0];
-  chk('A FIGURE ADDED UP OVER THE PERIOD IS SENT WITH THIS MONTH\'S OWN',
-      g1.value === 4 && g1.own === 1,
-      'the total ' + g1.value + ', the month\'s own ' + g1.own);
-  const g3 = [].concat.apply([], planSum.plan.rows.map(function (r) {
-    return r.milestones; })).filter(function (m) { return m.id === 'ZZG-3'; })[0];
-  chk('  and a month with no figure typed says so', g3.own === null,
-      JSON.stringify(g3.own));
+  const doneNow = function (page) { return page.progress.plan.month.onTimeN; };
+  await markNov('ZZG-2', 100);
+  const planOne = await screen(BK[0], 'MASTER');
+  await markNov('ZZG-1', 1);
+  await markNov('ZZG-3', null);
+  const planAll3 = await screen(BK[0], 'MASTER');
+  chk('A MONTH ALREADY MARKED ON ONE OF THEM IS A MONTH DONE',
+      monthOf(entryOf(planOne, 'ZZG-1'), PERIOD).state === 'done' &&
+      doneNow(planOne) === doneNow(planAfter) + 1,
+      doneNow(planAfter) + ' then ' + doneNow(planOne));
+  chk('  AND MARKED ON ALL THREE IT IS STILL ONE, not three',
+      doneNow(planAll3) === doneNow(planOne),
+      doneNow(planOne) + ' then ' + doneNow(planAll3));
+
+  /* ---- and one entry is what is written, whichever is asked about ---- */
+  const zgNote = async function (body) {
+    const r = await fetch(B + '/api/objectives/note', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             asMe(BK[0], 'MASTER')),
+      body: JSON.stringify(Object.assign({ kind: 'PLAN', period: PERIOD,
+                                           slot: 0 }, body))
+    });
+    return { status: r.status, body: await r.json() };
+  };
+  const zgRows = function () {
+    return db.query("SELECT ref_id, marks, value::float AS value, notes, " +
+                    "       history FROM obj_log WHERE ref_id LIKE 'ZZG-%' " +
+                    '   AND period = $1 ORDER BY ref_id', [PERIOD]);
+  };
+  const wrote3 = await zgNote({ ref_id: 'ZZG-3', note: 'Zed all of it done' });
+  const rows3 = await zgRows();
+  chk('ONE NOTE IS SAVED FOR THE OBJECTIVE, AND THE THREE ROWS ARE ONE',
+      wrote3.status === 200 && wrote3.body.id === 'ZZG-1' &&
+      wrote3.body.state === 'late' && rows3.length === 1 &&
+      rows3[0].ref_id === 'ZZG-1' && rows3[0].marks === 'Y' &&
+      rows3[0].notes['0'].t === 'Zed all of it done',
+      wrote3.status + ' ' + JSON.stringify(rows3).slice(0, 200));
+  chk('  with what each of the three said before it in its timeline',
+      equal(rows3[0].history.map(function (h) { return h.value; }),
+            [1, null, 1, 100]),
+      JSON.stringify(rows3[0].history).slice(0, 200));
+
+  const cleared3 = await zgNote({ ref_id: 'ZZG-1', note: '' });
+  const planClear = await screen(BK[0], 'MASTER');
+  chk('  AND TAKING THE NOTE AWAY DOES NOT BRING THE OLD MARKS BACK',
+      cleared3.status === 200 && cleared3.body.state === 'missed' &&
+      monthOf(entryOf(planClear, 'ZZG-1'), PERIOD).state === 'missed' &&
+      doneNow(planClear) === doneNow(planAfter),
+      cleared3.status + ' ' + cleared3.body.state);
 
   const zgGone = await wipePlan();
-  chk('  and these three are gone again, with what was marked on them',
+  chk('  and these are gone again, with what was marked on them',
       ZG.every(function (id) { return zgGone.indexOf(id) !== -1; }) &&
       (await db.query("SELECT count(*)::int AS n FROM obj_log " +
                       "WHERE ref_id LIKE 'ZZG-%'"))[0].n === 0,
@@ -3657,7 +3937,7 @@ chk('  a changed row is not also counted as unchanged',
 
   // =========================================================================
   console.log('');
-  console.log('  Correcting how a milestone is counted');
+  console.log('  Correcting how an objective is counted');
   // =========================================================================
   /*
     A milestone imported from the workbook had its count type, target and
@@ -3667,7 +3947,7 @@ chk('  a changed row is not also counted as unchanged',
     database by hand.
   */
   const CT = ['20995401'];
-  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', ['ZZC-001']);
+  await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'ZZC-%'");
   await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [CT]);
   await db.query(
     `INSERT INTO team (employee_id, full_name, module, is_active)
@@ -3690,7 +3970,7 @@ chk('  a changed row is not also counted as unchanged',
 
   const notMine = await counting({ id: 'ZZC-001', countType: 'PERCENT',
                                    target: 90, per: 'MONTH' }, CT[0], 'USER');
-  chk('AN ORDINARY ACCOUNT CANNOT CHANGE HOW A MILESTONE IS COUNTED',
+  chk('AN ORDINARY ACCOUNT CANNOT CHANGE HOW AN OBJECTIVE IS COUNTED',
       notMine.status === 403, notMine.status + ' ' +
       JSON.stringify(notMine.body).slice(0, 70));
 
@@ -3707,7 +3987,7 @@ chk('  a changed row is not also counted as unchanged',
 
   const noSuch = await counting({ id: 'ZZC-999', countType: 'NUMBER',
                                   target: 2, per: 'MONTH' });
-  chk('  and a milestone that is not there is 404, not a silent no-op',
+  chk('  and an objective that is not there is 404, not a silent no-op',
       noSuch.status === 404, noSuch.status + ' ' +
       JSON.stringify(noSuch.body).slice(0, 60));
 
@@ -3745,7 +4025,59 @@ chk('  a changed row is not also counted as unchanged',
       ctNow[0].milestone === 'Zed count this one',
       JSON.stringify(ctNow[0]));
 
-  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', ['ZZC-001']);
+  /*
+    AN OBJECTIVE WITH SEVERAL MILESTONES HAS ONE WAY OF BEING COUNTED, so
+    the answer goes to every one of them. Written to the first alone they
+    would disagree again, and it would go straight back to done or not done.
+  */
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
+                           milestone, count_type, target, per, owner, auto_source)
+     VALUES ('ZZC-002', 'ZZC-R02', 'Zed counting', 5, 'Zed pair of lines.',
+             '1. Zed line one', 'NUMBER', 2, 'MONTH', '', ''),
+            ('ZZC-003', 'ZZC-R02', 'Zed counting', 5, 'Zed pair of lines.',
+             '2. Zed line two', 'PERCENT', 100, 'MONTH', '', '')`);
+  const asPair = await counting({ id: 'ZZC-003', countType: 'NUMBER',
+                                  target: 4, per: 'PERIOD' });
+  const pairNow = await db.query(
+    "SELECT count_type, target::float AS target, per FROM obj_plan " +
+    "WHERE row_id = 'ZZC-R02' ORDER BY milestone_id");
+  chk('ONE WITH SEVERAL MILESTONES IS CORRECTED AS ONE',
+      asPair.status === 200 && asPair.body.id === 'ZZC-002' &&
+      asPair.body.was.countType === 'DONE' && pairNow.length === 2 &&
+      pairNow.every(function (r) {
+        return r.count_type === 'NUMBER' && r.target === 4 &&
+               r.per === 'PERIOD'; }),
+      JSON.stringify([asPair.body, pairNow]).slice(0, 220));
+
+  /* ---- and a line added under it by hand is counted that way too ---- */
+  const addLine = async function (body) {
+    const r = await fetch(B + '/api/objectives/milestone', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             asMe(CT[0], 'MASTER')),
+      body: JSON.stringify(body)
+    });
+    const b = await r.json();
+    const row = b.id ? (await db.query(
+      "SELECT count_type, target::float AS target, per FROM obj_plan " +
+      "WHERE milestone_id = $1", [b.id]))[0] : null;
+    return { status: r.status, body: b, row: row };
+  };
+  const third = await addLine({ rowId: 'ZZC-R02', objective: 'Zed pair of lines.',
+    milestone: '3. Zed line three', countType: 'PERCENT', target: 100,
+    per: 'MONTH' });
+  const apartOne = await addLine({ rowId: 'ZZC-R02', objective: 'Zed another.',
+    milestone: 'Zed line of its own', countType: 'PERCENT', target: 80,
+    per: 'MONTH' });
+  chk('  AND SO IS A LINE ADDED UNDER IT, while a new objective keeps its own',
+      third.status === 200 && third.row.count_type === 'NUMBER' &&
+      third.row.target === 4 && third.row.per === 'PERIOD' &&
+      apartOne.row.count_type === 'PERCENT' && apartOne.row.target === 80,
+      JSON.stringify([third, apartOne]).slice(0, 240));
+
+  await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'ZZC-%' " +
+                 "OR row_id = 'ZZC-R02'");
   await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [CT]);
 
 
@@ -3754,9 +4086,9 @@ chk('  a changed row is not also counted as unchanged',
   console.log('  Who may keep the SMART objectives up to date');
   // =========================================================================
   /*
-    EVERYBODY. They are the whole department's, so any login may mark a
-    month, record its figure and write its note. It used to be section
-    heads and admins, and everyone else could only read.
+    EVERYBODY, AND ONLY WITH A NOTE. They are the whole department's, so any
+    login may record a month - and a month is one entry: the note is what
+    marks it, and its figure is saved with it.
 
     The plan itself is still the admins': which milestones there are, how
     each is counted, and the workbook. So the same person is asked for
@@ -3765,8 +4097,8 @@ chk('  a changed row is not also counted as unchanged',
   const KEEPS = ['20995402', '20995403'];
   const KEEPS_ON = 'ZZK-001';
   const wipeKeeps = async function () {
-    await db.query('DELETE FROM obj_log  WHERE ref_id = $1', [KEEPS_ON]);
-    await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', [KEEPS_ON]);
+    await db.query("DELETE FROM obj_log  WHERE ref_id LIKE 'ZZK-%'");
+    await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'ZZK-%'");
     await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [KEEPS]);
   };
   await wipeKeeps();
@@ -3778,10 +4110,21 @@ chk('  a changed row is not also counted as unchanged',
   await db.query(
     `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
                            milestone, count_type, target, per, owner, auto_source)
-     VALUES ($1, 'ZZK-R01', 'Zed keeping', 10, 'o', 'Zed keep this one',
-             'NUMBER', 7, 'MONTH', '', '')`, [KEEPS_ON]);
+     VALUES ('ZZK-001', 'ZZK-R01', 'Zed keeping', 10, 'o', 'Zed keep this one',
+             'NUMBER', 7, 'MONTH', '', ''),
+            ('ZZK-002', 'ZZK-R01', 'Zed keeping', 10, 'p', 'Zed add these up',
+             'NUMBER', 5, 'PERIOD', '', ''),
+            ('ZZK-003', 'ZZK-R01', 'Zed keeping', 10, 'q', 'Zed per cent of it',
+             'PERCENT', 90, 'MONTH', '', ''),
+            ('ZZK-004', 'ZZK-R01', 'Zed keeping', 10, 'r', 'Zed done or not',
+             'DONE', 1, 'MONTH', '', ''),
+            ('ZZK-005', 'ZZK-R01', 'Zed keeping', 10, 's', 'Zed counted here',
+             'NUMBER', 96, 'MONTH', '', 'UNIQUE_ROLES')`);
 
-  const keepMonth = obj.objPeriods()[0];
+  /* one month that has gone by, and the one that is still running */
+  const KM = obj.objPeriods();
+  const keepMonth = KM[0];
+  const openMonth = obj.objPeriodOf(new Date());
   const keepPost = async function (path, body, id) {
     const r = await fetch(B + path, {
       method: 'POST',
@@ -3792,56 +4135,171 @@ chk('  a changed row is not also counted as unchanged',
     return { status: r.status, body: await r.json().catch(function () {
       return {}; }) };
   };
-  const THREE = [
+  const keepNote = function (body, id) {
+    return keepPost('/api/objectives/note',
+      Object.assign({ kind: 'PLAN', ref_id: KEEPS_ON, slot: 0 }, body), id);
+  };
+  const keptRow = async function (ref, period) {
+    return (await db.query(
+      "SELECT marks, value::float AS value, notes->'0'->>'t' AS said, " +
+      "       notes->'0'->>'at' AS said_at, marked_at, " +
+      "       by_id, by_name, history " +
+      "  FROM obj_log WHERE kind = 'PLAN' AND ref_id = $1 AND period = $2",
+      [ref || KEEPS_ON, period || keepMonth]))[0] || {};
+  };
+  const PRESSES = [
     ['/api/objectives/tick-milestone', { milestone_id: KEEPS_ON, mark: 'Y' }],
-    ['/api/objectives/record-milestone', { milestone_id: KEEPS_ON, value: 3 }],
-    ['/api/objectives/note', { kind: 'PLAN', ref_id: KEEPS_ON, slot: 0,
-                               note: 'Zed looked at it' }]];
+    ['/api/objectives/record-milestone', { milestone_id: KEEPS_ON, value: 3 }]];
 
-  const noOne = [];
-  for (let i = 0; i < THREE.length; i++) {
-    noOne.push((await keepPost(THREE[i][0], THREE[i][1])).status);
+  const noOne = [(await keepNote({ note: 'Zed nobody' })).status];
+  for (let i = 0; i < PRESSES.length; i++) {
+    noOne.push((await keepPost(PRESSES[i][0], PRESSES[i][1])).status);
   }
   chk('NOT SIGNED IN IS STILL NOT ALLOWED',
       noOne.join() === '401,401,401', noOne.join());
 
-  const didThree = [];
-  for (let i = 0; i < THREE.length; i++) {
-    const r = await keepPost(THREE[i][0], THREE[i][1], KEEPS[0]);
-    didThree.push(r.status + (r.body.ok ? '' : ' ' + r.body.error));
+  /*
+    A PRESS IS NOT AN ENTRY. A page left open from before still calls the
+    two routes that marked a month and typed its figure with nothing
+    written, so they answer - with what to do instead.
+  */
+  const pressed = [];
+  for (let i = 0; i < PRESSES.length; i++) {
+    pressed.push(await keepPost(PRESSES[i][0], PRESSES[i][1], KEEPS[0]));
   }
-  chk('ANY LOGIN MAY MARK A SMART MONTH, RECORD ITS FIGURE AND WRITE ITS NOTE',
-      didThree.join() === '200,200,200', didThree.join(' | '));
+  const bareNote = await keepNote({ note: '   ', value: 3 }, KEEPS[0]);
+  chk('A SMART MONTH CANNOT BE MARKED WITHOUT A NOTE',
+      pressed.every(function (r) {
+        return r.status === 400 && /Ctrl\+F5/.test(r.body.error); }) &&
+      bareNote.status === 400 && /Write the note first/.test(bareNote.body.error) &&
+      (await keptRow()).marks === undefined,
+      pressed.map(function (r) { return r.status; }).join() + ',' +
+      bareNote.status + ' ' + bareNote.body.error);
 
-  const keptRow = async function () {
-    return (await db.query(
-      "SELECT marks, value::float AS value, notes->'0'->>'t' AS said, " +
-      "       by_id, by_name, history " +
-      "  FROM obj_log WHERE kind = 'PLAN' AND ref_id = $1 AND period = $2",
-      [KEEPS_ON, keepMonth]))[0] || {};
-  };
+  const didOne = await keepNote({ note: 'Zed looked at it', value: 3, seen: 0 },
+                                KEEPS[0]);
   const rowOne = await keptRow();
-  chk('  and all three are on record under their own name',
-      rowOne.marks === 'Y' && rowOne.value === 3 &&
+  chk('ANY LOGIN MAY RECORD ONE, AND ONE SAVE IS THE NOTE, FIGURE AND MARK',
+      didOne.status === 200 && rowOne.marks === 'Y' && rowOne.value === 3 &&
       rowOne.said === 'Zed looked at it' &&
       rowOne.by_id === KEEPS[0] && rowOne.by_name === 'Zed Keeper',
-      JSON.stringify(rowOne).slice(0, 160));
+      didOne.status + ' ' + JSON.stringify(rowOne).slice(0, 160));
+
+  const didNow = await keepNote({ note: 'Zed in time', period: openMonth },
+                                KEEPS[0]);
+  chk('  GREEN WHILE THE MONTH IS RUNNING, YELLOW ONCE IT HAS CLOSED',
+      didOne.body.state === 'late' && didNow.body.state === 'done' &&
+      didNow.body.at === Number((await keptRow(KEEPS_ON, openMonth))
+        .marked_at['0']),
+      didOne.body.state + ' and ' + didNow.body.state);
 
   /*
     WHAT ANYBODY MAY CHANGE HAS TO SAY WHO CHANGED IT. Two people on one
-    square is the ordinary case now, and the second must not be able to
-    make the first disappear.
+    month is the ordinary case now, and the second must not be able to
+    make the first disappear - not from the record, and not by saving over
+    a note they never saw.
   */
-  const rowTwoSaid = await keepPost(THREE[1][0],
-                              { milestone_id: KEEPS_ON, value: 5 }, KEEPS[1]);
+  const unseen = await keepNote({ note: 'Zed over the top', value: 5, seen: 0 },
+                                KEEPS[1]);
+  chk('SAVING OVER A NOTE YOU HAVE NOT SEEN IS REFUSED, AND HANDS IT TO YOU',
+      unseen.status === 409 && unseen.body.note.t === 'Zed looked at it' &&
+      /Zed Keeper has written here/.test(unseen.body.error) &&
+      (await keptRow()).said === 'Zed looked at it' &&
+      (await keptRow()).value === 3,
+      unseen.status + ' ' + JSON.stringify(unseen.body).slice(0, 160));
+
+  const rowTwoSaid = await keepNote({ note: 'Zed looked, and again', value: 5,
+                                      seen: Number(rowOne.said_at) }, KEEPS[1]);
   const rowTwo = await keptRow();
   const wasThere = (rowTwo.history || [])[0] || {};
-  chk('SOMEBODY NOT IN THE DIRECTORY MAY TOO, AND WHAT WAS THERE IS KEPT',
-      rowTwoSaid.status === 200 && rowTwo.value === 5 && rowTwo.by_id === KEEPS[1] &&
+  chk('  SOMEBODY NOT IN THE DIRECTORY MAY TOO, AND WHAT WAS THERE IS KEPT',
+      rowTwoSaid.status === 200 && rowTwo.value === 5 &&
+      rowTwo.by_id === KEEPS[1] && rowTwo.said === 'Zed looked, and again' &&
       wasThere.value === 3 && wasThere.byId === KEEPS[0] &&
-      rowTwo.marks === 'Y' && rowTwo.said === 'Zed looked at it',
+      wasThere.noteWas === 'Zed looked at it' && rowTwo.marks === 'Y',
       rowTwoSaid.status + ' ' + JSON.stringify([rowTwo.value, rowTwo.by_id,
-                                          wasThere.value, wasThere.byId]));
+                                                wasThere]));
+
+  const outOfDate = await keepNote({ note: 'Zed from the old one', value: 1,
+                                     seen: Number(rowOne.said_at) }, KEEPS[0]);
+  chk('  AND ONE CHANGED SINCE YOU OPENED IT IS NOT SAVED OVER EITHER',
+      outOfDate.status === 409 &&
+      outOfDate.body.note.t === 'Zed looked, and again' &&
+      (await keptRow()).value === 5,
+      outOfDate.status + ' ' + JSON.stringify(outOfDate.body).slice(0, 160));
+
+  const tookNote = await keepNote({ note: '', seen: Number(rowTwo.said_at) },
+                              KEEPS[0]);
+  const rowGone = await keptRow();
+  chk('TAKING THE NOTE AWAY TAKES THE MARK AND THE FIGURE WITH IT',
+      tookNote.status === 200 && tookNote.body.state === 'missed' &&
+      tookNote.body.note === null && rowGone.marks === obj.OBJ_PENDING &&
+      rowGone.value === null && !rowGone.said &&
+      equal(rowGone.marked_at, {}),
+      tookNote.status + ' ' + tookNote.body.state + ' ' +
+      JSON.stringify(rowGone).slice(0, 120));
+  chk('  and says so in the timeline rather than forgetting it',
+      rowGone.history.length === 2 &&
+      rowGone.history[0].noteWas === 'Zed looked, and again' &&
+      rowGone.history[0].value === 5,
+      JSON.stringify(rowGone.history).slice(0, 160));
+
+  /*
+    A MONTH MARKED BEFORE NOTES WERE ASKED FOR STAYS MARKED. Somebody who
+    opens it to look and presses Save has written nothing and changed
+    nothing.
+  */
+  await db.query(
+    "INSERT INTO obj_log (period, kind, ref_id, marks, value, at) " +
+    "VALUES ($1, 'PLAN', 'ZZK-004', 'Y', NULL, now())", [keepMonth]);
+  const looked = await keepNote({ ref_id: 'ZZK-004', note: '' }, KEEPS[0]);
+  chk('  ONE MARKED BEFORE THIS IS NOT CLEARED BY SAVING NOTHING',
+      looked.status === 400 && (await keptRow('ZZK-004')).marks === 'Y',
+      looked.status + ' ' + (await keptRow('ZZK-004')).marks);
+
+  /* ---- the figure: whose own it is, and what it may be ---- */
+  const addUp = [await keepNote({ ref_id: 'ZZK-002', note: 'Zed three', value: 3 },
+                                KEEPS[0]),
+                 await keepNote({ ref_id: 'ZZK-002', note: 'Zed one', value: 1,
+                                  period: KM[1] }, KEEPS[0])];
+  const summed = entryOf(await screen(KEEPS[0], 'USER'), 'ZZK-002') || {};
+  chk('A FIGURE ADDED UP OVER THE PERIOD IS SENT WITH EACH MONTH\'S OWN',
+      addUp[0].status === 200 && addUp[1].status === 200 &&
+      PERIOD === KM[1] && summed.value === 4 &&
+      equal(summed.months.map(function (x) { return x.value; }).slice(0, 2),
+            [3, 1]),
+      'the total ' + summed.value + ', the months ' +
+      JSON.stringify((summed.months || []).map(function (x) { return x.value; })));
+
+  const tryFigures = [
+    ['ZZK-001', -1, 400], ['ZZK-001', 'lots', 400], ['ZZK-003', 101, 400],
+    ['ZZK-003', 100, 200], ['ZZK-004', 1, 400], ['ZZK-005', 40, 400],
+    ['ZZK-001', 0, 200]];
+  const figuresSaid = [];
+  for (let i = 0; i < tryFigures.length; i++) {
+    figuresSaid.push((await keepNote({ ref_id: tryFigures[i][0], period: KM[1],
+      note: 'Zed figure', value: tryFigures[i][1] }, KEEPS[0])).status);
+  }
+  chk('  one that makes no sense, or has no place here, is refused',
+      figuresSaid.join() === tryFigures.map(function (f) { return f[2]; }).join(),
+      figuresSaid.join());
+  chk('  AND A NOUGHT IS A FIGURE, not nothing said',
+      (await keptRow('ZZK-001', KM[1])).value === 0,
+      JSON.stringify((await keptRow('ZZK-001', KM[1])).value));
+
+  const byPortal = await keepNote({ ref_id: 'ZZK-005', note: 'Zed about it' },
+                                 KEEPS[0]);
+  const countedRow = await keptRow('ZZK-005');
+  chk('ONE THE PORTAL COUNTS TAKES A NOTE AND IS NOT MARKED BY IT',
+      byPortal.status === 200 && byPortal.body.state === undefined &&
+      countedRow.said === 'Zed about it' && !countedRow.marks &&
+      countedRow.value === null,
+      byPortal.status + ' ' + JSON.stringify(countedRow).slice(0, 120));
+
+  const nowhere = await keepNote({ ref_id: 'ZZK-404', note: 'Zed' }, KEEPS[0]);
+  chk('  and one that has gone from the plan says to load the page again',
+      nowhere.status === 404 && /Ctrl\+F5/.test(nowhere.body.error),
+      nowhere.status + ' ' + nowhere.body.error);
 
   /* the page that was open before this asks me.planner, and nothing newer does */
   const sees = await (await fetch(B + '/api/objectives',
@@ -3863,10 +4321,11 @@ chk('  a changed row is not also counted as unchanged',
     kept403.push((await keepPost(planHalf[i][0], planHalf[i][1], KEEPS[0])).status);
   }
   const keepPlan = await db.query(
-    "SELECT target::float AS target FROM obj_plan WHERE row_id = 'ZZK-R01'");
+    "SELECT target::float AS target FROM obj_plan WHERE row_id = 'ZZK-R01' " +
+    'ORDER BY milestone_id');
   chk('THE PLAN ITSELF IS STILL THE ADMINS\' - adding, counting, the workbook',
       kept403.join() === '403,403,403,403,403,403' &&
-      keepPlan.length === 1 && keepPlan[0].target === 7,
+      keepPlan.length === 5 && keepPlan[0].target === 7,
       kept403.join() + ' ' + JSON.stringify(keepPlan));
   await wipeKeeps();
 
@@ -3927,6 +4386,25 @@ chk('  a changed row is not also counted as unchanged',
       planDiff.length === 0,
       planDiff.length ? planDiff.slice(0, 4).join(' | ')
                       : planWas.length + ' on record, none moved');
+
+  /*
+    AND SO IS EVERYTHING RECORDED AGAINST THEM. The uploads above move
+    months from one milestone to another, and they were made on the machine
+    that keeps the record. A month saved by somebody while this ran is
+    newer than it was, and is theirs.
+  */
+  const logNowBy = {};
+  (await planLog()).forEach(function (r) {
+    logNowBy[r.period + '|' + r.ref_id] = r; });
+  const logLost = planLogWas.filter(function (r) {
+    const now = logNowBy[r.period + '|' + r.ref_id];
+    return !now || (now.at === r.at && !equal(now, r));
+  });
+  chk('  AND SO IS EVERY MONTH RECORDED ON THEM',
+      logLost.length === 0,
+      logLost.length ? logLost.slice(0, 4).map(function (r) {
+        return r.period + ' ' + r.ref_id; }).join(' | ')
+                     : planLogWas.length + ' on record');
 
   console.log('');
   console.log('  ' + (total - bad) + ' passed, ' + bad + ' failed');

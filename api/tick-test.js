@@ -9,7 +9,10 @@
  *     terminal 1:   npm start
  *     terminal 2:   node tick-test.js
  *
- * It writes to obj_log for one objective and clears up after itself.
+ * IT TOUCHES NOTHING OF ANYBODY'S. It used to take a real objective and a
+ * real milestone and clear their log before each check, which on the machine
+ * that keeps the record is six months of somebody's work. It makes its own
+ * now, 'ZZT-...', and takes them away again at the end.
  *
  * WHY THE CONCURRENCY CASE IS HERE AT ALL
  *
@@ -36,6 +39,7 @@ const http = require('http');
 const { Client } = require('pg');
 const obj = require('./objectives');
 require('dotenv').config();
+const auth = require('./auth');
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -82,72 +86,52 @@ async function main() {
   });
   await db.connect();
 
-  /*
-    THE OBJECTIVE IS CHOSEN FOR ITS SLOT COUNT, not taken as the first row.
-
-    The first version took whichever came first and then ticked slots 0 to
-    4 regardless. On Rudra's real data that was OJT-005, which is MONTHLY -
-    one slot in a month. Slots 1 to 4 do not exist, the endpoint correctly
-    refused them with 400, and the test reported "TICKS LOST" five times
-    over. The code was right and the test was wrong, which is the worse way
-    round: it accuses working code.
-
-    A race needs more than one slot to race over, so a daily or weekly
-    objective is picked - whichever has the most squares this month.
-  */
-  const all = await db.query(
-    'SELECT objective_id, grp, frequency FROM obj_task WHERE NOT kpi ORDER BY objective_id');
-  if (!all.rows.length) {
-    console.log('\n  No objectives in the database - run import-objectives.js first.\n');
-    process.exit(1);
-  }
-
   // Somebody who may tick it: an ADMIN may tick any module.
   const admin = await db.query(
-    "SELECT employee_id FROM account WHERE role IN ('ADMIN','MASTER') LIMIT 1");
+    "SELECT employee_id, role FROM account WHERE role IN ('ADMIN','MASTER') " +
+    'LIMIT 1');
   if (!admin.rows.length) {
     console.log('\n  No admin account - run set-password.js <id> --admin first.\n');
     process.exit(1);
   }
+  const token = auth.signToken(admin.rows[0].employee_id, admin.rows[0].role);
 
-  console.log('');
-  console.log('  Signing in as ' + admin.rows[0].employee_id);
-
-  const pw = process.env.TICK_TEST_PASSWORD;
-  if (!pw) {
-    console.log('  Set TICK_TEST_PASSWORD to that account\'s password first:');
-    console.log('');
-    console.log('    PowerShell:  $env:TICK_TEST_PASSWORD="..."; node tick-test.js');
-    console.log('');
-    process.exit(1);
-  }
-
-  const login = await call('POST', '/api/login', null,
-    { employee_id: admin.rows[0].employee_id, password: pw });
-  if (!login.body.token) {
-    console.log('  Could not sign in: ' + (login.body.error || login.code));
-    process.exit(1);
-  }
-  const token = login.body.token;
+  /*
+    A DAILY ONE, for its slot count. A race needs more than one square to
+    race over, and a monthly objective has one - ticking slots 0 to 4 of
+    that is refused with 400, correctly, and read as "TICKS LOST" until the
+    test was put right.
+  */
+  const task = { objective_id: 'ZZT-001', grp: 'SD', frequency: 'Daily' };
+  const smart = ['ZZT-M1', 'ZZT-M2'];
+  const clean = function () {
+    return db.query("DELETE FROM obj_log WHERE ref_id LIKE 'ZZT-%'");
+  };
+  const sweep = async function () {
+    await clean();
+    await db.query("DELETE FROM obj_task WHERE objective_id LIKE 'ZZT-%'");
+    await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'ZZT-%'");
+  };
+  await sweep();
+  await db.query(
+    `INSERT INTO obj_task (objective_id, objective_name, grp, area, kpi,
+                           frequency, owner)
+     VALUES ($1, 'Zed tick test', $2, 'RMG', false, $3, '')`,
+    [task.objective_id, task.grp, task.frequency]);
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
+                           milestone, count_type, target, per, owner, auto_source)
+     VALUES ($1, 'ZZT-R', 'Zed tick test', 0, 'Zed tick objective.',
+             'Zed tick one', 'NUMBER', 2, 'MONTH', '', ''),
+            ($2, 'ZZT-R', 'Zed tick test', 0, 'Zed tick objective.',
+             'Zed tick two', 'NUMBER', 2, 'MONTH', '', '')`, smart);
 
   const period = (await call('GET', '/api/objectives', token)).body.period;
-
-  // Now the period is known, the slot count is too.
-  let task = all.rows[0];
-  let slots = obj.objSlotCount(period, task.frequency);
-  all.rows.forEach(function (r) {
-    const n = obj.objSlotCount(period, r.frequency);
-    if (n > slots) { slots = n; task = r; }
-  });
-
-  console.log('  Objective under test: ' + task.objective_id +
-              '  (' + task.grp + ', ' + task.frequency + ')  - ' +
+  const slots = obj.objSlotCount(period, task.frequency);
+  console.log('');
+  console.log('  Objective under test: ' + task.objective_id + '  - ' +
               slots + ' slot(s) in ' + period);
   console.log('');
-
-  const clean = function () {
-    return db.query('DELETE FROM obj_log WHERE ref_id = $1', [task.objective_id]);
-  };
 
   // ---- refusals ---------------------------------------------------------
   console.log('REFUSALS');
@@ -178,15 +162,33 @@ async function main() {
     { task_id: task.objective_id, period: period, slot: 9999, mark: 'Y' });
   check('a slot out of range is 400', r.code === 400, 'got ' + r.code);
 
-  // ---- one tick ---------------------------------------------------------
+  // ---- one square -------------------------------------------------------
+  /*
+    THE NOTE IS WHAT TICKS IT. A bare tick is refused - there is nothing
+    behind it to say anybody looked.
+  */
   console.log('');
-  console.log('ONE TICK');
+  console.log('ONE SQUARE');
   console.log('-----------------------------------------------------------');
   await clean();
 
+  const write = function (slot, said) {
+    return call('POST', '/api/objectives/note', token,
+      { kind: 'TASK', ref_id: task.objective_id, period: period, slot: slot,
+        note: said });
+  };
+
   r = await call('POST', '/api/objectives/tick-task', token,
     { task_id: task.objective_id, period: period, slot: 0, mark: 'Y' });
-  check('a permitted tick is accepted', r.code === 200 && r.body.ok === true,
+  const bare = (await db.query(
+    'SELECT count(*)::int AS n FROM obj_log WHERE ref_id = $1',
+    [task.objective_id])).rows[0].n;
+  check('a tick with no note behind it is refused, and leaves nothing',
+        r.code === 400 && /note/.test(r.body.error || '') && bare === 0,
+        'got ' + r.code + ', ' + bare + ' row(s)');
+
+  r = await write(0, 'looked at');
+  check('writing its note is accepted', r.code === 200 && r.body.ok === true,
         'got ' + r.code);
   check('the mark lands in slot 0', r.body.marks && r.body.marks.charAt(0) === 'Y',
         'marks=' + r.body.marks);
@@ -236,7 +238,7 @@ async function main() {
 
   // ---- the race ---------------------------------------------------------
   console.log('');
-  console.log('EVERY SLOT TICKED AT ONCE - THE RACE THAT LOSES MARKS');
+  console.log('EVERY SLOT WRITTEN AT ONCE - THE RACE THAT LOSES MARKS');
   console.log('-----------------------------------------------------------');
 
   // However many squares the month really holds, up to eight - enough to
@@ -257,148 +259,109 @@ async function main() {
       const fire = [];
       for (let s = 0; s < racers; s++) fire.push(s);
       await Promise.all(fire.map(function (s) {
-        return call('POST', '/api/objectives/tick-task', token,
-          { task_id: task.objective_id, period: period, slot: s, mark: 'Y' });
+        return write(s, 'seen ' + s);
       }));
 
       const got = (await db.query(
-        'SELECT marks, marked_at FROM obj_log WHERE ref_id = $1',
+        'SELECT marks, marked_at, notes FROM obj_log WHERE ref_id = $1',
         [task.objective_id])).rows;
 
       const marks = got.length ? got[0].marks.slice(0, racers) : '(no row)';
       const stamps = got.length ? Object.keys(got[0].marked_at).length : 0;
-      const ok = got.length === 1 && marks === want && stamps === racers;
+      const said = got.length ? fire.filter(function (s) {
+        return (got[0].notes[String(s)] || {}).t === 'seen ' + s; }).length : 0;
+      const ok = got.length === 1 && marks === want && stamps === racers &&
+                 said === racers;
       if (!ok) allRuns = false;
       console.log('    run ' + run + ': marks=' + marks + '  timestamps=' +
-                  stamps + '/' + racers + '  rows=' + got.length +
-                  (ok ? '' : '   <- TICKS LOST'));
+                  stamps + '/' + racers + '  notes=' + said + '/' + racers +
+                  '  rows=' + got.length + (ok ? '' : '   <- MARKS LOST'));
     }
-    check('five runs of ' + racers + ' concurrent ticks, none lost', allRuns);
+    check('five runs of ' + racers + ' at once, no mark and no note lost',
+          allRuns);
   }
 
-  // ---- the three milestone / note endpoints -----------------------------
+  // ---- the note on a SMART objective -------------------------------------
+  /*
+    ONE ENTRY A MONTH, however many milestones are under it, and what marks
+    the month is its note. Who may write one, what it refuses and what the
+    page makes of it are in objective-test.js and portal-ui-test.js; this is
+    what happens to the note itself, and what happens when everybody saves
+    the same one at the same moment - because it belongs to everybody.
+  */
   console.log('');
-  console.log('MILESTONES AND NOTES');
+  console.log('THE NOTE ON A SMART OBJECTIVE');
   console.log('-----------------------------------------------------------');
-
-  const auto = (await db.query(
-    'SELECT milestone_id FROM obj_plan WHERE auto_source IS NOT NULL LIMIT 1')).rows[0];
-  const man = (await db.query(
-    "SELECT milestone_id, count_type FROM obj_plan WHERE auto_source IS NULL ORDER BY milestone_id LIMIT 1")).rows[0];
-
-  if (!man) {
-    console.log('    no hand-recorded milestone to test with. Skipped.');
-  } else {
-    const mid = man.milestone_id;
-    const wipe = function () {
-      return db.query('DELETE FROM obj_log WHERE ref_id = $1', [mid]);
-    };
-    await wipe();
-
-    if (auto) {
-      r = await call('POST', '/api/objectives/tick-milestone', token,
-        { milestone_id: auto.milestone_id, period: period, mark: 'Y' });
-      check('a counted milestone cannot be ticked', r.code === 400,
-            'got ' + r.code);
-    }
-
-    /*
-      RECORDING REFUSES ONLY UNIQUE_ROLES, which is narrower than ticking's
-      rule - the other counted sources still let a typed figure stand in
-      when the source cannot be read. So this looks for that one
-      specifically rather than any auto milestone.
-
-      The first version asked for `r.code === 400 || r.code === 200`,
-      which passes whether the endpoint refuses or accepts. An assertion
-      that accepts both answers is not asking a question.
-    */
-    const uniq = (await db.query(
-      "SELECT milestone_id FROM obj_plan WHERE auto_source = 'UNIQUE_ROLES' LIMIT 1")).rows[0];
-    if (uniq) {
-      r = await call('POST', '/api/objectives/record-milestone', token,
-        { milestone_id: uniq.milestone_id, period: period, value: 5 });
-      check('UNIQUE_ROLES cannot be recorded by hand', r.code === 400,
-            'got ' + r.code);
-    } else {
-      console.log('    no UNIQUE_ROLES milestone in this plan - that check skipped.');
-    }
-
-    r = await call('POST', '/api/objectives/tick-milestone', token,
-      { milestone_id: mid, period: period, mark: 'Y' });
-    check('a planner may mark a milestone', r.code === 200 && r.body.marks === 'Y',
-          'got ' + r.code + ' marks=' + r.body.marks);
-
-    r = await call('POST', '/api/objectives/record-milestone', token,
-      { milestone_id: mid, period: period, value: -1 });
-    check('a negative figure is refused', r.code === 400, 'got ' + r.code);
-
-    if (man.count_type === 'PERCENT') {
-      r = await call('POST', '/api/objectives/record-milestone', token,
-        { milestone_id: mid, period: period, value: 101 });
-      check('over 100 on a PERCENT is refused', r.code === 400, 'got ' + r.code);
-    }
-
-    /*
-      THE BUG THAT MADE A SQUARE IMPOSSIBLE TO TAKE BACK.
-
-      Recording a figure used to set the mark as well. Press the square to
-      clear November, save the figure for any reason, and November was
-      marked again - which is what "I unclick it and it does not save"
-      looks like from the outside. The figure and the mark are two claims
-      and they are allowed to disagree.
-    */
-    await call('POST', '/api/objectives/tick-milestone', token,
-      { milestone_id: mid, period: period, mark: '.' });
-    await call('POST', '/api/objectives/record-milestone', token,
-      { milestone_id: mid, period: period, value: 7 });
-    const after = (await db.query(
-      'SELECT marks, value FROM obj_log WHERE ref_id = $1', [mid])).rows[0];
-    check('saving a figure does NOT re-mark a cleared square',
-          after && after.marks !== 'Y', 'marks=' + (after && after.marks));
-    check('and the figure was saved', after && Number(after.value) === 7,
-          'value=' + (after && after.value));
-
-    // ---- notes ----
-    await wipe();
-    r = await call('POST', '/api/objectives/note', token,
-      { kind: 'PLAN', ref_id: mid, period: period, slot: 0, note: 'version one' });
-    check('a note saves', r.code === 200 && r.body.note &&
-          r.body.note.t === 'version one', 'got ' + r.code);
-
-    const firstMade = r.body.note.made;
-    r = await call('POST', '/api/objectives/note', token,
-      { kind: 'PLAN', ref_id: mid, period: period, slot: 0, note: 'version two' });
-    check('editing keeps when it was FIRST written',
-          r.body.note && r.body.note.made === firstMade,
-          'made=' + (r.body.note && r.body.note.made) + ' was ' + firstMade);
-    check('and counts the versions', r.body.note && r.body.note.n === 2,
-          'n=' + (r.body.note && r.body.note.n));
-
-    const h = (await db.query(
-      'SELECT history FROM obj_log WHERE ref_id = $1', [mid])).rows[0];
-    check('the timeline keeps what the note said before',
-          h && h.history[0] && h.history[0].noteWas === 'version one',
-          'noteWas=' + (h && h.history[0] && h.history[0].noteWas));
-
-    r = await call('POST', '/api/objectives/note', token,
-      { kind: 'PLAN', ref_id: mid, period: period, slot: 0, note: '   ' });
-    check('an empty note deletes it', r.body.note === null,
-          JSON.stringify(r.body.note));
-
-    r = await call('POST', '/api/objectives/note', token,
-      { kind: 'PLAN', ref_id: mid, period: period, slot: 0,
-        note: 'x'.repeat(1001) });
-    check('a note over 1000 characters is refused', r.code === 400,
-          'got ' + r.code);
-
-    r = await call('POST', '/api/objectives/note', token,
-      { kind: 'BANANA', ref_id: mid, period: period, slot: 0, note: 'x' });
-    check('an unknown kind is refused', r.code === 400, 'got ' + r.code);
-
-    await wipe();
-  }
-
   await clean();
+
+  const note = function (body) {
+    return call('POST', '/api/objectives/note', token,
+      Object.assign({ kind: 'PLAN', ref_id: smart[0], period: period,
+                      slot: 0 }, body));
+  };
+  const kept = async function () {
+    return (await db.query(
+      'SELECT ref_id, marks, history FROM obj_log WHERE ref_id = ANY($1)',
+      [smart])).rows;
+  };
+
+  r = await note({ note: 'version one' });
+  check('a note saves, and marks the month', r.code === 200 && r.body.note &&
+        r.body.note.t === 'version one' && (await kept())[0].marks === 'Y',
+        'got ' + r.code);
+
+  const firstMade = r.body.note.made;
+  r = await note({ note: 'version two' });
+  check('editing keeps when it was FIRST written',
+        r.body.note && r.body.note.made === firstMade,
+        'made=' + (r.body.note && r.body.note.made) + ' was ' + firstMade);
+  check('and counts the versions', r.body.note && r.body.note.n === 2,
+        'n=' + (r.body.note && r.body.note.n));
+
+  const h = (await kept())[0];
+  check('the timeline keeps what the note said before',
+        h && h.history[0] && h.history[0].noteWas === 'version one',
+        'noteWas=' + (h && h.history[0] && h.history[0].noteWas));
+
+  r = await note({ note: '   ' });
+  check('an empty note deletes it, and the mark with it',
+        r.body.note === null && (await kept())[0].marks !== 'Y',
+        JSON.stringify(r.body.note));
+
+  r = await note({ note: 'x'.repeat(1001) });
+  check('a note over 1000 characters is refused', r.code === 400,
+        'got ' + r.code);
+
+  r = await note({ kind: 'BANANA', note: 'x' });
+  check('an unknown kind is refused', r.code === 400, 'got ' + r.code);
+
+  /*
+    EIGHT PEOPLE, ONE MONTH, ONE MOMENT, and half of them asking for it by
+    the other milestone. One note is saved. The other seven are told whose,
+    and none of them is thrown away in silence.
+  */
+  let oneEach = true;
+  for (let run = 1; run <= 5; run++) {
+    await clean();
+    const said = await Promise.all([0, 1, 2, 3, 4, 5, 6, 7].map(function (i) {
+      return note({ ref_id: smart[i % 2], note: 'from ' + i, seen: 0 });
+    }));
+    const saved = said.filter(function (x) { return x.code === 200; });
+    const told = said.filter(function (x) {
+      return x.code === 409 && x.body.note &&
+             x.body.note.t === (saved[0] && saved[0].body.note.t); });
+    const rows = await kept();
+    const ok = saved.length === 1 && told.length === 7 && rows.length === 1 &&
+               rows[0].ref_id === smart[0];
+    if (!ok) oneEach = false;
+    console.log('    run ' + run + ': saved=' + saved.length + '  told=' +
+                told.length + '  rows=' + rows.length +
+                (ok ? '' : '   <- A NOTE WAS LOST'));
+  }
+  check('five runs of 8 people saving one month, one note kept and 7 told',
+        oneEach);
+
+  await sweep();
   await db.end();
 
   console.log('');
