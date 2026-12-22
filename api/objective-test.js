@@ -2974,6 +2974,264 @@ chk('  a changed row is not also counted as unchanged',
 
   // =========================================================================
   console.log('');
+  console.log('  One objective, however many milestones it has');
+  // =========================================================================
+  /*
+    THE SHEET COUNTS OBJECTIVES AND THE TABLE HOLDS MILESTONES. Two lines
+    of v3.4 have one objective with three milestones under it, and they
+    were six cards on the screen: 17 for a sheet of 13. The grouping is
+    read off the Objective cell every milestone carries, so what is tested
+    here is the reading, then the counting, then that the page is sent it.
+  */
+  const grp = require('./objective-group');
+  const inCell = function (t) { return grp.objectivesIn(t); };
+
+  chk('A CELL WITH FOUR NUMBERED OBJECTIVES IN IT HOLDS FOUR',
+      JSON.stringify(inCell('1. Zed keep it stable. 2. Zed find gaps. ' +
+                            '3. Zed watch the close 4. Zed review it.')) ===
+      JSON.stringify(['Zed keep it stable.', 'Zed find gaps.',
+                      'Zed watch the close', 'Zed review it.']),
+      JSON.stringify(inCell('1. Zed keep it stable. 2. Zed find gaps. ' +
+                            '3. Zed watch the close 4. Zed review it.')));
+  /*
+    THE ONE THAT MATTERS. The objectives of a category are numbered down
+    its lines, so the fourth line opens with a 4 and holds one. A reader
+    that took any number for the start of another would call this two.
+  */
+  chk('ONE THAT OPENS WITH A 4 IS ONE, AND IS SAID WITHOUT ITS NUMBER',
+      JSON.stringify(inCell('4. Zed promote culture, ethics and values.')) ===
+      JSON.stringify(['Zed promote culture, ethics and values.']),
+      JSON.stringify(inCell('4. Zed promote culture, ethics and values.')));
+  chk('  and so is one with no number at all',
+      JSON.stringify(inCell("The 'Zed-to-Market' strategy.")) ===
+      JSON.stringify(["The 'Zed-to-Market' strategy."]));
+  /* "by day 5. Then" is a number, a stop and a word - and it is not a 2 */
+  const figures = '1. Zed hold 99.5% from October 2026 to March 2027, up ' +
+                  'from 2.5 in 2025, closing by day 5. Then take it from ' +
+                  'Phase 1 to Phase 2.';
+  chk('  A FIGURE IN THE WORDS IS NOT THE START OF ANOTHER',
+      inCell(figures).length === 1 && /to Phase 2\.$/.test(inCell(figures)[0]),
+      JSON.stringify(inCell(figures)));
+  chk('  and an empty cell holds none',
+      inCell('').length === 0 && inCell(null).length === 0 &&
+      inCell('  ').length === 0);
+
+  /* ---- the shape of v3.4, in miniature and in invented words ---- */
+  const line = function (cat, said, ids) {
+    return ids.map(function (id) {
+      return { id: id, category: cat, objective: said };
+    });
+  };
+  const FOUR = '1. Zed a. 2. Zed b. 3. Zed c. 4. Zed d.';
+  const shape = [].concat(
+    line('Zed Operation', FOUR, ['Z-01', 'Z-02', 'Z-03', 'Z-04']),
+    line('Zed Development', 'Zed deliver on time.', ['Z-05']),
+    line('Zed People', '1. Zed share what is known.', ['Z-06']),
+    line('Zed People', '2. Zed write it down.', ['Z-07']),
+    line('Zed People', '3. Zed keep the team engaged.', ['Z-08']),
+    line('Zed People', '4. Zed promote culture.', ['Z-09', 'Z-10', 'Z-11']),
+    line('Zed Commercial', "The 'Zed' strategy.", ['Z-12', 'Z-13', 'Z-14']),
+    line('Zed Leadership', '1. Zed comply. 2. Zed plan.', ['Z-15', 'Z-16']),
+    line('Zed Cross-Functional', '1. Zed meet monthly.', ['Z-17']));
+  const thirteen = grp.objectivesOf(shape);
+  chk('SEVENTEEN MILESTONES ARE THIRTEEN OBJECTIVES',
+      shape.length === 17 && thirteen.length === 13,
+      shape.length + ' milestones, ' + thirteen.length + ' objectives');
+  chk('  the two with three milestones are one objective each',
+      JSON.stringify(thirteen.filter(function (o) {
+        return o.milestones.length > 1;
+      }).map(function (o) {
+        return [o.title, o.milestones.map(function (m) { return m.id; })];
+      })) === JSON.stringify([
+        ['Zed promote culture.', ['Z-09', 'Z-10', 'Z-11']],
+        ["The 'Zed' strategy.", ['Z-12', 'Z-13', 'Z-14']]]),
+      JSON.stringify(thirteen.filter(function (o) {
+        return o.milestones.length > 1; }).map(function (o) {
+          return o.milestones.length; })));
+  chk('  AND NOT ONE MILESTONE IS LOST OR SAID TWICE',
+      JSON.stringify([].concat.apply([], thirteen.map(function (o) {
+        return o.milestones.map(function (m) { return m.id; });
+      })).sort()) === JSON.stringify(shape.map(function (m) { return m.id; })));
+
+  /* what must and must not be taken for the same line of the sheet */
+  const apart = function (list) { return grp.objectivesOf(list).length; };
+  chk('A CURLED QUOTE OR A LOST FULL STOP DOES NOT SPLIT AN OBJECTIVE',
+      apart([
+        { id: 'A', category: 'Zed C', objective: "The 'Zed' strategy." },
+        { id: 'B', category: 'Zed C',
+          objective: 'The \u2018Zed\u2019 strategy' }]) === 1);
+  chk('  the same words under another category are another objective',
+      apart([{ id: 'A', category: 'Zed C', objective: 'Zed same.' },
+             { id: 'B', category: 'Zed D', objective: 'Zed same.' }]) === 2);
+  chk('  AND THOSE WITH NOTHING IN THE OBJECTIVE CELL HAVE NOTHING IN COMMON',
+      apart(['', null, '-', '-', ' . '].map(function (said, i) {
+        return { id: 'Z' + i, category: 'Zed C', objective: said };
+      })) === 5);
+  chk('  its milestones come in the order they were numbered in',
+      grp.objectivesOf(line('Zed C', 'Zed one.', ['OBJ-10', 'OBJ-9', 'OBJ-11']))
+        [0].milestones.map(function (m) { return m.id; }).join(' ') ===
+      'OBJ-9 OBJ-10 OBJ-11');
+
+  /* ---- one square for the objective, out of its milestones' ---- */
+  const joined = [
+    [['done'], 'done'], [['late'], 'late'], [['missed'], 'missed'],
+    [['pending'], 'pending'], [['part'], 'part'],
+    [['done', 'done', 'done'], 'done'],
+    [['done', 'late', 'done'], 'late'],
+    [['done', 'done', 'pending'], 'part'],
+    [['done', 'missed', 'missed'], 'part'],
+    [['missed', 'pending', 'pending'], 'missed'],
+    [['pending', 'pending', 'pending'], 'pending'], [[], 'pending']];
+  const wrong = joined.filter(function (c) {
+    return grp.monthState(c[0]) !== c[1]; });
+  chk('AN OBJECTIVE IS DONE WHEN ALL OF IT IS, and one with a single ' +
+      'milestone counts as it always did',
+      wrong.length === 0,
+      wrong.map(function (c) {
+        return c[0].join('+') + ' came out ' + grp.monthState(c[0]);
+      }).join(' | '));
+
+  /*
+    WITH NOTHING TO GROUP IT IS THE PORT'S OWN FIGURE. objProgressAll is
+    proved identical to the system this came from, and the figure on the
+    screen is no longer that one but this - so this has to be the same sum
+    wherever the two can be compared.
+  */
+  const WHEN = ['2026-10', '2026-11', '2026-12'];
+  const NOW = new Date(2026, 11, 15, 12, 0, 0);
+  const inOct = new Date(2026, 9, 20, 12, 0, 0).getTime();
+  const inNov = new Date(2026, 10, 20, 12, 0, 0).getTime();
+  const plainOnes = ['Z-A', 'Z-B', 'Z-C'].map(function (id) {
+    return { id: id, countType: 'NUMBER', target: 1, per: 'MONTH', auto: '' };
+  });
+  const byKey = {};
+  const put = function (period, id, at) {
+    byKey[obj.objLogKey(period, obj.OBJ_KIND_PLAN, id)] =
+      { marks: 'Y', markedAt: { 0: at }, value: null };
+  };
+  put('2026-10', 'Z-A', inOct);          // in its own month
+  put('2026-10', 'Z-B', inNov);          // a month late
+  put('2026-12', 'Z-A', NOW.getTime());
+  const plainMonths = plainOnes.map(function (m) {
+    return { id: m.id, category: 'Zed', objective: 'Zed ' + m.id,
+             months: WHEN.map(function (p) {
+               return { period: p, state: obj.objPlanMonthState(m,
+                 byKey[obj.objLogKey(p, obj.OBJ_KIND_PLAN, m.id)] || null,
+                 p, NOW, false).state };
+             }) };
+  });
+  const ported = obj.objProgressAll({ rows: [{ milestones: plainOnes }] }, [],
+    { byKey: byKey }, WHEN, '2026-12', NOW, {}).plan;
+  const grouped = grp.progressOf(grp.objectivesOf(plainMonths), '2026-12', WHEN);
+  chk('WHERE EVERY OBJECTIVE HAS ONE MILESTONE THE FIGURES ARE THE PORT\'S',
+      JSON.stringify(grouped) === JSON.stringify(ported) &&
+      ported.month.ticked === 1 && ported.overall.onTimeN === 2 &&
+      ported.overall.lateN === 1,
+      JSON.stringify(grouped) + ' / ' + JSON.stringify(ported));
+
+  chk('THE PREVIEW SAYS HOW MANY OBJECTIVES THE SHEET HOLDS',
+      lookBare.smart.objectives === 3 && lookBare.smart.read === 5,
+      lookBare.smart.objectives + ' objectives, ' + lookBare.smart.read +
+      ' milestones');
+
+  /*
+    ---- and through the door the page uses ----
+
+    Three milestones of one objective, on TWO row ids, because that is
+    what an upload leaves behind: a milestone it recognises keeps the row
+    it was first given, and one it does not recognise gets a new one.
+  */
+  const planBefore = await screen(BK[0], 'MASTER');
+  const ZG = ['ZZG-1', 'ZZG-2', 'ZZG-3'];
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
+                           milestone, expected_outcome, count_type, target,
+                           per, owner, auto_source)
+     VALUES
+       ('ZZG-1', 'ZZG-RA', 'Zed grp', 10, '4. Zed grp, all of it.',
+        '1. Zed grp sessions held', '', 'NUMBER', 2, 'PERIOD', '', ''),
+       ('ZZG-2', 'ZZG-RB', 'Zed grp', 10, '4. Zed grp, all of it.',
+        '2. Zed grp taking part', '', 'PERCENT', 100, 'MONTH', '', ''),
+       ('ZZG-3', 'ZZG-RA', 'Zed grp', 10, '4. Zed grp, all of it.',
+        '3. Zed grp policy kept', '', 'DONE', 1, 'PERIOD', '', '')`);
+  const markNov = function (id, value) {
+    return db.query(
+      `INSERT INTO obj_log (period, kind, ref_id, marks, marked_at, value,
+                            by_id)
+       VALUES ($1, 'PLAN', $2, 'Y', $3, $4, $5)`,
+      [PERIOD, id, JSON.stringify({ 0: inNov }), value, BK[0]]);
+  };
+
+  const planAfter = await screen(BK[0], 'MASTER');
+  const mine3 = planAfter.plan.objectives.filter(function (o) {
+    return o.milestones.indexOf('ZZG-1') !== -1; });
+  chk('THREE MILESTONES UNDER ONE OBJECTIVE ARRIVE AS ONE OBJECTIVE',
+      mine3.length === 1 && mine3[0].title === 'Zed grp, all of it.' &&
+      mine3[0].milestones.join(' ') === ZG.join(' '),
+      JSON.stringify(mine3));
+  chk('  so the plan is one objective bigger and three milestones',
+      planAfter.plan.count === planBefore.plan.count + 1 &&
+      planAfter.plan.milestones === planBefore.plan.milestones + 3,
+      planBefore.plan.count + ' to ' + planAfter.plan.count + ', ' +
+      planBefore.plan.milestones + ' to ' + planAfter.plan.milestones);
+
+  const sentIds = [].concat.apply([], planAfter.plan.rows.map(function (r) {
+    return r.milestones.map(function (m) { return m.id; }); })).sort();
+  const groupedIds = [].concat.apply([], planAfter.plan.objectives
+    .map(function (o) { return o.milestones; })).sort();
+  chk('  EVERY MILESTONE IN THE REPLY IS IN EXACTLY ONE OBJECTIVE',
+      JSON.stringify(sentIds) === JSON.stringify(groupedIds),
+      sentIds.length + ' and ' + groupedIds.length);
+  chk('  and the badge, the tile and the total are one number',
+      planAfter.plan.objectives.length === planAfter.plan.count &&
+      planAfter.progress.plan.base === planAfter.plan.count &&
+      planAfter.counts.smart === planAfter.plan.count &&
+      planAfter.counts.milestones === planAfter.plan.milestones,
+      JSON.stringify([planAfter.plan.objectives.length, planAfter.plan.count,
+                      planAfter.progress.plan.base, planAfter.counts]));
+
+  const doneNow = function (page) { return page.progress.plan.month.onTimeN; };
+  await markNov('ZZG-1', 1);
+  await markNov('ZZG-2', 100);
+  const planTwo = await screen(BK[0], 'MASTER');
+  await markNov('ZZG-3', null);
+  const planAll3 = await screen(BK[0], 'MASTER');
+  chk('TWO OF THE THREE MARKED IS NOT YET AN OBJECTIVE DONE',
+      doneNow(planTwo) === doneNow(planAfter),
+      doneNow(planAfter) + ' then ' + doneNow(planTwo));
+  chk('  AND THE THIRD MAKES IT ONE, not three',
+      doneNow(planAll3) === doneNow(planTwo) + 1,
+      doneNow(planTwo) + ' then ' + doneNow(planAll3));
+
+  /*
+    WHAT WAS TYPED FOR THE MONTH, BESIDE THE TOTAL SO FAR. The box on the
+    page opened on the total, and saving it recorded October and November
+    a second time as November's own.
+  */
+  await db.query(
+    `INSERT INTO obj_log (period, kind, ref_id, marks, value, by_id)
+     VALUES ('2026-10', 'PLAN', 'ZZG-1', 'Y', 3, $1)`, [BK[0]]);
+  const planSum = await screen(BK[0], 'MASTER');
+  const g1 = [].concat.apply([], planSum.plan.rows.map(function (r) {
+    return r.milestones; })).filter(function (m) { return m.id === 'ZZG-1'; })[0];
+  chk('A FIGURE ADDED UP OVER THE PERIOD IS SENT WITH THIS MONTH\'S OWN',
+      g1.value === 4 && g1.own === 1,
+      'the total ' + g1.value + ', the month\'s own ' + g1.own);
+  const g3 = [].concat.apply([], planSum.plan.rows.map(function (r) {
+    return r.milestones; })).filter(function (m) { return m.id === 'ZZG-3'; })[0];
+  chk('  and a month with no figure typed says so', g3.own === null,
+      JSON.stringify(g3.own));
+
+  const zgGone = await wipePlan();
+  chk('  and these three are gone again, with what was marked on them',
+      ZG.every(function (id) { return zgGone.indexOf(id) !== -1; }) &&
+      (await db.query("SELECT count(*)::int AS n FROM obj_log " +
+                      "WHERE ref_id LIKE 'ZZG-%'"))[0].n === 0,
+      zgGone.join(' '));
+
+
+  // =========================================================================
+  console.log('');
   console.log('  Everybody\'s unique roles, in one table');
   // =========================================================================
   /*

@@ -30,6 +30,7 @@
 const db = require('./db');
 const book = require('./objective-book');
 const roles = require('./objective-roles');
+const group = require('./objective-group');
 
 
 /*
@@ -259,6 +260,11 @@ async function smartLook(smartText, trackText) {
   return {
     ok: true,
     read: parsed.rows.length,
+    /* how many objectives those milestones make, counted the way the
+       screen counts them, so the preview and the tab say one number */
+    objectives: group.objectivesOf(parsed.rows.map(function (r) {
+      return { id: r.key, category: r.category, objective: r.objective };
+    })).length,
     problems: parsed.problems,
     counts: { added: diff.added.length, changed: diff.changed.length,
               removed: diff.removed.length, same: diff.same },

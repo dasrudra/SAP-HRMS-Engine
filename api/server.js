@@ -76,6 +76,7 @@ async function requireAuth(req, res, next) {
 
 const obj = require('./objectives');
 const objRead = require('./objectives-read');
+const objGroup = require('./objective-group');
 const objBook = require('./objective-adopt');
 const objWrite = require('./objectives-write');
 const objAll = require('./objective-everyone');
@@ -1239,6 +1240,14 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
             trackedBy: m.trackedBy || '',
             source: m.source || '',
             value: s.value, fraction: s.fraction,
+            /*
+              WHAT WAS TYPED FOR THIS MONTH, which is not always `value`.
+              A milestone counted over the whole period adds its months
+              up, so in December `value` is October, November and December
+              together - and a box asking "how many this month?" that
+              opened on that total saved it again as December's own.
+            */
+            own: entry && entry.value !== undefined ? entry.value : null,
             // Whether a figure has been typed for the month on screen,
             // which is a different question from whether it was marked.
             recorded: Boolean(entry && entry.value !== null &&
@@ -1266,6 +1275,27 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         })
       };
     });
+
+    /*
+      ---- and the OBJECTIVES those milestones belong to ----
+
+      The workbook lists objectives and this table lists milestones, and
+      two lines of the sheet have one objective with three milestones
+      under it. The page draws a card per objective and counts objectives,
+      so both are worked out here - see objective-group.js.
+
+      progress.plan IS REPLACED, AND NOT IN objProgressAll. That function
+      is a port that is proved identical to Objective.gs, and it counts
+      milestones. Everything else in this reply still does: the scoring,
+      the rows, the log and every square are per milestone as they were.
+    */
+    const objectives = objGroup.objectivesOf(
+      planRows.reduce(function (all, row) {
+        return all.concat(row.milestones);
+      }, []));
+    progress.plan = objGroup.progressOf(objectives, want,
+      periods.filter(function (p) { return p <= obj.objPeriodOf(now); }));
+    if (progressAll) progressAll.plan = progress.plan;
 
     /*
       ---- the ninety, with this month's marks on each ----
@@ -1330,7 +1360,7 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       /*
         THE TWO SUMMARY CARDS.
 
-        plan  = the 29 SMART milestones
+        plan  = the SMART objectives, one square a month each
         tasks = the 86 EAS objectives, KPIs excluded
 
         Each carries `month` and `overall`, and each of those is an
@@ -1351,7 +1381,8 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       // UNIQUE_ROLES milestone is scored from.
       unique: (autoAll[want] || {}).UNIQUE_ROLES || null,
       counts: {
-        milestones: progress.plan.base,
+        smart: objectives.length,
+        milestones: planCount,
         /* the same list the grid draws, not all ninety */
         objectives: visible.length,
         eas: progress.tasks.base,
@@ -1405,8 +1436,21 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       days: { count: obj.objDaysInMonth(want),
               work: obj.objWorkingDays(want) },
 
+      /*
+        `count` is OBJECTIVES, the way the sheet counts them, and it is
+        the badge on the tab. `objectives` says which milestones make up
+        each one, by id, in the order to draw them; the milestones
+        themselves are in `rows`.
+      */
       plan: { rows: planRows, weight: planWeight,
-              filled: plan.rows.length > 0, count: planCount },
+              filled: plan.rows.length > 0,
+              count: objectives.length, milestones: planCount,
+              objectives: objectives.map(function (o) {
+                return { id: o.id, title: o.title,
+                         milestones: o.milestones.map(function (m) {
+                           return m.id;
+                         }) };
+              }) },
       /*
         `count` is WHAT THIS READER IS SHOWN, not how many exist. It
         sends the tab its badge, and a badge reading 96 over a grid of

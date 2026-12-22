@@ -4045,6 +4045,68 @@
   .obj-card-s .is-bad { color: #b42318; font-weight: 600; }
   .obj-card-s .is-auto { color: #027a48; font-weight: 600; }
 
+  /*
+    ---------------- the milestones of an objective ----------------
+
+    One objective on the left of the sheet and three milestones on the
+    right of it, which on a card is a title with three lines under it. The
+    number is the milestone's place in the sheet and its colour is what
+    became of it this month - the same green, amber and red as the squares
+    inside, so the card says which of the three is behind without opening.
+  */
+  .obj-ms-list {
+    list-style: none; margin: 11px 0 0; padding: 0; display: grid; gap: 7px;
+  }
+  .obj-ms-list li {
+    display: grid; grid-template-columns: 21px minmax(0, 1fr); gap: 10px;
+    align-items: center; font-size: 13px; line-height: 1.4;
+    color: var(--ob-mid);
+  }
+  .obj-ms-list li > span:last-child {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .obj-ms-list + .obj-card-s { margin-top: 11px; }
+  .obj-ms-n {
+    width: 21px; height: 21px; border-radius: 7px; flex: none;
+    display: grid; place-items: center;
+    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+    background: #f2f4f7; color: #475467;
+  }
+  .obj-ms-n.is-y { background: #d1fadf; color: #05603a; }
+  .obj-ms-n.is-l { background: #fef0c7; color: #93370d; }
+  .obj-ms-n.is-n { background: #fee4e2; color: #912018; }
+
+  /* the same three, opened: a panel each inside the one card */
+  .obj-card.is-open.is-group { gap: 16px; }
+  .obj-ms-all {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
+  }
+  .obj-ms {
+    border: 1px solid var(--ob-line); border-radius: 14px;
+    padding: 16px 18px 18px; background: #fcfcfd;
+  }
+  .obj-ms-h {
+    display: grid; grid-template-columns: 26px minmax(0, 1fr) auto;
+    gap: 12px; align-items: start;
+  }
+  .obj-ms-h .obj-ms-n {
+    width: 26px; height: 26px; border-radius: 8px; font-size: 12.6px;
+  }
+  .obj-ms-t {
+    font-size: 13.8px; font-weight: 600; line-height: 1.45;
+    color: var(--ob-ink); padding-top: 3px;
+  }
+  .obj-ms-p {
+    font-size: 19px; font-weight: 400; letter-spacing: -.5px;
+    color: var(--ob-ink); line-height: 26px;
+  }
+  .obj-ms .obj-up-body { margin-top: 15px; padding-top: 15px;
+                         border-top-color: var(--ob-line); }
+  .obj-ms-foot {
+    display: flex; align-items: center; gap: 11px; flex-wrap: wrap;
+  }
+  .obj-up-who .is-saved { color: #027a48; font-weight: 650; }
+
   /* ---------------- progress ---------------- */
   .obj-prog-top {
     display: flex; justify-content: space-between; align-items: baseline;
@@ -4093,6 +4155,18 @@
   .obj-pips i.is-now:not(.is-y):not(.is-l):not(.is-n) {
     background: var(--ob-line-2);
   }
+  /*
+    An objective with several milestones: the pip is cut into them, and
+    the rounding belongs to the whole of it rather than to each piece.
+  */
+  .obj-pips i.is-split, .obj-pips i.is-split.is-now {
+    display: flex; gap: 1px; background: var(--ob-paper); overflow: hidden;
+  }
+  .obj-pips i.is-split b { flex: 1; background: var(--ob-line); }
+  .obj-pips i.is-split.is-now b { background: var(--ob-line-2); }
+  .obj-pips i.is-split b.is-y { background: var(--ob-green-2); }
+  .obj-pips i.is-split b.is-l { background: var(--ob-amber-2); }
+  .obj-pips i.is-split b.is-n { background: var(--ob-red-2); }
   .obj-pipl { display: flex; gap: 4px; margin-top: 5px; }
   .obj-pipl span {
     flex: 1; font-size: 9.4px; color: var(--ob-faint); text-align: center;
@@ -4572,7 +4646,17 @@
     .obj-band-in, .obj-body { padding-left: 18px; padding-right: 18px; }
     .obj-band-acts { margin-left: 0; width: 100%; }
     .obj-card { grid-template-columns: 1fr; gap: 14px; }
+    /* Out of the second column with it, or the rule above keeps that
+       column open and the words are left with half of the phone. */
+    .obj-card > .obj-acts { grid-column: 1; }
     .obj-up-body { grid-template-columns: 1fr; gap: 18px; }
+    /* room for the words: on a phone one line of a milestone is half of it */
+    .obj-ms-list li { align-items: start; }
+    .obj-ms-list li > span:last-child { white-space: normal; }
+    .obj-ms { padding: 14px 14px 16px; }
+    .obj-ms .obj-days.is-months {
+      grid-template-columns: repeat(6, minmax(0, 46px));
+    }
     .obj-stats { grid-template-columns: 1fr; gap: 12px; }
     .obj-two { grid-template-columns: 1fr; }
     .obj-filters { margin-left: 0; width: 100%; }
