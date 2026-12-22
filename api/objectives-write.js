@@ -25,16 +25,19 @@ const HISTORY_KEPT = 20;          // Config.gs OBJECTIVE.HISTORY_KEPT
  * / , & + ; and the word "and" is what Objective.gs does, and the list it
  * produces is matched against the objective's Group.
  *
- * `all` is admin and above: an admin may tick for any module. `planner` is
- * a section head or the department head - that is what Head means on the
- * organogram, and there is no second list to keep.
+ * `all` is admin and above: an admin may tick for any module.
+ *
+ * NOTHING HERE IS ABOUT THE SMART OBJECTIVES. They belong to everybody, so
+ * any login may mark one, record a figure or write a note on it, and the
+ * routes ask only that somebody is signed in. Objective.gs kept that for
+ * section heads and called it `planner`.
  */
 async function objWhoAmI(employeeId, role) {
   const id = String(employeeId || '');
   const admin = ROLE_RANK[String(role || '').toUpperCase()] >= ROLE_RANK.ADMIN;
 
   const me = { id: id, name: id, admin: admin,
-               groups: [], all: admin, planner: admin, reason: '',
+               groups: [], all: admin, reason: '',
                /*
                  owns     - the objectives this person is named on
                  assigned - the objectives ANYBODY is named on
@@ -47,7 +50,7 @@ async function objWhoAmI(employeeId, role) {
   me.assigned = await roles.assignedObjectives();
 
   const rows = await db.query(
-    'SELECT full_name, module, is_head FROM team WHERE employee_id = $1', [id]);
+    'SELECT full_name, module FROM team WHERE employee_id = $1', [id]);
 
   if (!rows.length) {
     me.reason = 'Your employee ID is not in the team directory, so there is ' +
@@ -57,7 +60,6 @@ async function objWhoAmI(employeeId, role) {
 
   const found = rows[0];
   me.name = found.full_name || id;
-  if (found.is_head) me.planner = true;
 
   const modules = String(found.module || '')
     .split(/[\/,&+;]| and /i)

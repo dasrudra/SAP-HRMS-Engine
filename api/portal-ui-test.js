@@ -5225,10 +5225,89 @@ async function main() {
         JSON.stringify(asViewer));
 
   /*
+    ---- but the SMART objectives are everybody's to keep ----
+
+    They are the whole department's, and an ordinary account could only
+    read them: every button said Open and every square was fixed. So it is
+    done here from the page, the three ways there are of saying something,
+    and read back out of the table under the name it was done by.
+  */
+  const mayKeep = await p.evaluate(function (id) {
+    const S = window.__portalScreen.OBJ.data;
+    const kinds = {};
+    S.plan.rows.forEach(function (r) {
+      r.milestones.forEach(function (m) {
+        kinds[m.id] = m.auto !== 'UNIQUE_ROLES' && m.countType !== 'DONE'; });
+    });
+    const grouped = {};
+    S.plan.objectives.forEach(function (o) {
+      grouped[o.milestones[0]] = o.milestones.some(function (k) {
+        return kinds[k]; });
+    });
+    const said = Array.prototype.slice.call(
+      document.querySelectorAll('#objList .obj-card [data-obj-open]'));
+    return {
+      cards: said.length,
+      shut: said.filter(function (b) {
+        return grouped[b.getAttribute('data-obj-open')] &&
+               b.textContent === 'Open'; }).length,
+      three: said.filter(function (b) {
+        return b.getAttribute('data-obj-open') === id; })
+          .map(function (b) { return b.textContent; }).join(),
+      hint: document.getElementById('objHint').textContent
+    };
+  }, GRP[0]);
+  check('AN ORDINARY ACCOUNT IS OFFERED EVERY SMART FIGURE TO RECORD',
+        mayKeep.cards > 0 && mayKeep.shut === 0 &&
+        mayKeep.three === 'Record' && mayKeep.hint === '',
+        JSON.stringify(mayKeep));
+
+  await p.click('[data-obj-open="' + GRP[0] + '"]');
+  await p.click(box(0) + '[data-obj-step="1"]');
+  await p.click(box(0) + '[data-obj-save]');
+  await p.waitForSelector(box(0) + '.is-saved', { timeout: 15000 });
+
+  const marking = p.waitForResponse(function (r) {
+    return /tick-milestone/.test(r.url()); }, { timeout: 15000 });
+  await p.click(box(1) + nowDay);
+  await marking;
+
+  await p.dblclick(box(2) + '.obj-day:nth-child(1)');
+  await p.waitForSelector(box(2) + '[data-obj-nbox]', { timeout: 15000 });
+  await p.fill('[data-obj-nbox]', 'TEST-PRT anybody may say why');
+  await p.click('[data-obj-note-keep]');
+  await p.waitForSelector(box(2) + '.has-note', { timeout: 15000 });
+
+  const byThem = await db.query(
+    "SELECT ref_id || ' ' || period || ' ' || " +
+    "       coalesce(nullif(replace(marks, '.', ''), ''), '-') || ' ' || " +
+    "       coalesce(value::float::text, '-') || ' ' || " +
+    "       coalesce(notes->'0'->>'t', '-') AS row, by_id " +
+    "  FROM obj_log WHERE kind = 'PLAN' AND ref_id = ANY($1) " +
+    ' ORDER BY ref_id, period', [GRP]);
+  check('AND WHAT THEY SAVE, MARK AND WRITE IS KEPT UNDER THEIR NAME',
+        JSON.stringify(byThem) === JSON.stringify([
+          { row: GRP[0] + ' ' + objSrv.period + ' - 1 -', by_id: VIEWER_ID },
+          { row: GRP[1] + ' ' + objSrv.period + ' Y - -', by_id: VIEWER_ID },
+          { row: GRP[2] + ' ' + objSrv.periods[0] +
+                 ' - - TEST-PRT anybody may say why', by_id: VIEWER_ID }]),
+        JSON.stringify(byThem));
+  const notTheirs = await p.evaluate(function () {
+    return { counting: document.querySelectorAll('[data-obj-counting]').length,
+             add: document.getElementById('objNew').hidden };
+  });
+  check('  while the plan itself is still not theirs to change',
+        notTheirs.counting === 0 && notTheirs.add === true,
+        JSON.stringify(notTheirs));
+
+  /*
     AND WHERE THE THREE ARE ON ONE CARD, a refusal is said beside the one
     it is about - not beside the first of them, two buttons further up.
+    The second of the three goes while the page is open, which is what a
+    new workbook does to somebody who had the old one in front of them.
   */
-  await p.click('[data-obj-open="' + GRP[0] + '"]');
+  await db.query('DELETE FROM obj_log  WHERE ref_id = $1', [GRP[1]]);
+  await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', [GRP[1]]);
   await p.click('[data-obj-ms="' + GRP[1] + '"] [data-obj-save]');
   await p.waitForSelector('[data-obj-ms] [data-obj-say].is-bad',
                           { timeout: 15000 });
@@ -5240,7 +5319,8 @@ async function main() {
     });
   }, GRP);
   check('A REFUSAL IS SAID BESIDE THE MILESTONE IT IS ABOUT',
-        told[0] === '' && /section heads/.test(told[1]) && told[2] === '',
+        told[0] === '' && /no milestone with that id/.test(told[1]) &&
+        told[2] === '',
         JSON.stringify(told));
 
   await open(p, 'ADMIN');
@@ -6998,9 +7078,9 @@ async function main() {
   ];
   const ON_PURPOSE = [
     '/api/objectives/milestone',   // the seven refusals, Objective section
-    // an ordinary account saving a SMART figure. The 403 and nothing else:
-    // any other answer from here is the page posting something wrong.
-    '403 ' + BASE + '/api/objectives/record-milestone',
+    // a figure for a milestone that went while the page was open. The 404
+    // and nothing else: any other answer is the page posting it wrong.
+    '404 ' + BASE + '/api/objectives/record-milestone',
     '/api/knowledge',              // the untitled share, Knowledge section
     '/api/learn/add'               // the viewer's refused add, Learnings
   ];

@@ -3749,6 +3749,128 @@ chk('  a changed row is not also counted as unchanged',
   await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [CT]);
 
 
+  // =========================================================================
+  console.log('');
+  console.log('  Who may keep the SMART objectives up to date');
+  // =========================================================================
+  /*
+    EVERYBODY. They are the whole department's, so any login may mark a
+    month, record its figure and write its note. It used to be section
+    heads and admins, and everyone else could only read.
+
+    The plan itself is still the admins': which milestones there are, how
+    each is counted, and the workbook. So the same person is asked for
+    both halves.
+  */
+  const KEEPS = ['20995402', '20995403'];
+  const KEEPS_ON = 'ZZK-001';
+  const wipeKeeps = async function () {
+    await db.query('DELETE FROM obj_log  WHERE ref_id = $1', [KEEPS_ON]);
+    await db.query('DELETE FROM obj_plan WHERE milestone_id = $1', [KEEPS_ON]);
+    await db.query('DELETE FROM team WHERE employee_id = ANY($1)', [KEEPS]);
+  };
+  await wipeKeeps();
+  /* the first is on the organogram and heads nothing; the second has a
+     login and is not in the directory at all */
+  await db.query(
+    `INSERT INTO team (employee_id, full_name, module, is_head, is_active)
+     VALUES ($1, 'Zed Keeper', 'FI', false, true)`, [KEEPS[0]]);
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
+                           milestone, count_type, target, per, owner, auto_source)
+     VALUES ($1, 'ZZK-R01', 'Zed keeping', 10, 'o', 'Zed keep this one',
+             'NUMBER', 7, 'MONTH', '', '')`, [KEEPS_ON]);
+
+  const keepMonth = obj.objPeriods()[0];
+  const keepPost = async function (path, body, id) {
+    const r = await fetch(B + path, {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             id ? asMe(id, 'USER') : {}),
+      body: JSON.stringify(Object.assign({ period: keepMonth }, body))
+    });
+    return { status: r.status, body: await r.json().catch(function () {
+      return {}; }) };
+  };
+  const THREE = [
+    ['/api/objectives/tick-milestone', { milestone_id: KEEPS_ON, mark: 'Y' }],
+    ['/api/objectives/record-milestone', { milestone_id: KEEPS_ON, value: 3 }],
+    ['/api/objectives/note', { kind: 'PLAN', ref_id: KEEPS_ON, slot: 0,
+                               note: 'Zed looked at it' }]];
+
+  const noOne = [];
+  for (let i = 0; i < THREE.length; i++) {
+    noOne.push((await keepPost(THREE[i][0], THREE[i][1])).status);
+  }
+  chk('NOT SIGNED IN IS STILL NOT ALLOWED',
+      noOne.join() === '401,401,401', noOne.join());
+
+  const didThree = [];
+  for (let i = 0; i < THREE.length; i++) {
+    const r = await keepPost(THREE[i][0], THREE[i][1], KEEPS[0]);
+    didThree.push(r.status + (r.body.ok ? '' : ' ' + r.body.error));
+  }
+  chk('ANY LOGIN MAY MARK A SMART MONTH, RECORD ITS FIGURE AND WRITE ITS NOTE',
+      didThree.join() === '200,200,200', didThree.join(' | '));
+
+  const keptRow = async function () {
+    return (await db.query(
+      "SELECT marks, value::float AS value, notes->'0'->>'t' AS said, " +
+      "       by_id, by_name, history " +
+      "  FROM obj_log WHERE kind = 'PLAN' AND ref_id = $1 AND period = $2",
+      [KEEPS_ON, keepMonth]))[0] || {};
+  };
+  const rowOne = await keptRow();
+  chk('  and all three are on record under their own name',
+      rowOne.marks === 'Y' && rowOne.value === 3 &&
+      rowOne.said === 'Zed looked at it' &&
+      rowOne.by_id === KEEPS[0] && rowOne.by_name === 'Zed Keeper',
+      JSON.stringify(rowOne).slice(0, 160));
+
+  /*
+    WHAT ANYBODY MAY CHANGE HAS TO SAY WHO CHANGED IT. Two people on one
+    square is the ordinary case now, and the second must not be able to
+    make the first disappear.
+  */
+  const rowTwoSaid = await keepPost(THREE[1][0],
+                              { milestone_id: KEEPS_ON, value: 5 }, KEEPS[1]);
+  const rowTwo = await keptRow();
+  const wasThere = (rowTwo.history || [])[0] || {};
+  chk('SOMEBODY NOT IN THE DIRECTORY MAY TOO, AND WHAT WAS THERE IS KEPT',
+      rowTwoSaid.status === 200 && rowTwo.value === 5 && rowTwo.by_id === KEEPS[1] &&
+      wasThere.value === 3 && wasThere.byId === KEEPS[0] &&
+      rowTwo.marks === 'Y' && rowTwo.said === 'Zed looked at it',
+      rowTwoSaid.status + ' ' + JSON.stringify([rowTwo.value, rowTwo.by_id,
+                                          wasThere.value, wasThere.byId]));
+
+  /* the page that was open before this asks me.planner, and nothing newer does */
+  const sees = await (await fetch(B + '/api/objectives',
+    { headers: asMe(KEEPS[0], 'USER') })).json();
+  chk('  a page left open from before is not locked out',
+      sees.me && sees.me.planner === true && sees.me.admin === false,
+      JSON.stringify(sees.me).slice(0, 120));
+
+  const planHalf = [
+    ['/api/objectives/milestone',
+      { rowId: 'ZZK-R01', milestone: 'Zed not theirs to add', objective: 'o',
+        countType: 'NUMBER', target: 1, per: 'MONTH' }],
+    ['/api/objectives/milestone/counting',
+      { id: KEEPS_ON, countType: 'NUMBER', target: 1, per: 'MONTH' }],
+    ['/api/objectives/book/look', {}], ['/api/objectives/book/adopt', {}],
+    ['/api/objectives/book/name', {}], ['/api/objectives/book/confirm', {}]];
+  const kept403 = [];
+  for (let i = 0; i < planHalf.length; i++) {
+    kept403.push((await keepPost(planHalf[i][0], planHalf[i][1], KEEPS[0])).status);
+  }
+  const keepPlan = await db.query(
+    "SELECT target::float AS target FROM obj_plan WHERE row_id = 'ZZK-R01'");
+  chk('THE PLAN ITSELF IS STILL THE ADMINS\' - adding, counting, the workbook',
+      kept403.join() === '403,403,403,403,403,403' &&
+      keepPlan.length === 1 && keepPlan[0].target === 7,
+      kept403.join() + ' ' + JSON.stringify(keepPlan));
+  await wipeKeeps();
+
+
   await db.query('DELETE FROM obj_person  WHERE short_name = ANY($1)', [SIDN]);
   await db.query('DELETE FROM team        WHERE employee_id = ANY($1)', [SID]);
 

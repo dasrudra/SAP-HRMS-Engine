@@ -5025,17 +5025,12 @@
       column of buttons saying Mark. A caption that describes the button
       next to it is a caption nobody reads twice and everybody reads once.
 
-      What is left is the two cases where something is genuinely in the way:
-      you are not a head, or no module is set against your name.
+      What is left is the one case where something is genuinely in the way:
+      no module is set against your name.
     */
     const hint = document.getElementById('objHint');
     if (hint) {
-      let say = '';
-      if (OBJ.sheet === 'plan' && data.me && !data.me.planner) {
-        say = 'Recording is for section heads and the department head';
-      } else if (OBJ.sheet === 'task' && data.me && data.me.reason) {
-        say = data.me.reason;
-      }
+      const say = (OBJ.sheet === 'task' && data.me && data.me.reason) || '';
       hint.textContent = say;
       hint.hidden = !say;
     }
@@ -5483,7 +5478,6 @@
 
   function objPlanCard(m, data, colour) {
     const pct = Math.round(m.fraction * 100);
-    const can = data.me && data.me.planner;
 
     let note = '';
     if (m.auto === 'UNIQUE_ROLES' && data.unique) {
@@ -5523,25 +5517,12 @@
 
     const act = m.auto === 'UNIQUE_ROLES'
       ? '<button class="obj-btn is-wide" data-obj-sheet="task">View roles</button>'
-      : (can
-          ? '<button class="obj-btn is-wide' +
-            ((m.recorded || m.countType === 'DONE') ? '' : ' is-primary') +
-            '" data-obj-open="' + escapeHtml(m.id) + '">' +
-            (m.countType === 'DONE' ? 'Open'
-                                    : (m.recorded ? 'Update' : 'Record')) +
-            '</button>'
-          /*
-            READING IS NOT RECORDING, and a dead button said otherwise.
-
-            A team member got "Heads only" greyed out, which closed the
-            card entirely - so the six months, their colours and the
-            notes explaining them were visible to section heads alone.
-            The notes exist to remove ambiguity about what was monitored
-            and why; the people the ambiguity is about could not read a
-            single one. They open it and find nothing to press.
-          */
-          : '<button class="obj-btn is-wide" data-obj-open="' +
-            escapeHtml(m.id) + '">Open</button>');
+      : '<button class="obj-btn is-wide' +
+          ((m.recorded || m.countType === 'DONE') ? '' : ' is-primary') +
+          '" data-obj-open="' + escapeHtml(m.id) + '">' +
+          (m.countType === 'DONE' ? 'Open'
+                                  : (m.recorded ? 'Update' : 'Record')) +
+        '</button>';
 
     return '<div class="obj-card">' +
       '<div>' +
@@ -5610,13 +5591,11 @@
       THE BUTTON SAYS WHAT IS WAITING INSIDE, by the same rule the other
       cards go by: Record while a figure is still to be typed for the
       month, Update once they all are, and Open where there is nothing to
-      type or this is not somebody who may.
+      type.
     */
-    const typed = (data.me && data.me.planner)
-      ? o.milestones.filter(function (m) {
-          return !m.auto && m.countType !== 'DONE';
-        })
-      : [];
+    const typed = o.milestones.filter(function (m) {
+      return !m.auto && m.countType !== 'DONE';
+    });
     const wanting = typed.some(function (m) { return !m.recorded; });
 
     return '<div class="obj-card is-group">' +
@@ -5853,7 +5832,7 @@
             ? objNotePanel({
                 label: objMonthName(openNote.period),
                 note: objPlanNoteFor(m, openNote.period),
-                mine: Boolean(data.me && data.me.planner)
+                mine: true
               })
             : among ? ''
             : '<p class="obj-np-none">Each month keeps its own note - why ' +
@@ -6335,13 +6314,12 @@
    * written up after it closed, red a month that ended with nothing, blank
    * one that has not come round.
    *
-   * Pressing does not mark: a milestone is recorded by typing its figure,
-   * not by ticking. So a press here opens the month's note, which is the
-   * only other thing a square is for.
+   * One press marks the month and another takes the mark back; two quick
+   * ones open its note. The figure is typed beside it and is a separate
+   * thing: what was achieved, not that somebody looked.
    */
   function objPlanMonths(m, data) {
     const open = objNoteOpenRef('PLAN', m.id);
-    const mine = Boolean(data.me && data.me.planner) && !m.auto;
     let cells = '';
     (m.months || []).forEach(function (mo) {
       const future = mo.period > String(data.current || data.period);
@@ -6358,25 +6336,24 @@
       /*
         STILL PRESSABLE WHEN THERE IS NOTHING TO TICK.
 
-        A counted milestone has no mark to make, and somebody who is not
-        a section head may not make one - but both of them can still read
-        the note, and a disabled button cannot be double-clicked at all.
-        So the square stays live with no mark to send: one click does
-        nothing, two open the note. Only a month that has not come round
-        is dead, because there is nothing yet to say about it.
+        A counted milestone has no mark to make, but its note can still be
+        read and written, and a disabled button cannot be double-clicked
+        at all. So the square stays live with no mark to send: one click
+        does nothing, two open the note. Only a month that has not come
+        round is dead, because there is nothing yet to say about it.
       */
       cells += '<button class="obj-day is-week ' +
         (OBJ_CELL[mo.state] || '') +
         (mo.period === data.period ? ' is-now' : '') +
         (has ? ' has-note' : '') +
-        (mine ? '' : ' is-fixed') +
+        (m.auto ? ' is-fixed' : '') +
         (open && open.period === mo.period ? ' is-reading' : '') + '"' +
         (future ? ' disabled' : '') +
         ' title="' + escapeHtml(title) + '"' +
         ' data-obj-tick="' + escapeHtml(m.id) + '"' +
         ' data-kind="PLAN" data-slot="0"' +
         ' data-period="' + escapeHtml(mo.period) + '"' +
-        ' data-mark="' + (mine ? objNextMark(mo.state) : '') + '">' +
+        ' data-mark="' + (m.auto ? '' : objNextMark(mo.state)) + '">' +
         objMonthShort(mo.period) + '</button>';
     });
     return '<div class="obj-days is-months">' + cells + '</div>';

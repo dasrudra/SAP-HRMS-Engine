@@ -1480,8 +1480,11 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       */
       everyone: everyone,
 
-      me: { id: me.id, name: me.name, admin: me.admin, planner: me.planner,
-            groups: me.groups, all: me.all, reason: me.reason }
+      me: { id: me.id, name: me.name, admin: me.admin,
+            groups: me.groups, all: me.all, reason: me.reason,
+            // Everybody, now. The page no longer asks, but one that was
+            // open before that still does, and would lock an admin out.
+            planner: true }
     });
   } catch (err) {
     fail(res, err, 'could not read the objectives');
@@ -2033,9 +2036,10 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
   Ported from tickObjMilestone [Objective.gs:2193].
   Body: { milestone_id: 'OBJ-007', period: '2026-11', mark: 'Y' }
 
-  SECTION HEADS AND THE DEPARTMENT HEAD, plus admins. Not everybody: these
-  twenty-nine are what the department is scored on. `planner` is true when
-  the person's TEAM row has Head set, or they are admin and above.
+  ANY LOGIN. The SMART objectives are common to everybody, and so is keeping
+  them up to date; who did it and when is kept on every change. What stays
+  with the admins is the plan itself: adding a milestone, how one is counted
+  and the workbook.
 
   A milestone has ONE square for the whole month, so there is no slot - the
   mark is 'Y' or it is cleared, and nothing else.
@@ -2048,12 +2052,6 @@ app.post('/api/objectives/tick-milestone', requireAuth, async function (req, res
     const mark = String(body.mark === undefined ? '' : body.mark);
 
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
-    if (!me.planner) {
-      return res.status(403).json({ ok: false,
-        error: 'Marking the SMART objective is for section heads and the ' +
-               'department head. You can tick the unique-role objectives ' +
-               'for your own module.' });
-    }
 
     const periods = obj.objPeriods();
     if (periods.indexOf(period) === -1) {
@@ -2127,12 +2125,6 @@ app.post('/api/objectives/record-milestone', requireAuth, async function (req, r
     const period = String(body.period || '').trim();
 
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
-    if (!me.planner) {
-      return res.status(403).json({ ok: false,
-        error: 'Recording against the SMART objective is for section heads ' +
-               'and the department head. You can still tick the unique-role ' +
-               'objectives for your own module.' });
-    }
 
     const periods = obj.objPeriods();
     if (periods.indexOf(period) === -1) {
@@ -2188,9 +2180,9 @@ app.post('/api/objectives/record-milestone', requireAuth, async function (req, r
   Body: { kind: 'TASK', ref_id: 'OJT-014', period: '2026-11',
           slot: 7, note: 'text' }
 
-  An empty note deletes it. The permission depends on the kind: a milestone
-  note needs planner, an objective note needs the same module rule as
-  ticking it.
+  An empty note deletes it. The permission depends on the kind: anybody may
+  write one on a milestone, and an objective note needs the same module rule
+  as ticking it.
 */
 const NOTE_MAX = 1000;             // Config.gs OBJECTIVE.NOTE_MAX
 
@@ -2226,12 +2218,6 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     let noteOwner = '';
 
     if (kind === obj.OBJ_KIND_PLAN) {
-      if (!me.planner) {
-        return res.status(403).json({ ok: false,
-          error: 'Notes on the SMART objective are for section heads and the ' +
-                 'department head. You can write them on the unique-role ' +
-                 'objectives for your own module.' });
-      }
       const milestone = await findMilestone(ref);
       if (!milestone) {
         return res.status(404).json({ ok: false,
