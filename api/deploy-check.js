@@ -242,16 +242,81 @@ function linkToGive(full, mine, inDns) {
   elevated one - so the two disagreeing is the expected case, not a
   strange one.
 */
-function bootTaskVerdict(asked) {
+function bootTaskVerdict(asked, name) {
   const a = asked || {};
+  const want = name || 'TVL-EAS';
   const said = String(a.err || '') + String(a.out || '');
   if (a.code === 0) {
-    return /TVL-EAS/.test(String(a.out || '')) ? 'present' : 'unknown';
+    return String(a.out || '').indexOf(want) !== -1 ? 'present' : 'unknown';
   }
   if (!a.ran) return 'unknown';
   if (/denied|privilege/i.test(said)) return 'refused';
   if (/cannot find|does not exist|no such|not found/i.test(said)) return 'absent';
   return 'unknown';
+}
+
+
+/*
+  WHY IS THE BACKUP STALE - and the two answers want opposite fixes.
+
+  This used to say "Older than 36 hours. Run it by hand and read the
+  error", for three weeks, while the error sat in the database where
+  backupHealth() had already read it and the caller threw it away.
+
+  A run that FAILED is a broken backup, and its own message names what
+  broke. A run that SUCCEEDED and was never repeated is a backup that
+  works perfectly and that nothing is starting - running one by hand
+  fixes nothing there, it is stale again tomorrow. One sentence cannot
+  be right about both.
+
+  Pure, and handed the task verdict rather than asking for it, so the
+  whole diagnosis can be driven on a machine that has no scheduler.
+*/
+function backupWhy(health, taskVerdict, staleHours) {
+  const h = health || {};
+  const why = h.last
+    ? ['Older than ' + staleHours + ' hours. A dropped table or a dead disk',
+       'now costs everything recorded since then.']
+    : ['BACKUP_SCHEDULED is set, so this machine believes backups are',
+       'being taken, and not one ever has.'];
+
+  if (h.last && h.lastOk === false) {
+    why.push('THE LAST RUN FAILED. What it recorded:');
+    why.push('    ' + (h.message || '(it recorded no reason)'));
+  } else if (h.last) {
+    why.push('The last run SUCCEEDED - ' +
+             (h.bytes ? Math.round(h.bytes / 1024) + ' KB' : 'a file') +
+             ' written, and ' + (h.count || 0) + ' kept in the folder.');
+    why.push('So the backup itself is not broken. Nothing has started');
+    why.push('one since, which is a different fault with a different fix.');
+  }
+
+  /*
+    AND WHETHER ANYTHING IS MEANT TO BE STARTING THEM. backup.js
+    --install does not create the task - it PRINTS the schtasks line to
+    paste, the same as run-on-boot.js. Setting BACKUP_SCHEDULED=yes and
+    never pasting that line leaves exactly this: a machine that believes
+    it is backed up nightly and is backed up when somebody remembers.
+  */
+  if (taskVerdict === 'absent') {
+    why.push('AND THERE IS NO NIGHTLY TASK - no "TVL-EAS backup" is');
+    why.push('installed, so nothing was ever going to start one. That is');
+    why.push('the cause, and running one by hand does not fix it:');
+    why.push('    node backup.js --install');
+    why.push('then paste the schtasks line it prints, as Administrator.');
+  } else if (taskVerdict === 'present') {
+    why.push('The nightly task "TVL-EAS backup" does exist, so it is');
+    why.push('running and failing, or not running at all. Its last result:');
+    why.push('    schtasks /query /tn "TVL-EAS backup" /v /fo list');
+  } else if (taskVerdict === 'refused') {
+    why.push('Whether a nightly task exists could not be checked from this');
+    why.push('window - schtasks says access is denied. Run this again in a');
+    why.push('PowerShell opened as Administrator.');
+  }
+
+  why.push('To take one now and watch it:');
+  why.push('    node backup.js');
+  return why;
 }
 
 
@@ -1464,16 +1529,19 @@ async function checkBackups() {
          'expect backups',
          ['Create the nightly task, then set BACKUP_SCHEDULED=yes:',
           '    node backup.js --install']);
-  } else if (!health.last) {
-    stop('backups are declared scheduled but none has ever run',
-         ['The task does not exist or it fails. Run it by hand and read the',
-          'error:',
-          '    node backup.js']);
-  } else if (health.stale) {
-    stop('the newest backup is stale: ' + health.last,
-         ['Older than ' + backup.BACKUP_STALE_HOURS + ' hours. Run it by',
-          'hand and read the error:',
-          '    node backup.js']);
+  } else if (!health.last || health.stale) {
+    /*
+      THE DIAGNOSIS IS backupWhy's, not this function's, so it can be
+      driven without a scheduler. All that happens here is asking the
+      one question that needs this machine: is anything scheduled.
+    */
+    const nightly = WINDOWS
+      ? bootTaskVerdict(run('schtasks', ['/query', '/tn', 'TVL-EAS backup']),
+                        'TVL-EAS backup')
+      : '';
+    stop(health.last ? 'the newest backup is stale: ' + health.last
+                     : 'backups are declared scheduled but none has ever run',
+         backupWhy(health, nightly, backup.BACKUP_STALE_HOURS));
   } else {
     ok('newest backup ' + health.last + ', ' + health.count + ' kept');
   }
@@ -1547,6 +1615,7 @@ async function main() {
 module.exports = { linkToGive: linkToGive, linksFor: linksFor,
                    dnsAddresses: dnsAddresses,
                    bootTaskVerdict: bootTaskVerdict,
+                   backupWhy: backupWhy,
                    run: run, sh: sh };
 
 /*

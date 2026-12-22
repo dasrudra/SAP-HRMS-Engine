@@ -2048,6 +2048,111 @@ async function main() {
             || 'said as a warning, which is what it is');
 
   /*
+    A STALE BACKUP SAYS WHY, AND THE TWO WHYS WANT OPPOSITE FIXES.
+
+    It said "Older than 36 hours. Run it by hand and read the error" for
+    three weeks, while the error sat in the database where backupHealth
+    had already read it and this file threw it away.
+
+    A run that FAILED is a broken backup and the message names what
+    broke. A run that SUCCEEDED and was never repeated is a backup that
+    works and that nothing is starting - running one by hand fixes
+    nothing there, it goes stale again tomorrow. Telling someone to run
+    it by hand covers one of those and is wrong about the other.
+  */
+  const STALE = 36;
+  const worked = { last: '2026-12-01T06:05:45.606Z', lastOk: true,
+                   bytes: 740000, count: 12, stale: true };
+  const broke  = { last: '2026-12-01T06:05:45.606Z', lastOk: false,
+                   bytes: 0, count: 12, stale: true,
+                   message: 'pg_dump: error: password authentication failed' };
+  const whyLines = function (h, v) {
+    return dc.backupWhy(h, v, STALE).join('\n');
+  };
+
+  check('A FAILED BACKUP PRINTS WHAT THE RUN ITSELF RECORDED',
+        whyLines(broke, 'present').indexOf(broke.message) !== -1,
+        whyLines(broke, 'present').indexOf(broke.message) !== -1
+          ? 'the reason, verbatim' : 'thrown away, as it was for three weeks');
+
+  check('  and a failed run reads differently from one nothing repeated',
+        /LAST RUN FAILED/.test(whyLines(broke, 'present')) &&
+        !/LAST RUN FAILED/.test(whyLines(worked, 'present')) &&
+        /SUCCEEDED/.test(whyLines(worked, 'present')),
+        'two causes, two sentences');
+
+  /*
+    AND THE FIX FOLLOWS THE CAUSE. On a backup that works and is not
+    being started, "run it by hand" is not a fix - it is stale again
+    tomorrow - so the absent-task answer has to name --install, and the
+    working-task answer must not.
+  */
+  check('NO NIGHTLY TASK IS NAMED AS THE CAUSE, AND SENDS YOU TO --install',
+        /NO NIGHTLY TASK/.test(whyLines(worked, 'absent')) &&
+        /backup\.js --install/.test(whyLines(worked, 'absent')) &&
+        !/--install/.test(whyLines(worked, 'present')),
+        /NO NIGHTLY TASK/.test(whyLines(worked, 'absent'))
+          ? 'the cause, not just the symptom'
+          : 'nobody asks who was meant to start it');
+
+  check('  and a task that DOES exist sends you to its last result instead',
+        /does exist/.test(whyLines(worked, 'present')) &&
+        /\/v \/fo list/.test(whyLines(worked, 'present')),
+        'the scheduler is asked what happened');
+
+  check('  and a window that may not ask says so, rather than guessing',
+        /access is denied/i.test(whyLines(worked, 'refused')) &&
+        !/NO NIGHTLY TASK/.test(whyLines(worked, 'refused')) &&
+        !/--install/.test(whyLines(worked, 'refused')),
+        'refused is not read as absent here either');
+
+  /*
+    AND ON A MACHINE WITH NO SCHEDULER AT ALL the verdict is '', which
+    must add nothing rather than fall into one of the three arms.
+  */
+  check('  and no verdict at all adds no guess',
+        !/NIGHTLY TASK|does exist|access is denied/i.test(whyLines(worked, '')),
+        'silent where it cannot know');
+
+  check('A BACKUP THAT HAS NEVER RUN READS AS THAT, NOT AS STALE',
+        /not one ever has/.test(whyLines({ last: '', lastOk: false }, 'absent')) &&
+        !/Older than/.test(whyLines({ last: '', lastOk: false }, 'absent')),
+        'never is not the same as late');
+
+  /*
+    AND THE CHECK ACTUALLY USES IT. A perfect diagnosis the caller does
+    not print is the state this started in.
+  */
+  const bkSrc = checkCode.slice(checkCode.indexOf('head(\'BACKUPS\')'));
+  check('  and the backup section prints that, not a sentence of its own',
+        /backupWhy\(health,/.test(bkSrc) &&
+        /'TVL-EAS backup'/.test(bkSrc),
+        /backupWhy\(health,/.test(bkSrc) ? 'printed from backupWhy'
+                                         : 'written out again somewhere else');
+
+  /*
+    THE VERDICT READS ANY TASK NAME. It used to test for TVL-EAS with a
+    regex, which is true of "TVL-EAS backup" as well - so a verdict
+    about one task would have been reported about the other.
+  */
+  const nightly = [
+    ['present', { ran: true, code: 0,
+                  out: 'TaskName          Status\nTVL-EAS backup    Ready\n',
+                  err: '' }],
+    ['absent',  { ran: true, code: 1, out: '',
+                  err: 'ERROR: The system cannot find the file specified.\n' }]
+  ].filter(function (v) {
+    return dc.bootTaskVerdict(v[1], 'TVL-EAS backup') !== v[0];
+  });
+  check('AND THE VERDICT ANSWERS FOR WHICHEVER TASK IT WAS ASKED ABOUT',
+        nightly.length === 0 &&
+        dc.bootTaskVerdict({ ran: true, code: 0, out: 'TVL-EAS   Running\n',
+                             err: '' }, 'TVL-EAS backup') === 'unknown',
+        nightly.length ? 'read ' + nightly[0][0] + ' wrongly'
+          : 'the boot task is not mistaken for the nightly one');
+
+
+  /*
     AND IT SAYS WHEN THERE IS MORE THAN ONE CARD.
 
     This machine answers on wi-fi and on ethernet, each with its own
