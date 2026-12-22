@@ -3519,6 +3519,246 @@ async function main() {
         JSON.stringify((objAfter.tasks.list.filter(function (t) {
           return t.id === OBJ_ID; })[0] || {}).marks));
 
+  /*
+    ---- GREEN, YELLOW AND RED, AS THEY ARE PAINTED ----
+
+    "It's not clear. Yellow and green should be brighter, visible and
+    easily identifiable." One day is a bar six pixels wide. Two of those
+    were an edge in a second shade, the yellow was an orange that scored
+    12.8 against the pink beside it - under 15 is hard to separate with
+    full colour vision - and the ring for today was as wide as the bar it
+    went round, so the one green on the row looked purple.
+
+    So the page's own renderer is given a daily role with every state in
+    it, and the colours are read off what it drew. Loading again at the
+    end puts the real figures back.
+  */
+  const paint = await p.evaluate(async function (id) {
+    const S = window.__portalScreen;
+    const D = S.OBJ.data;
+    const tick = function (ms) {
+      return new Promise(function (r) { setTimeout(r, ms); }); };
+    const one = function (sel) { return document.querySelector(sel); };
+    const css = function (n, part) {
+      return n ? getComputedStyle(n, part || null) : {}; };
+    const three = function (sel) {
+      return { y: css(one(sel + '.is-y')).backgroundColor,
+               l: css(one(sel + '.is-l')).backgroundColor,
+               n: css(one(sel + '.is-n')).backgroundColor };
+    };
+
+    const t = S.objTaskById(id + '-W');
+    const work = D.days.work;
+    D.current = D.period;
+    t.frequency = 'DAILY';
+    t.slots = work.length;
+    t.open = 10;
+    t.elapsed = 9;
+    t.notes = { 0: { text: 'a note', at: 0, by: '' } };
+    t.cells = work.map(function (d, i) {
+      return { slot: i, at: 0,
+               state: i > 9 ? 'pending' : ['done', 'late', 'missed'][i % 3] };
+    });
+    S.OBJ.openId = null;
+    S.objShowSheet('task');
+    S.renderObj(D);
+    await tick(200);
+
+    const card = one('[data-obj-open="' + id + '-W"]').closest('.obj-card');
+    card.id = 'zzPaint';
+    const bars = Array.prototype.slice.call(
+      card.querySelectorAll('.obj-strip i'));
+    const now = bars[9];
+    const under = css(now, '::after');
+    const single = one('[data-obj-open="' + id + '"]');
+    const lone = single && single.closest('.obj-card')
+                                 .querySelector('.obj-strip i');
+    const out = {
+      strip: three('#zzPaint .obj-strip i'),
+      bars: bars.length,
+      thinnest: Math.min.apply(null, bars.map(function (b) {
+        return b.getBoundingClientRect().width; })),
+      edges: bars.filter(function (b) {
+        return css(b).borderLeftWidth !== '0px'; }).length,
+      now: { cls: now.className, ring: css(now).boxShadow,
+             line: under.content, below: parseFloat(under.bottom) },
+      lone: lone ? css(lone, '::after').content : 'no monthly card'
+    };
+
+    /* the ring draws an arc only where there is something to draw, so it
+       is asked about one of each rather than about today's figures */
+    const ring = one('#objStats svg');
+    const arc = function (cls) {
+      const c = document.createElementNS('http://www.w3.org/2000/svg',
+                                         'circle');
+      c.setAttribute('class', 'obj-arc ' + cls);
+      ring.appendChild(c);
+      const stroke = getComputedStyle(c).stroke;
+      c.remove();
+      return stroke;
+    };
+    out.top = {
+      y: css(one('#objStats .obj-key i.is-ontime')).backgroundColor,
+      l: css(one('#objStats .obj-key i.is-late')).backgroundColor,
+      ringY: arc('is-ontime'), ringL: arc('is-late')
+    };
+
+    S.OBJ.openId = id + '-W';
+    S.renderObj(D);
+    await tick(200);
+    const sq = function (cls) {
+      const c = css(one('.obj-card.is-open .obj-day.' + cls));
+      return { bg: c.backgroundColor, ink: c.color, edge: c.borderTopColor };
+    };
+    out.squares = { y: sq('is-y'), l: sq('is-l'), n: sq('is-n') };
+
+    /* and a SMART objective's own six months, on its card */
+    const m = S.objSmart(D)[0];
+    ['done', 'late', 'missed'].forEach(function (state, i) {
+      m.months[i].state = state; });
+    S.OBJ.openId = null;
+    S.objShowSheet('plan');
+    S.renderObj(D);
+    await tick(200);
+    out.months = three('#objList .obj-card:first-child .obj-pips i');
+
+    S.objShowSheet('task');
+    S.OBJ.openId = id + '-W';
+    S.renderObj(D);
+    return out;
+  }, OBJ_ID);
+
+  /* how far apart two colours are, in OKLab x100: as they are, and as a
+     red-green colour-blind reader sees them (Machado, 2009) */
+  const SEES = {
+    protan: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216],
+             [-0.003882, -0.048116, 1.051998]],
+    deutan: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413],
+             [-0.011820, 0.042940, 0.968881]]
+  };
+  const light = function (css) {
+    const c = /(\d+),\s*(\d+),\s*(\d+)/.exec(css || '');
+    return c ? c.slice(1, 4).map(function (v) {
+      v = Number(v) / 255;
+      return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }) : [0, 0, 0];
+  };
+  const asLab = function (css, eyes) {
+    let c = light(css);
+    if (eyes) {
+      c = SEES[eyes].map(function (r) {
+        return Math.max(0, Math.min(1,
+          r[0] * c[0] + r[1] * c[1] + r[2] * c[2])); });
+    }
+    const l = Math.cbrt(0.4122214708 * c[0] + 0.5363325363 * c[1] +
+                        0.0514459929 * c[2]);
+    const m = Math.cbrt(0.2119034982 * c[0] + 0.6806995451 * c[1] +
+                        0.1073969566 * c[2]);
+    const s = Math.cbrt(0.0883024619 * c[0] + 0.2817188376 * c[1] +
+                        0.6299787005 * c[2]);
+    return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s];
+  };
+  const closest = function (set, eyes) {
+    const at = [set.y, set.l, set.n].map(function (c) {
+      return asLab(c, eyes); });
+    const far = function (a, b) {
+      return 100 * Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+    return Math.min(far(at[0], at[1]), far(at[1], at[2]), far(at[0], at[2]));
+  };
+  const reads = function (a, b) {
+    const y = [a, b].map(function (css) {
+      const c = light(css);
+      return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] + 0.05;
+    }).sort(function (p, q) { return q - p; });
+    return y[0] / y[1];
+  };
+
+  check('GREEN, YELLOW AND RED ARE TOLD APART IN A BAR SIX PIXELS WIDE',
+        closest(paint.strip) >= 20,
+        'the closest two are ' + closest(paint.strip).toFixed(1) + ' apart ' +
+        JSON.stringify(paint.strip));
+  check('  and by somebody who is red-green colour-blind',
+        closest(paint.strip, 'deutan') >= 8 &&
+        closest(paint.strip, 'protan') >= 8,
+        closest(paint.strip, 'deutan').toFixed(1) + ' and ' +
+        closest(paint.strip, 'protan').toFixed(1));
+  const strength = function (css) {
+    const v = asLab(css);
+    return { full: Math.hypot(v[1], v[2]),
+             hue: Math.atan2(v[2], v[1]) * 180 / Math.PI };
+  };
+  check('  all three are strong colours, and the yellow is not an orange',
+        ['y', 'l', 'n'].every(function (k) {
+          return strength(paint.strip[k]).full >= 0.18; }) &&
+        strength(paint.strip.l).hue >= 85 && strength(paint.strip.l).hue <= 110,
+        ['y', 'l', 'n'].map(function (k) {
+          const v = strength(paint.strip[k]);
+          return v.full.toFixed(3) + ' at ' + v.hue.toFixed(0);
+        }).join(', '));
+  check('  the whole of every bar is its colour, and it is wide enough to see',
+        paint.bars >= 20 && paint.edges === 0 && paint.thinnest >= 5.5,
+        JSON.stringify({ bars: paint.bars, edges: paint.edges,
+                         thinnest: paint.thinnest }));
+  check('  TODAY IS UNDERLINED, AND ITS OWN COLOUR IS LEFT ALONE',
+        /\bis-now\b/.test(paint.now.cls) && paint.now.ring === 'none' &&
+        paint.now.line !== 'none' && paint.now.below < 0,
+        JSON.stringify(paint.now));
+  check('    and a monthly one is not, because it has only the one block',
+        paint.lone === 'none', paint.lone);
+  check('  a marked square inside is the same green and the same yellow',
+        paint.squares.y.bg === paint.strip.y &&
+        paint.squares.l.bg === paint.strip.l, JSON.stringify(paint.squares));
+  check('    with a date on it that can be read',
+        ['y', 'l', 'n'].every(function (k) {
+          return reads(paint.squares[k].ink, paint.squares[k].bg) >= 4.5; }),
+        ['y', 'l', 'n'].map(function (k) {
+          return reads(paint.squares[k].ink, paint.squares[k].bg).toFixed(1);
+        }).join(' '));
+  check('    and a missed one is outlined, so colour is not all that says so',
+        reads(paint.squares.n.bg, 'rgb(255, 255, 255)') < 1.3 &&
+        reads(paint.squares.n.edge, 'rgb(255, 255, 255)') >= 3,
+        JSON.stringify(paint.squares.n));
+  check('  the two cards at the top use the same green and the same yellow',
+        paint.top.y === paint.strip.y && paint.top.l === paint.strip.l &&
+        paint.top.ringY === paint.strip.y && paint.top.ringL === paint.strip.l,
+        JSON.stringify(paint.top));
+  check('  and so do the six months on a SMART card',
+        JSON.stringify(paint.months) === JSON.stringify(paint.strip),
+        JSON.stringify(paint.months));
+
+  /*
+    AND ON A PHONE THE WHOLE MONTH IS THERE. The grid asked for ten
+    squares across whatever it was given, so on a 390px screen the 9th,
+    10th, 19th, 20th and the rest of those columns were outside the card,
+    where they could not be pressed or even seen.
+  */
+  const wasWide = p.viewportSize();
+  const lost = [];
+  for (const w of [390, 360]) {
+    await p.setViewportSize({ width: w, height: 844 });
+    await p.waitForTimeout(250);
+    lost.push(await p.evaluate(function () {
+      const c = document.querySelector('.obj-card.is-open');
+      const days = c ? Array.prototype.slice.call(
+        c.querySelectorAll('.obj-day')) : [];
+      const edge = c ? c.getBoundingClientRect().right : 0;
+      return { days: days.length, outside: days.filter(function (d) {
+        return d.getBoundingClientRect().right > edge; }).length };
+    }));
+  }
+  await p.setViewportSize(wasWide);
+  check('  ON A PHONE EVERY DATE OF THE MONTH IS INSIDE THE CARD',
+        lost.every(function (x) { return x.days >= 28 && x.outside === 0; }),
+        JSON.stringify(lost));
+
+  await p.evaluate(async function () {
+    const S = window.__portalScreen;
+    S.OBJ.openId = null;
+    await S.loadObjective();
+  });
+
   // ---- adding one ----
   const sheet = await p.evaluate(async function (row) {
     const S = window.__portalScreen;

@@ -3617,12 +3617,25 @@
       two backgrounds and text has to survive the darker one.
     */
 
-    --ob-green: #12b76a;
-    --ob-green-2: #32d583;
-    --ob-amber: #f79009;
-    --ob-amber-2: #fdb022;
-    --ob-red: #f04438;
-    --ob-red-2: #fda29b;
+    /*
+      ---- MARKED IN TIME, MARKED LATE, NOT MARKED ----
+
+      Three colours that have to be told apart in a bar six pixels wide,
+      so they were measured rather than picked. The orange and the pink
+      that stood here scored 12.8 against each other, and under 15 is
+      hard to separate with full colour vision; red against green was 3.6
+      for a colour-blind reader. These score 23.5 and 10.5.
+
+      The -edge is the outline of a square big enough to have one, and
+      the -ink is what is written on the fill.
+    */
+    --ob-green: #22c55e;
+    --ob-green-edge: #16a34a;
+    --ob-green-ink: #06331a;
+    --ob-yellow: #ffd400;
+    --ob-yellow-edge: #e0b400;
+    --ob-yellow-ink: #3f2d00;
+    --ob-red: #e5382d;
 
     display: block;
     min-height: 100%;
@@ -3810,16 +3823,16 @@
     bar, because that comparison is the whole of what it says.
   */
   #objStats .tile-bar { display: flex; gap: 2px; }
-  #objStats .tile-bar i.is-g { background: #12b76a; }
-  #objStats .tile-bar i.is-r { background: #f04438; }
-  #objStats .tile-bar i.is-a { background: #f79009; }
+  #objStats .tile-bar i.is-g { background: var(--ob-green); }
+  #objStats .tile-bar i.is-r { background: var(--ob-red); }
+  #objStats .tile-bar i.is-a { background: var(--ob-yellow); }
   #objStats .tile-bar i.is-n { background: #98a2b3; }
 
   /*
     ---------------- the overall progress ring ----------------
 
     THREE COLOURS AND ONLY THREE, the same three on the bar beside it and
-    in the key underneath: green was ticked on time, amber was ticked late,
+    in the key underneath: green was ticked on time, yellow was ticked late,
     grey was not ticked. Not done is grey rather than red on purpose - the
     ring is read across a meeting table, and a third of it in alarm red
     says "failing" where the honest word is "outstanding".
@@ -3843,8 +3856,8 @@
     transform-origin: 50% 50%;
   }
   #objStats .obj-arc.is-track { stroke: #eaecf0; }
-  #objStats .obj-arc.is-ontime { stroke: #12b76a; }
-  #objStats .obj-arc.is-late { stroke: #f79009; }
+  #objStats .obj-arc.is-ontime { stroke: var(--ob-green); }
+  #objStats .obj-arc.is-late { stroke: var(--ob-yellow); }
   #objStats .obj-arc.is-undone { stroke: #d0d5dd; }
   /*
     Longhand, not the `font:` shorthand - the shorthand needs a family and
@@ -3877,8 +3890,8 @@
   #objStats .obj-key i {
     width: 9px; height: 9px; border-radius: 3px; flex: none;
   }
-  #objStats .obj-key i.is-ontime { background: #12b76a; }
-  #objStats .obj-key i.is-late { background: #f79009; }
+  #objStats .obj-key i.is-ontime { background: var(--ob-green); }
+  #objStats .obj-key i.is-late { background: var(--ob-yellow); }
   #objStats .obj-key i.is-undone { background: #d0d5dd; }
   #objStats .obj-key span {
     color: var(--text-dim); overflow: hidden; text-overflow: ellipsis;
@@ -3999,7 +4012,7 @@
     background: var(--ob-paper); border: 1px solid var(--ob-line);
     border-radius: 16px; padding: 18px 20px; margin-bottom: 11px;
     box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
-    display: grid; grid-template-columns: 1fr 188px 118px;
+    display: grid; grid-template-columns: 1fr 216px 118px;
     gap: 22px; align-items: center;
     transition: box-shadow .15s ease, border-color .15s ease;
   }
@@ -4088,21 +4101,15 @@
     height: 8px; border-radius: 5px; background: #f2f4f7; overflow: hidden;
   }
   .obj-bar i { display: block; height: 100%; border-radius: 5px; }
-  .obj-fill-g {
-    background: linear-gradient(90deg, var(--ob-green), var(--ob-green-2));
-  }
-  .obj-fill-a {
-    background: linear-gradient(90deg, var(--ob-amber), var(--ob-amber-2));
-  }
-  .obj-fill-r {
-    background: linear-gradient(90deg, var(--ob-red), var(--ob-red-2));
-  }
+  .obj-fill-g { background: var(--ob-green); }
+  .obj-fill-a { background: var(--ob-yellow); }
+  .obj-fill-r { background: var(--ob-red); }
   .obj-fill-n { background: var(--ob-line-2); }
 
   /* the six months under the bar */
   .obj-pips { display: flex; gap: 4px; margin-top: 10px; }
   .obj-pips i {
-    flex: 1; height: 6px; border-radius: 3px; background: var(--ob-line);
+    flex: 1; height: 8px; border-radius: 3px; background: var(--ob-line);
   }
   /*
      THE SAME FOUR NAMES THE SQUARES USE.
@@ -4114,9 +4121,9 @@
      CLASS passed the whole time, because the class was right and the
      colour was missing.
   */
-  .obj-pips i.is-y { background: var(--ob-green-2); }
-  .obj-pips i.is-l { background: var(--ob-amber-2); }
-  .obj-pips i.is-n { background: var(--ob-red-2); }
+  .obj-pips i.is-y { background: var(--ob-green); }
+  .obj-pips i.is-l { background: var(--ob-yellow); }
+  .obj-pips i.is-n { background: var(--ob-red); }
   /* The month being looked at, ringed rather than recoloured: it still
      has a state of its own to show, and painting over it hid it. */
   .obj-pips i.is-now {
@@ -4280,18 +4287,20 @@
   .obj-meta { display: flex; gap: 6px; align-items: center; margin-top: 8px;
               flex-wrap: wrap; }
 
-  /* the slot strip - one block per period of the month */
+  /*
+    THE SLOT STRIP - one block per period of the month.
+
+    ALL OF EACH BAR IS ITS COLOUR. A day is six pixels of a month, and
+    while it had an edge in a second shade only three of them were the
+    colour it was there to show.
+  */
   .obj-strip { display: flex; gap: 2px; align-items: center; }
   .obj-strip i {
-    flex: 1; height: 17px; border-radius: 2px; min-width: 3px;
-    background: #f2f4f7; border: 1px solid #eaecf0;
+    flex: 1; height: 20px; border-radius: 2px; min-width: 3px;
+    background: var(--ob-line);
   }
-  .obj-strip i.is-y {
-    background: var(--ob-green-2); border-color: var(--ob-green);
-  }
-  .obj-strip i.is-n {
-    background: var(--ob-red-2); border-color: var(--ob-red);
-  }
+  .obj-strip i.is-y { background: var(--ob-green); }
+  .obj-strip i.is-n { background: var(--ob-red); }
   /*
     YELLOW IS "DONE, BUT RECORDED AFTER ITS PERIOD CLOSED".
 
@@ -4300,13 +4309,19 @@
     tells them apart - which is why the moment of each mark is stored
     beside it. The square carries the date in its tooltip.
   */
-  .obj-strip i.is-l {
-    background: var(--ob-amber-2); border-color: var(--ob-amber);
+  .obj-strip i.is-l { background: var(--ob-yellow); }
+  /* Today is underlined. A ring round a bar this narrow was as wide as
+     the bar, and turned the one green on the row purple. */
+  .obj-strip i.is-now { position: relative; }
+  .obj-strip i.is-now::after {
+    content: ''; position: absolute; left: -1px; right: -1px; bottom: -6px;
+    height: 3px; border-radius: 2px; background: var(--ob-accent);
   }
-  .obj-strip i.is-now { box-shadow: 0 0 0 2px rgba(67, 56, 202, .5); }
-  .obj-strip-l { font-size: 10.8px; color: var(--ob-dim); margin-top: 6px; }
+  /* A monthly role has one block, and it is always the current one. */
+  .obj-strip i.is-now:only-child::after { content: none; }
+  .obj-strip-l { font-size: 10.8px; color: var(--ob-dim); margin-top: 10px; }
   .obj-strip-l.is-bad { color: #b42318; font-weight: 600; }
-  .obj-strip-l.is-late { color: #b54708; font-weight: 600; }
+  .obj-strip-l.is-late { color: #7a5200; font-weight: 600; }
 
   .obj-tick {
     font: inherit; font-size: 12.6px; font-weight: 620; cursor: pointer;
@@ -4353,19 +4368,34 @@
   .obj-day:hover:not([disabled]):not(.is-off) {
     background: #f4f6ff; border-color: #a4bcfd; transform: translateY(-1px);
   }
+  /*
+    A MARKED SQUARE IS FILLED AND A MISSED ONE IS OUTLINED, so the two
+    that somebody did are the two that stand out, and the difference does
+    not rest on the colour alone.
+  */
   .obj-day.is-y {
-    background: #ecfdf3; border-color: #6ce9a6; color: #027a48;
+    background: var(--ob-green); border-color: var(--ob-green-edge);
+    color: var(--ob-green-ink);
   }
-  .obj-day.is-y:hover:not([disabled]) { background: #d9fbe7; }
+  .obj-day.is-y:hover:not([disabled]) {
+    background: #3dd576; border-color: var(--ob-green-edge);
+  }
   .obj-day.is-n {
-    background: #fef3f2; border-color: #fda29b; color: #b42318;
+    background: #fef3f2; border-color: #f04438; color: #b42318;
   }
   /* Done, but caught up on after its period closed. The tooltip says when. */
   .obj-day.is-l {
-    background: #fffaeb; border-color: #fec84b; color: #b54708;
+    background: var(--ob-yellow); border-color: var(--ob-yellow-edge);
+    color: var(--ob-yellow-ink);
   }
-  .obj-day.is-l:hover:not([disabled]) { background: #fef0c7; }
-  .obj-day.is-now { box-shadow: 0 0 0 2px rgba(67, 56, 202, .45); }
+  .obj-day.is-l:hover:not([disabled]) {
+    background: #ffe04d; border-color: var(--ob-yellow-edge);
+  }
+  /* The same ring the months on a card wear: a gap first, or it is one
+     more colour touching the one being read. */
+  .obj-day.is-now {
+    box-shadow: 0 0 0 2px var(--ob-paper), 0 0 0 3.5px var(--ob-accent);
+  }
   .obj-day[disabled] { opacity: .45; cursor: default; }
   /* A weekend. Present, so the grid is a calendar; inert, so it is clear
      it is not counted. Not a button at all, so it is skipped by the keyboard
@@ -4396,9 +4426,9 @@
     width: 5px; height: 5px; border-radius: 50%;
     background: var(--ob-ink); opacity: .55;
   }
-  .obj-day.is-y.has-note::after  { background: #027a48; opacity: .8; }
+  .obj-day.is-y.has-note::after  { background: var(--ob-green-ink); opacity: .8; }
   .obj-day.is-n.has-note::after  { background: #b42318; opacity: .8; }
-  .obj-day.is-l.has-note::after  { background: #b54708; opacity: .8; }
+  .obj-day.is-l.has-note::after  { background: var(--ob-yellow-ink); opacity: .8; }
   /* Nothing to tick here - a counted milestone, or somebody who may read
      the notes but not record. Still pressable, so the note can be opened. */
   .obj-day.is-fixed { cursor: default; }
@@ -4406,9 +4436,15 @@
     background: var(--ob-paper); border-color: var(--ob-line-2);
     transform: none;
   }
-  .obj-day.is-y.is-fixed:hover:not([disabled]) { background: #ecfdf3; }
-  .obj-day.is-n.is-fixed:hover:not([disabled]) { background: #fef3f2; }
-  .obj-day.is-l.is-fixed:hover:not([disabled]) { background: #fffaeb; }
+  .obj-day.is-y.is-fixed:hover:not([disabled]) {
+    background: var(--ob-green); border-color: var(--ob-green-edge);
+  }
+  .obj-day.is-n.is-fixed:hover:not([disabled]) {
+    background: #fef3f2; border-color: #f04438;
+  }
+  .obj-day.is-l.is-fixed:hover:not([disabled]) {
+    background: var(--ob-yellow); border-color: var(--ob-yellow-edge);
+  }
 
   /* The square whose note is open, so the panel below has an anchor. */
   .obj-day.is-reading {
@@ -4600,7 +4636,7 @@
   @media (max-width: 1049px) {
     /* Two already; the ring and its key need the width more than the row
        needs to stay level, so they stack rather than squeeze. */
-    .obj-card { grid-template-columns: 1fr 160px; }
+    .obj-card { grid-template-columns: 1fr 200px; }
     .obj-card > .obj-acts { grid-column: 2; }
   }
   @media (max-width: 760px) {
@@ -4610,7 +4646,9 @@
     /* Out of the second column with it, or the rule above keeps that
        column open and the words are left with half of the phone. */
     .obj-card > .obj-acts { grid-column: 1; }
-    .obj-up-body { grid-template-columns: 1fr; gap: 18px; }
+    /* minmax(0, ...) or the month asks for ten squares across, whatever
+       the phone has, and the last of them end up outside the card. */
+    .obj-up-body { grid-template-columns: minmax(0, 1fr); gap: 18px; }
     /* room for the words: on a phone one line of a milestone is half of it */
     .obj-ms-list li { align-items: start; }
     .obj-ms-list li > span:last-child { white-space: normal; }
