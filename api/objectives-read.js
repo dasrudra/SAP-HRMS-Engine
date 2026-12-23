@@ -149,9 +149,10 @@ async function readObjTasks() {
  *
  * `leadOf` is objective-group's, for whoever has folded the plan with
  * onePerObjective: the months recorded against any milestone of an
- * objective then come back as that objective's, under its first.
+ * objective then come back as that objective's, under its first. `monthsOf`
+ * is objective-connect's, for the ones with one entry in several months.
  */
-async function readObjLog(ownerId, leadOf) {
+async function readObjLog(ownerId, leadOf, monthsOf) {
   /*
     TAKEN FROM objectives.js AND NOT COPIED. These two characters are the
     marks string's whole alphabet; a second copy here would read as
@@ -164,7 +165,7 @@ async function readObjLog(ownerId, leadOf) {
   const rows = group.foldLog(await db.query(`
     SELECT period, kind, ref_id, owner_id, marks, value, status, note,
            by_name, by_id, at, history, marked_at, notes
-      FROM obj_log`), leadOf);
+      FROM obj_log`), leadOf, monthsOf);
 
   const owners = {};
   (await db.query(
@@ -338,6 +339,9 @@ function rowOf(log, period, objectiveId, employeeId) {
  * recorded in between, so a page that keeps itself up to date asks for this
  * and reads the rest only when it has moved.
  *
+ * WHAT THE PORTAL COUNTS IS IN IT TOO: the RCAs, the documents and the day
+ * the tickets were last uploaded.
+ *
  * THE DAY IS IN IT, because a square turns red on its own at midnight with
  * nobody saving anything. Not through db.query, which prints every question
  * it is asked: this one is asked every few seconds, and eas.log is where a
@@ -346,11 +350,19 @@ function rowOf(log, period, objectiveId, employeeId) {
 async function objStamp() {
   const r = (await db.pool.query(
     `SELECT count(*) AS n, coalesce(extract(epoch from max(at)), 0) AS at,
-            (SELECT count(*) FROM obj_task_owner) AS named
+            (SELECT count(*) FROM obj_task_owner) AS named,
+            (SELECT count(*) || '/' ||
+                    coalesce(extract(epoch from max(created)), 0)
+               FROM knowledge WHERE share_id LIKE 'R%') AS rcas,
+            (SELECT count(*) || '/' || coalesce(extract(epoch from
+                    greatest(max(updated), max(added_at))), 0)
+               FROM learn) AS documents,
+            (SELECT max(uploaded_at) FROM upload_run) AS tickets
        FROM obj_log`)).rows[0];
   const d = new Date();
   return [d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(),
-          r.n, r.at, r.named].join('|');
+          r.n, r.at, r.named, r.rcas, r.documents,
+          r.tickets ? r.tickets.getTime() : 0].join('|');
 }
 
 

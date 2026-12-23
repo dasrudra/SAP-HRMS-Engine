@@ -16,10 +16,10 @@
  * something only this test produces, and it sweeps at the start as well as
  * the end so a run that dies halfway does not poison the next one.
  *
- * THE BY-WEEKLY ADDRESSES ARE PUT BACK. That table is the only one here
- * with rows a person has to fill in by hand, and a test that left them
- * blank would quietly delete four links somebody pasted in. Whatever is in
- * it is read first and written back at the end.
+ * THE BI-WEEKLY ADDRESSES AND THE QUESTIONS ARE PUT BACK. Those tables hold
+ * rows a person has to fill in by hand, and a test that left them blank
+ * would quietly delete four links somebody pasted in. Whatever is in them
+ * is read first and written back.
  */
 
 require('dotenv').config();
@@ -83,9 +83,12 @@ async function main() {
 
   // Whatever is really in by_weekly, so it can go back exactly as it was.
   const realLinks = (await db.query('SELECT section, link FROM by_weekly')).rows;
+  const realFaq = (await db.query(
+    "SELECT to_jsonb(f)::text AS row FROM faq f " +
+    "WHERE question NOT LIKE '[test]%'")).rows;
 
   async function wipe() {
-    await db.query("DELETE FROM knowledge WHERE share_id LIKE 'K%' AND author LIKE 'Content Test %'");
+    await db.query("DELETE FROM knowledge WHERE author LIKE 'Content Test %'");
     await db.query("DELETE FROM learn WHERE file_id LIKE 'TEST-L%'");
     await db.query("DELETE FROM faq WHERE question LIKE '[test]%'");
     await db.query("DELETE FROM team WHERE full_name LIKE 'Content Test %'");
@@ -162,6 +165,13 @@ async function main() {
         'got ' + (r.body.faq || []).length + ' - boot used to send an empty list');
 
   await db.query("DELETE FROM faq WHERE question LIKE '[test]%'");
+  for (const f of realFaq) {
+    await db.query('INSERT INTO faq SELECT * FROM ' +
+                   'jsonb_populate_record(NULL::faq, $1::jsonb)', [f.row]);
+  }
+  check('and the questions that were there are there again',
+        (await db.query('SELECT count(*)::int AS n FROM faq')).rows[0].n ===
+          realFaq.length);
 
   // =======================================================================
   console.log('');
@@ -467,6 +477,91 @@ async function main() {
   check('removing it twice says it is gone, not that it is not yours',
         r.body.ok === false && /no longer exists/.test(String(r.body.message)),
         r.body.message);
+
+  // =======================================================================
+  console.log('');
+  console.log('  The RCA portal');
+  // =======================================================================
+  /*
+    THE SAME SCREEN'S OTHER SHELF, so everything above holds for it too. What
+    is its own is the month an RCA is for, which is the month it counts in on
+    the SMART sheet, and that neither list ever shows the other's.
+  */
+  const rcaMonths = content.rcaMonths();
+  const nowMonth = rcaMonths[rcaMonths.length - 1];
+  const rcaCount = async function (month) {
+    return ((await content.rcaByMonth())[month] || []).length; };
+  const listed = async function (shelf) {
+    return (await call('GET', '/api/knowledge' + shelf, tUser)).body; };
+  const wasNow = await rcaCount(nowMonth);
+  const wasFirst = await rcaCount(rcaMonths[0]);
+
+  r = await call('POST', '/api/knowledge', tUser,
+    { shelf: 'rca', month: nowMonth, title: 'Interface stopped at night',
+      body: 'The job had no restart step.', tags: 'sd' });
+  check('ANYBODY SIGNED IN CAN SAVE AN RCA, for the month it is for',
+        r.code === 200 && r.body.ok === true &&
+        r.body.share.month === nowMonth, JSON.stringify(r.body));
+  const rca = r.body.share;
+  check('  its id says which, and when it was written',
+        new RegExp('^R' + nowMonth.replace('-', '') +
+                   '-\\d{14}-[0-9A-F]{5}$').test(rca.id), rca.id);
+  check('  and it is one more for that month',
+        await rcaCount(nowMonth) === wasNow + 1);
+
+  const onRca = await listed('?shelf=rca');
+  const onKnow = await listed('');
+  const has = function (data, id) {
+    return data.shares.some(function (s) { return s.id === id; }); };
+  check('IT IS IN THE RCA PORTAL AND NOT IN KNOWLEDGE SHARE',
+        has(onRca, rca.id) && !has(onKnow, rca.id));
+  check('  AND NO SHARE IS IN THE RCA PORTAL',
+        onKnow.shares.length > 0 &&
+        onKnow.shares.every(function (s) { return s.month === ''; }) &&
+        onRca.shares.every(function (s) { return s.month !== ''; }),
+        onKnow.shares.length + ' and ' + onRca.shares.length);
+  check('  the page is told which months there are to pick, up to this one',
+        JSON.stringify(onRca.months) === JSON.stringify(rcaMonths) &&
+        onKnow.months === undefined, JSON.stringify(onRca.months));
+
+  /* one found in October can be written up in December */
+  r = await call('POST', '/api/knowledge', tUser,
+    { shelf: 'rca', month: rcaMonths[0], title: 'Found at the start' });
+  check('ONE FOR AN EARLIER MONTH COUNTS IN THAT MONTH',
+        r.body.ok === true && r.body.share.month === rcaMonths[0] &&
+        await rcaCount(rcaMonths[0]) ===
+          wasFirst + (rcaMonths.length > 1 ? 1 : 2),
+        JSON.stringify(r.body));
+
+  const next = new Date();
+  next.setMonth(next.getMonth() + 1, 1);
+  const refusals = [];
+  for (const month of [undefined, '', 'November', '2020-01',
+                       next.getFullYear() + '-' +
+                       String(next.getMonth() + 1).padStart(2, '0')]) {
+    r = await call('POST', '/api/knowledge', tUser,
+                   { shelf: 'rca', month: month, title: 'No such month' });
+    refusals.push(r.code + ' ' + r.body.message);
+  }
+  check('  with no month, or one that is not there to pick, it is refused',
+        refusals.every(function (s) {
+          return s === '400 Pick the month this RCA is for.'; }),
+        refusals.join(' | '));
+  r = await call('POST', '/api/knowledge', tUser,
+                 { shelf: 'rca', month: nowMonth, title: ' ' });
+  check('  and with no title', r.code === 400 &&
+        r.body.message === 'An RCA needs a title.', r.body.message);
+
+  const notTheirs = await call('POST', '/api/knowledge/delete', tOther,
+                               { share_id: rca.id });
+  const stillOne = await rcaCount(nowMonth);
+  const byAuthor = await call('POST', '/api/knowledge/delete', tUser,
+                              { share_id: rca.id });
+  check('ITS AUTHOR CAN REMOVE IT AND A COLLEAGUE CANNOT',
+        notTheirs.body.ok === false && stillOne > wasNow &&
+        byAuthor.body.ok === true, notTheirs.body.message);
+  check('  AND THEN IT DOES NOT COUNT ANY MORE',
+        await rcaCount(nowMonth) === stillOne - 1);
 
   // =======================================================================
   console.log('');

@@ -1,0 +1,453 @@
+/**
+ * objective-connect.js - where each SMART objective gets its figure from.
+ * ===========================================================================
+ *
+ * The workbook says what the thirteen are. It does not say what order the
+ * department reads them in, which of them the portal can count for itself, or
+ * how many months one entry covers. That is the table below.
+ *
+ *   counted   from Unique Roles, the RCA portal, the KPI Engine and the
+ *             Learnings library. Nobody types these.
+ *   written   by hand, with a note: once a month, or once in three or six.
+ *
+ * NOTHING OF IT IS STORED. It is laid over the plan each time the plan is
+ * read, so a new workbook cannot undo it, and what was recorded before a
+ * figure was connected is still there underneath.
+ *
+ * A line of the sheet this table does not know comes after the thirteen and
+ * is counted the way it always was. That is what keeps "Add objective" and
+ * "How it is counted" working.
+ *
+ * It is not in objectives.js because that file is a port, proved identical to
+ * src/Objective.gs, and these are rules Objective.gs never had.
+ */
+
+const obj = require('./objectives');
+const kpi = require('./kpi');
+const kpiRead = require('./kpi-read');
+const content = require('./content');
+const learnWrite = require('./learn-write');
+const group = require('./objective-group');
+const book = require('./objective-book');
+
+
+/*
+  THE THIRTEEN, IN THE ORDER THEY ARE NUMBERED.
+
+  `is` finds a line of the sheet by its own words, because its words are all
+  that an upload keeps: the sheet starts its numbering again in every
+  category, and a reworded line is given a new id. They are read the way
+  smartKey leaves them - lower case, no number in front, plain quotes.
+
+    from    where the portal counts it
+    every   how many months one entry covers. These are done or not done, and
+            the note is the whole of the entry.
+    say     what it is called now, while the sheet still says it as in `was`
+
+  An objective with none of them is recorded every month, as the sheet has it.
+*/
+const SMART = [
+  { is: /^monitor .*sap process/, from: 'UNIQUE_ROLES' },
+  { is: /\d rca\b|preventive action/, from: 'RCA' },
+  { is: /monthly closing/ },
+  { is: /service performance review/, from: 'KPI' },
+  { is: /project milestone/ },
+  { is: /knowledge[- ]sharing session/, every: 6 },
+  { is: /documents? per month/, from: 'LEARN' },
+  { is: /assignment milestone|team initiative/, every: 1,
+    was: /team initiative/,
+    say: 'Complete 100% of Assignment milestones on time (If any).' },
+  { is: /tvl culture/, every: 3 },
+  { is: /go-to-market/, every: 6 },
+  { is: /governance requirement/ },
+  { is: /critical issue/, every: 6 },
+  { is: /coordination meeting/, every: 6,
+    was: /^conduct monthly coordination/,
+    say: 'Establish regular coordination meetings with other TVL ' +
+         'departments as needed.' }
+];
+
+/*
+  THE STANDARD THE TEAM HOLDS ITSELF TO, which is the EAS KPI and not the
+  company's: the first objective asks for 99.5% in so many words. 'COMPANY'
+  here is the whole of the change, if it is ever to be the other one.
+*/
+const KPI_STANDARD = 'EAS';
+
+/*
+  THE MONTH THE PORTAL BEGAN COUNTING. From here on its count is the only
+  answer. An RCA or a document somebody recorded by hand before that was
+  recorded the only way there was, so those months stand as they were left,
+  unless the count does better.
+*/
+const SINCE = '2026-12';
+
+
+/**
+ * The figure an objective asks for in its own words: the 99.5 of "maintain
+ * >=99.5% SLA", the 2 of "at least 2 documents per month".
+ *
+ * Its words are on the card, so the target beside them is the same number.
+ */
+function asked(m, percent) {
+  const found = (percent ? /([\d.]+) ?%/ : /(\d+)/)
+    .exec(book.smartKey(m.milestone));
+  return (found && Number(found[1])) || (percent ? 100 : 2);
+}
+
+
+/** Which of the thirteen an objective is, or -1. */
+function placeOf(m) {
+  const find = function (text) {
+    const said = book.smartKey(text);
+    return SMART.findIndex(function (s) { return s.is.test(said); });
+  };
+  const at = find(m.milestone);
+  if (at !== -1) return at;
+  // A cell with several objectives in it does not say which one this is.
+  const cell = group.objectivesIn(m.objective);
+  return cell.length === 1 ? find(cell[0]) : -1;
+}
+
+
+/**
+ * Which of the thirteen each one of a list is: { 'OBJ-008': 7 }.
+ *
+ * THE FIRST LINE OF THE SHEET THAT SAYS IT IS THE ONE. Somebody adding a
+ * second objective with "coordination meeting" in it is adding another, and
+ * not taking the place of the one that was there.
+ */
+function places(all) {
+  const out = {}, taken = {};
+  all.forEach(function (m) {
+    const at = placeOf(m);
+    if (at === -1 || taken[at]) return;
+    taken[at] = true;
+    out[m.id] = at;
+  });
+  return out;
+}
+
+
+/**
+ * Lays one line of the table over the objective it is about.
+ *
+ * `settled` is that the table says how it is counted, so there is nothing for
+ * "How it is counted" to change.
+ */
+function lay(m, s) {
+  if (s.say && s.was.test(book.smartKey(m.milestone))) m.milestone = s.say;
+  if (!s.from && !s.every) return;
+
+  m.settled = true;
+  m.per = 'MONTH';
+  m.auto = s.from || '';
+  if (s.every) {
+    Object.assign(m, { every: s.every, countType: 'DONE', target: 1 });
+    return;
+  }
+  const percent = s.from === 'UNIQUE_ROLES' || s.from === 'KPI';
+  m.countType = percent ? 'PERCENT' : 'NUMBER';
+  m.target = s.from === 'KPI'
+    ? kpi.resolutionStandard(KPI_STANDARD).target : asked(m, percent);
+}
+
+
+/**
+ * The plan with all of that on it, and `no`, which is what each objective is
+ * numbered on the screen.
+ *
+ * It takes what onePerObjective returns and hands back the same shape. The
+ * rows stay the rows of the sheet, because a weight belongs to a row; it is
+ * the objectives that carry their number, wherever they are.
+ */
+function connect(plan) {
+  const all = [];
+  const rows = plan.rows.map(function (r) {
+    return Object.assign({}, r, { milestones: r.milestones.map(function (m) {
+      const copy = Object.assign({}, m, {
+        every: 1, settled: false,
+        // Anything else in that column is a source nobody reads: it is typed.
+        auto: isRead(m.auto) ? m.auto : '',
+        // The sheet's number is where it is in its cell. It has its own now.
+        milestone: m.milestone.replace(/^\s*\d{1,2}\s*[.)](?!\d)\s*/, '')
+      });
+      all.push(copy);
+      return copy;
+    }) });
+  });
+
+  const at = places(all);
+  const turn = function (m) {
+    return at[m.id] === undefined ? SMART.length : at[m.id]; };
+  all.forEach(function (m) { if (SMART[turn(m)]) lay(m, SMART[turn(m)]); });
+  all.sort(function (a, b) { return turn(a) - turn(b); })
+    .forEach(function (m, i) { m.no = i + 1; });
+  return { rows: rows, leadOf: plan.leadOf };
+}
+
+
+/** Whether there is anything behind the name of a source. */
+function isRead(from) {
+  return from === 'UNIQUE_ROLES' || Object.keys(READ).indexOf(from) !== -1;
+}
+
+
+/** Whether the portal counts what a line of the sheet says. */
+function isCounted(m) {
+  const at = placeOf(m);
+  return at !== -1 && Boolean(SMART[at].from);
+}
+
+
+// ---------------------------------------------------------------------------
+// One entry, and the months it covers
+// ---------------------------------------------------------------------------
+
+/**
+ * The entries of an objective, as the months in each.
+ *
+ *   every month       [ ['2026-10'], ['2026-11'], ... ]
+ *   every three       [ ['2026-10', '2026-11', '2026-12'], [...] ]
+ *
+ * AN ENTRY IS KEPT UNDER THE LAST OF ITS MONTHS, which is when it is due. So
+ * everything that already decides green, yellow and red goes on deciding it:
+ * a mark made before that month is over is in time, one made after is late,
+ * and there is nothing red about it until then.
+ */
+function spans(m, periods) {
+  const out = [];
+  for (let i = 0; i < periods.length; i += m.every || 1) {
+    out.push(periods.slice(i, i + (m.every || 1)));
+  }
+  return out;
+}
+
+
+/** The one of them a month belongs to. */
+function spanAt(m, period, periods) {
+  return spans(m, periods).filter(function (span) {
+    return span.indexOf(period) !== -1; })[0] || [period];
+}
+
+
+/** Those months, asked about by id, for whoever is reading the log. */
+function monthsOf(plan, periods) {
+  const long = {};
+  plan.rows.forEach(function (r) {
+    r.milestones.forEach(function (m) { if (m.every > 1) long[m.id] = m; });
+  });
+  return function (id, period) {
+    return long[id] ? spanAt(long[id], period, periods) : [period];
+  };
+}
+
+
+// ---------------------------------------------------------------------------
+// What the portal counts
+// ---------------------------------------------------------------------------
+
+/*
+  Each answers with the months it was asked for: { '2026-11': { value: 2 } }.
+  A month left out is one it knows nothing about, which is not the same as
+  nothing done. `fraction` is how much of the target that is, from the one
+  that has its own way of deciding it.
+*/
+const READ = {
+  /** The RCAs written for each month, and when the last one needed was. */
+  RCA: async function (months) {
+    const all = await content.rcaByMonth();
+    const out = {};
+    months.forEach(function (p) {
+      out[p] = { value: (all[p] || []).length, times: all[p] || [] };
+    });
+    return out;
+  },
+
+  /** The documents added to the library or updated in each month. */
+  LEARN: async function (months) {
+    const all = await learnWrite.byMonth();
+    const out = {};
+    months.forEach(function (p) { out[p] = { value: all[p] || 0 }; });
+    return out;
+  },
+
+  /** The department's success rate, as the KPI Engine has it. */
+  KPI: async function (months) {
+    const all = (await kpiRead.kpiComparison(months, KPI_STANDARD)).totals;
+    const out = {};
+    months.forEach(function (p) {
+      if (all[p] && all[p].completed) {
+        // Whether it is met is the KPI page's to say, and it asks the rate
+        // itself: 99.496 is 99.50 on the screen and is not 99.5.
+        out[p] = { value: Math.round(all[p].rate * 100) / 100,
+                   band: all[p].band,
+                   fraction: all[p].band === 'GREEN' ? 1
+                     : Math.min(0.999, all[p].achievement / 100) };
+      }
+    });
+    return out;
+  }
+};
+
+
+/**
+ * What the portal counted, up to the month it is, for the objectives that ask:
+ *
+ *   { '2026-11': { RCA: { value: 2 }, KPI: { value: 99.66, band: 'GREEN' } } }
+ *
+ * ONE THAT CANNOT BE READ IS ONE CARD WITHOUT A FIGURE. The other twelve have
+ * nothing to do with it and are drawn all the same.
+ */
+async function counts(plan, periods, now) {
+  const months = periods.filter(function (p) {
+    return p <= obj.objPeriodOf(now); });
+  const out = {};
+  periods.forEach(function (p) { out[p] = {}; });
+
+  const asked = {};
+  plan.rows.forEach(function (r) {
+    r.milestones.forEach(function (m) { if (READ[m.auto]) asked[m.auto] = 1; });
+  });
+  await Promise.all(Object.keys(asked).map(async function (from) {
+    try {
+      const got = await READ[from](months);
+      Object.keys(got).forEach(function (p) { out[p][from] = got[p]; });
+    } catch (err) {
+      console.error('[objectives] ' + from + ' could not be counted: ' +
+                    err.message);
+    }
+  }));
+  return out;
+}
+
+
+/**
+ * One month of an objective the portal counts: its figure and its colour.
+ *
+ * NOTHING IS RED WHILE ITS MONTH IS STILL RUNNING. It has no colour until
+ * there is something to count, yellow on the way, and green as soon as it is
+ * there. Once the month has closed, nothing at all is red.
+ *
+ * `entry` is what was recorded by hand - see SINCE.
+ */
+function counted(m, period, now, auto, entry) {
+  const current = obj.objPeriodOf(now);
+  const target = Number(m.target) || 1;
+  const got = (auto || {})[m.auto];
+  const roles = m.auto === 'UNIQUE_ROLES';
+  // Nothing of the roles has come round yet, on the first of a month.
+  if (period > current || !got || (roles && !got.due)) {
+    return { value: 0, target: target, fraction: 0, state: 'pending', at: 0,
+             says: '' };
+  }
+
+  let value = got.value;
+  let fraction = got.fraction;
+  if (roles && m.countType === 'PERCENT') {
+    // Rounded down: 445 of 446 is not 100%.
+    value = Math.floor(1000 * got.on / got.due) / 10;
+    fraction = 100 * got.on / got.due / target;
+  } else if (roles) {
+    // As a number, which is how one that is not among the thirteen can be
+    // asked for, it is its own share of whatever the target is.
+    value = got.fraction * target;
+  } else if (fraction === undefined) {
+    fraction = value / target;
+  }
+  fraction = Math.max(0, Math.min(1, fraction));
+
+  const out = {
+    value: value, target: target, fraction: fraction, state: '', at: 0,
+    says: roles ? obj.objCountedSays(m, auto)
+      : m.auto === 'KPI' ? value.toFixed(2) + '%, the target is ' +
+                           target.toFixed(2) + '%'
+      : value + ' of ' + target
+  };
+
+  if (fraction >= 1) {
+    // In time when the last one that was needed is.
+    out.at = (got.times || [])[target - 1] || 0;
+    out.state = out.at > obj.objSlotEnd(period, 'Monthly', 0) ? 'late' : 'done';
+    return out;
+  }
+
+  if (period < SINCE && (m.auto === 'RCA' || m.auto === 'LEARN')) {
+    const was = obj.objPlanMonthState({}, entry, period, now);
+    if (was.state === 'done' || was.state === 'late') {
+      out.value = Math.max(value, (entry && entry.value) || 0);
+      return Object.assign(out, {
+        state: was.state, at: was.at, byHand: true,
+        fraction: Math.min(1, out.value / target),
+        says: 'Recorded by hand' });
+    }
+  }
+
+  const missed = !fraction || got.band === 'RED';
+  out.state = missed && period < current ? 'missed'
+    : fraction ? 'part' : 'pending';
+  return out;
+}
+
+
+/**
+ * Every entry of an objective, first to last, as the page draws them.
+ *
+ * `period` is the month an entry is kept under and `from` the first one it
+ * covers, which are the same month on everything recorded monthly. `value` is
+ * what was typed for it, and `total` what it comes to: an objective counted
+ * over the whole period adds its months up, so in December the total is
+ * October, November and December together, and a box asking "how many this
+ * month?" must not open on that.
+ */
+function entriesOf(m, log, periods, now, autoAll) {
+  return spans(m, periods).map(function (span) {
+    const kept = span[span.length - 1];
+    const entry = log.byKey[obj.objLogKey(kept, obj.OBJ_KIND_PLAN, m.id)] ||
+                  null;
+    const s = m.auto ? counted(m, kept, now, autoAll[kept], entry)
+                     : obj.objMilestoneScore(m, log, kept, {});
+    const st = m.auto ? s : obj.objPlanMonthState(m, entry, kept, now);
+    return {
+      period: kept, from: span[0], state: st.state, at: st.at,
+      says: s.says || '', byHand: Boolean(s.byHand),
+      note: (entry && entry.notes && entry.notes['0']) || null,
+      value: entry ? entry.value : null,
+      total: s.value, target: s.target, fraction: s.fraction, entry: entry
+    };
+  });
+}
+
+
+/**
+ * The two figures over the SMART sheet: this month, and the period so far.
+ *
+ * ONE SQUARE FOR EVERY ENTRY THAT HAS COME ROUND. An objective recorded once
+ * in six months is one square and not six, or it would be counted as not done
+ * in October, November and December for want of an entry nobody owes until
+ * March. In the month's figure it stands as it is now, so there are always as
+ * many squares there as there are objectives.
+ */
+function progress(rows, want, now) {
+  const current = obj.objPeriodOf(now);
+  const month = obj.objTally();
+  const whole = obj.objTally();
+  let base = 0;
+  rows.forEach(function (r) {
+    r.milestones.forEach(function (m) {
+      base++;
+      m.months.forEach(function (mo) {
+        if (mo.from <= want && want <= mo.period) {
+          obj.objCountState(month, mo.state);
+        }
+        if (mo.from <= current) obj.objCountState(whole, mo.state);
+      });
+    });
+  });
+  return { base: base, month: obj.objTallyShare(month),
+           overall: obj.objTallyShare(whole) };
+}
+
+
+module.exports = { SMART, KPI_STANDARD, connect, places, isCounted, spans,
+                   spanAt, monthsOf, counts, counted, entriesOf, progress };

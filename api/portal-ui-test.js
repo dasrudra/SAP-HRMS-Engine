@@ -65,6 +65,17 @@ const DOCS = [
     size: '1 MB', updated: new Date(), path: 'FI-CO / MG / c.doc' }
 ];
 
+/*
+  TWO OBJECTIVES THAT TAKE THE PLACE OF REAL ONES while they are there: the
+  first line that says one of the thirteen is the one, and these come before
+  the plan's own. So they go as soon as they are done with, and also if this
+  stops half way.
+*/
+async function sweepPlaces() {
+  await db.query("DELETE FROM obj_log WHERE ref_id LIKE 'AAP-%'");
+  await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'AAP-%'");
+}
+
 async function sweepDocs() {
   await db.query("DELETE FROM learn WHERE file_id LIKE 'TEST-PRT-%'");
 }
@@ -1131,6 +1142,90 @@ async function main() {
             document.querySelectorAll('[data-remove], [data-archive]'),
             function (b) { return !b.closest('.lrn-card'); });
         }));
+
+  /*
+    ---- TWO PORTALS BESIDE IT, AND SAYING THAT A DOCUMENT HAS CHANGED ----
+
+    "At least 2 documents per month" is counted from this library, and Drive
+    does not say here that a manual was corrected. So a card has a button for
+    it: the same form as adding one, filled in, and saving it as it stands is
+    all there is to do when the file kept its address.
+  */
+  const portals = await p.evaluate(function () {
+    return Array.prototype.slice.call(document.querySelectorAll('.kn-portal'))
+      .map(function (b) {
+        const r = b.getBoundingClientRect();
+        return { view: b.dataset.view, off: b.disabled, w: r.width, top: r.top,
+                 name: b.querySelector('strong').textContent }; });
+  });
+  check('THE RCA PORTAL IS REACHED FROM HERE, BESIDE KNOWLEDGE SHARE',
+        portals.map(function (b) { return b.view + ' ' + b.name; }).join() ===
+          'knowledge Knowledge Share portal,rca RCA portal' &&
+        portals.every(function (b) { return !b.off && b.w > 200; }) &&
+        portals[0].top === portals[1].top, JSON.stringify(portals));
+
+  const OLD_DOC = DOCS[1];
+  await db.query("UPDATE learn SET updated = '2020-01-10 10:00+06' " +
+                 'WHERE file_id = $1', [OLD_DOC.file_id]);
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
+  const updBtn = '[data-update="' + OLD_DOC.file_id + '"]';
+  const covered = await p.evaluate(function (sel) {
+    const b = document.querySelector(sel);
+    b.scrollIntoView({ block: 'center' });
+    const wrap = b.closest('.lrn-cardwrap');
+    const at = function (n) { return n.getBoundingClientRect(); };
+    const over = function (x, y) {
+      return x.left < y.right && y.left < x.right &&
+             x.top < y.bottom && y.top < x.bottom; };
+    return Array.prototype.slice.call(
+      wrap.querySelectorAll('.lrn-card-title, .lrn-archive, [data-remove]'))
+      .filter(function (n) { return over(at(b), at(n)); }).length;
+  }, updBtn);
+  check('AN ADMIN HAS AN UPDATE BUTTON ON EVERY DOCUMENT, over nothing else',
+        await p.evaluate(function () {
+          return document.querySelectorAll('[data-update]').length;
+        }) === srv.count && covered === 0, covered + ' covered');
+
+  await p.click(updBtn);
+  const updForm = await p.evaluate(function () {
+    const v = function (n) {
+      return document.querySelector('#modalBody [name="' + n + '"]').value; };
+    return [v('title'), v('link'), v('type'), v('module'), v('business'),
+            document.getElementById('modalConfirm').textContent].join(' | ');
+  });
+  check('  it opens the form with what is there already',
+        updForm === [OLD_DOC.title, 'https://drive.google.com/file/d/' +
+                     OLD_DOC.file_id + '/view', OLD_DOC.type, OLD_DOC.module,
+                     OLD_DOC.business, 'Update it'].join(' | '), updForm);
+  await p.click('#modalConfirm');
+  await p.waitForFunction(function () {
+    return document.getElementById('modalTitle').textContent === 'Updated';
+  }, null, { timeout: 15000 }).catch(function () { /* said below */ });
+  const updSaid = await p.textContent('#modalTitle');
+  await p.click('#modalConfirm');
+  const updRow = (await db.query(
+    "SELECT title, size, now() - updated < interval '5 minutes' AS today " +
+    'FROM learn WHERE file_id = $1', [OLD_DOC.file_id]))[0];
+  check('SAVED AS IT IS, THE DOCUMENT IS ONE THAT WAS UPDATED TODAY',
+        updSaid === 'Updated' && updRow.today === true &&
+        updRow.title === OLD_DOC.title && updRow.size === OLD_DOC.size,
+        updSaid + ' ' + JSON.stringify(updRow));
+  await db.query('UPDATE learn SET updated = $2 WHERE file_id = $1',
+                 [OLD_DOC.file_id, OLD_DOC.updated]);
+  await db.query("DELETE FROM obj_log WHERE kind = 'LEARN' AND ref_id LIKE " +
+                 "'TEST-PRT-%'");
+  await open(p, 'USER');
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  check('  and nobody else has the button',
+        await p.evaluate(function () {
+          return document.querySelectorAll('[data-update]').length; }) === 0);
+  await open(p, 'ADMIN');
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
 
   // =======================================================================
   console.log('');
@@ -5985,16 +6080,23 @@ async function main() {
       await S.objLiveBeat();
       window.fetch = was;
       delete document.hidden;
-      return asked.filter(function (u) { return /objectives/.test(u); }).join();
+      // What it asked for and not how often: the page has a beat of its own.
+      return asked.filter(function (u, i) {
+        return /objectives/.test(u) && asked.indexOf(u) === i; }).join();
     }, before);
   };
   const quietBeat = await askedOn('');
   const hiddenBeat = await askedOn('hidden');
-  const writing = [await askedOn('task'), await askedOn('plan')].join('');
+  const onSmart = await askedOn('plan');
+  await p.evaluate(function () {
+    document.querySelector('#objList [data-obj-open]').click(); });
+  const writing = [await askedOn(''), await askedOn('task')].join('');
   await p.evaluate(function () {
     window.__portalScreen.objShowSheet('overall'); });
   check('WHILE NOTHING IS RECORDED IT ONLY ASKS WHETHER ANYTHING HAS BEEN',
         quietBeat === '/api/objectives/stamp', quietBeat);
+  check('  ON THE SMART SHEET TOO, which is counted from other pages',
+        onSmart === '/api/objectives/stamp', onSmart);
   check('  and not in a tab nobody is looking at, nor where people are writing',
         hiddenBeat === '' && writing === '',
         JSON.stringify([hiddenBeat, writing]));
@@ -6262,7 +6364,7 @@ async function main() {
   const mayKeep = await p.evaluate(function (id) {
     const S = window.__portalScreen;
     const byHand = S.objSmart(S.OBJ.data).filter(function (m) {
-      return m.auto !== 'UNIQUE_ROLES'; }).length;
+      return !m.auto; }).length;
     const said = Array.prototype.slice.call(
       document.querySelectorAll('#objList .obj-card [data-obj-open]'));
     return {
@@ -6275,7 +6377,7 @@ async function main() {
       hint: document.getElementById('objHint').textContent
     };
   }, GRP[0]);
-  check('AN ORDINARY ACCOUNT IS OFFERED EVERY SMART OBJECTIVE TO RECORD',
+  check('AN ORDINARY ACCOUNT CAN RECORD EVERY SMART OBJECTIVE THAT IS TYPED',
         mayKeep.byHand > 0 && mayKeep.offered === mayKeep.byHand &&
         mayKeep.mine === 'Record' && mayKeep.hint === '',
         JSON.stringify(mayKeep));
@@ -6320,6 +6422,435 @@ async function main() {
         told.typed === 'TEST-PRT too late for this one',
         JSON.stringify(told));
 
+  await open(p, 'ADMIN');
+  await p.evaluate(function () { window.__portalScreen.showView('objective'); });
+  await p.waitForTimeout(1200);
+
+  /*
+    =======================================================================
+    WHERE EACH ONE GETS ITS FIGURE
+    =======================================================================
+
+    The server says where each of the thirteen is counted from, and
+    objective-test.js holds it to that. Here thirteen made-up ones are handed
+    to the page, so that nothing below depends on the plan, the tickets or
+    the day on the machine this runs on. They are handed over back to front.
+  */
+  const cards13 = await p.evaluate(function () {
+    const S = window.__portalScreen, real = S.OBJ.data, six = real.periods;
+    const made = function (no, over) {
+      const m = Object.assign({ id: 'DRAWN-' + no, no: no, rowId: 'DRAWN-' + no,
+        category: 'TEST-PRT', weight: 1, objective: 'Drawn ' + no,
+        milestone: 'Drawn ' + no, parts: [], countType: 'DONE', target: 1,
+        per: 'MONTH', auto: '', every: 1, settled: true, details: '',
+        trackedBy: '', source: '', value: 0, fraction: 0, status: '',
+        note: '', by: 'Zed Somebody', at: 0, history: [] }, over);
+      m.months = [];
+      for (let i = 0; i < six.length; i += m.every) {
+        m.months.push(Object.assign({ from: six[i],
+          period: six[Math.min(i + m.every, six.length) - 1],
+          state: 'pending', at: 0, says: '', byHand: false, note: null,
+          value: null }, m.on));
+      }
+      return { rowId: m.rowId, category: m.category, weight: 1,
+               milestones: [m] };
+    };
+    const counted = function (auto, fraction, state, says, type) {
+      return { auto: auto, fraction: fraction, countType: type || 'PERCENT',
+               on: { state: state, says: says } };
+    };
+    const rows = [
+      made(1, counted('UNIQUE_ROLES', 0.996, 'part', '99 of 100')),
+      made(2, counted('RCA', 0.5, 'part', '1 of 2', 'NUMBER')),
+      made(3, { countType: 'NUMBER', target: 5, settled: false }),
+      made(4, counted('KPI', 1, 'done', '99.80%, the target is 99.50%')),
+      made(5, { countType: 'NUMBER', target: 5, settled: false }),
+      made(6, { every: 6 }),
+      made(7, counted('LEARN', 1, 'late', '2 of 2', 'NUMBER')),
+      made(8, {}),
+      made(9, { every: 3, fraction: 1,
+                on: { state: 'done', note: { t: 'Zed', at: 1 } } }),
+      made(10, { every: 6, on: { state: 'missed' } }),
+      made(11, counted('RCA', 1, 'done', 'Recorded by hand', 'NUMBER')),
+      made(12, counted('KPI', 0, 'pending', '')),
+      made(13, { every: 6 })];
+    rows[10].milestones[0].months.forEach(function (mo) { mo.byHand = true; });
+    S.renderObj(Object.assign({}, real, {
+      plan: Object.assign({}, real.plan, { filled: true, count: 13,
+                                           rows: rows.reverse() }) }));
+
+    const text = function (n) {
+      return n ? n.textContent.replace(/\s+/g, ' ').trim() : ''; };
+    return Array.prototype.slice.call(
+      document.querySelectorAll('#objList .obj-card')).map(function (c) {
+      const won = c.querySelector('.obj-won');
+      const b = c.querySelectorAll('.obj-acts button');
+      return {
+        no: text(c.querySelector('.obj-no')),
+        title: text(c.querySelector('.obj-card-t')),
+        won: won ? text(won) + ' ' + won.className.split(' ').pop() : '',
+        edge: c.classList.contains('is-won'),
+        pct: text(c.querySelector('.obj-prog-top b')),
+        pips: c.querySelectorAll('.obj-pips i').length,
+        under: Array.prototype.slice.call(c.querySelectorAll('.obj-prog-top ' +
+          '~ div span')).map(text).join(' '),
+        note: text(c.querySelector('.obj-card-s')),
+        button: b.length === 1 ? text(b[0]) : String(b.length),
+        goes: b.length ? (b[0].getAttribute('data-obj-view') ||
+          b[0].getAttribute('data-obj-sheet') ||
+          (b[0].hasAttribute('data-obj-open') ? 'opens' : '')) : ''
+      };
+    });
+  });
+  const dn = function (no) { return cards13[no - 1] || {}; };
+  check('THE SMART OBJECTIVES ARE IN THEIR ORDER, with the number on each',
+        cards13.length === 13 && cards13.every(function (c, i) {
+          return c.no === String(i + 1) && c.title === 'Drawn ' + (i + 1); }),
+        cards13.map(function (c) { return c.no + '=' + c.title; }).join(', '));
+  check('ONE THAT HAS MET ITS TARGET SAYS ACHIEVED, IN GREEN',
+        dn(4).won === 'Achieved is-y' && dn(4).edge && dn(4).pct === '100%' &&
+        dn(9).won === 'Achieved is-y' && dn(9).edge,
+        JSON.stringify([dn(4), dn(9)]).slice(0, 300));
+  check('  one that met it after the month closed says it in yellow',
+        dn(7).won === 'Achieved is-l' && !dn(7).edge, JSON.stringify(dn(7)));
+  check('  AND ONE THAT IS SHORT OF IT BY A HAIR DOES NOT SAY IT AT ALL',
+        dn(1).won === '' && dn(1).pct === '99%' && !dn(1).edge &&
+        cards13.filter(function (c) { return c.won; }).length === 4,
+        JSON.stringify(dn(1)));
+  const goes = function (no) { return dn(no).button + ' > ' + dn(no).goes; };
+  check('EACH COUNTED ONE HAS THE WAY TO WHERE IT IS COUNTED, and no Record',
+        goes(1) === 'View roles > task' && goes(2) === 'View RCAs > rca' &&
+        goes(4) === 'View KPI > kpi1' &&
+        goes(7) === 'View library > learnings',
+        [goes(1), goes(2), goes(4), goes(7)].join(', '));
+  check('  the others are recorded here, or updated once they have been',
+        [3, 5, 6, 8, 10, 13].every(function (n) {
+          return goes(n) === 'Record > opens'; }) &&
+        goes(9) === 'Update > opens',
+        [goes(3), goes(6), goes(9)].join(', '));
+  check('  and each says where its figure is from',
+        dn(2).note === 'counted automatically from the RCA portal \u00b7 ' +
+                       '1 of 2 this month' &&
+        dn(4).note === 'counted automatically from the KPI Engine \u00b7 ' +
+                       '99.80%, the target is 99.50%' &&
+        /from the KPI Engine \u00b7 no figure for \w+ \d+ yet$/
+          .test(dn(12).note) &&
+        dn(11).note === 'Recorded by Zed Somebody by hand',
+        [dn(2).note, dn(4).note, dn(12).note, dn(11).note].join(' | '));
+  const spanName = await p.evaluate(function () {
+    const S = window.__portalScreen, six = S.OBJ.data.periods;
+    const of = function (name, i, j) {
+      return S[name](six[i]) + (name === 'objMonthName' ? ' to ' : ' \u2013 ') +
+             S[name](six[j]); };
+    return { all: of('objMonthName', 0, 5), long: of('objMonthShort', 0, 5),
+             halves: of('objMonthShort', 0, 2) + ' ' +
+                     of('objMonthShort', 3, 5) };
+  });
+  check('ONE RECORDED ONCE IN SIX MONTHS HAS ONE MARK, AND ONCE IN THREE TWO',
+        dn(6).pips === 1 && dn(6).under === spanName.long &&
+        dn(9).pips === 2 && dn(9).under === spanName.halves &&
+        dn(8).pips === 6 && dn(4).pips === 6,
+        JSON.stringify([dn(6).under, dn(9).under, dn(8).under]));
+  check('  and says which months it is waiting for',
+        dn(6).note === 'Nothing recorded for ' + spanName.all, dn(6).note);
+
+  /* ---- the ways there, on the month that is on the page ---- */
+  const thereBy = async function (no) {
+    await p.evaluate(function (n) {
+      const c = Array.prototype.slice.call(
+        document.querySelectorAll('#objList .obj-card'))[n - 1];
+      c.querySelector('.obj-acts button').click();
+    }, no);
+    await p.waitForTimeout(150);
+    return p.evaluate(function () {
+      const S = window.__portalScreen;
+      const at = document.getElementById('portalRoot').dataset.page +
+        (S.OBJ.sheet === 'task' ? ' task' : '');
+      S.objShowSheet('plan');
+      S.showView('objective');
+      return at;
+    });
+  };
+  const wentTo = [await thereBy(1), await thereBy(2), await thereBy(7)];
+  check('PRESSING ONE GOES TO THE ROLES, THE RCA PORTAL OR THE LIBRARY',
+        wentTo.join() === 'objective task,rca,learnings', wentTo.join());
+  const kpiMonth = objSrv.periods[0];
+  await p.evaluate(function (m) { window.__portalScreen.OBJ.period = m; },
+                   kpiMonth);
+  await Promise.all([
+    p.waitForURL(/kpi1\.html/, { timeout: 15000 }),
+    p.evaluate(function () {
+      document.querySelector('[data-obj-view="kpi1"]').click(); })]);
+  check('AND FOR THE KPI, TO THE KPI PAGE ON THAT SAME MONTH',
+        p.url() === BASE + '/kpi1.html?period=' + kpiMonth, p.url());
+
+  /*
+    ---- one entry for the six months, kept from the page ----
+
+    A line of this file's own that is one of the thirteen while it is there,
+    because it comes before the plan's. So is the RCA one below. They are the
+    server's from here on.
+  */
+  await sweepPlaces();
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
+                           milestone, count_type, target, per, owner,
+                           auto_source)
+     VALUES ('AAP-1', $1, 'TEST-PRT Placed', 1, 'TEST-PRT the go-to-market way',
+             'TEST-PRT the go-to-market way', 'NUMBER', 5, 'MONTH', '', ''),
+            ('AAP-2', $2, 'TEST-PRT Placed', 1, 'TEST-PRT at least 2 RCA',
+             'TEST-PRT at least 2 RCA', 'NUMBER', 5, 'MONTH', '', '')`,
+    [OBJ_ROW + '-P1', OBJ_ROW + '-P2']);
+  await open(p, 'ADMIN');
+  await p.evaluate(function () { window.__portalScreen.showView('objective'); });
+  await p.waitForSelector('[data-obj-open="AAP-1"]', { timeout: 20000 });
+
+  await p.click('[data-obj-open="AAP-1"]');
+  const spanWas = await entryNow();
+  const spanSeen = await p.evaluate(function () {
+    const c = document.querySelector('.obj-card.is-open');
+    // Six squares of 46 and the gaps between them.
+    return { label: c.querySelector('.obj-fl').textContent,
+             square: c.querySelector('.obj-day').textContent,
+             wide: c.querySelector('.obj-day').offsetWidth,
+             live: !c.querySelector('.obj-day').disabled,
+             counting: Boolean(c.querySelector('[data-obj-counting]')) };
+  });
+  check('IT OPENS ON ONE SQUARE AS WIDE AS THE SIX MONTHS, and one note',
+        spanWas.days === '-' && spanWas.boxes === 1 && spanWas.saves === 1 &&
+        spanWas.figures === 0 && spanWas.month === spanName.all &&
+        spanSeen.square === spanName.long && spanSeen.wide > 6 * 46 &&
+        spanSeen.live === true &&
+        /^One entry for the 6 months/.test(spanSeen.label),
+        JSON.stringify([spanWas, spanSeen]).slice(0, 300));
+  check('  with nothing to set about how it is counted',
+        spanSeen.counting === false);
+  await p.fill('[data-obj-nbox]', 'TEST-PRT held once');
+  await keepEntry();
+  const spanNow = await entryNow();
+  const spanRow = await db.query(
+    "SELECT period, marks, notes->'0'->>'t' AS said, by_id FROM obj_log " +
+    "WHERE ref_id = 'AAP-1'");
+  check('ONE NOTE, AND THE SIX MONTHS ARE DONE',
+        spanNow.days === 'y*' && spanNow.read === 'TEST-PRT held once' &&
+        spanNow.tile === spanWas.tile + 1 &&
+        JSON.stringify(spanRow) === JSON.stringify([{
+          period: objSrv.periods[5], marks: 'Y', said: 'TEST-PRT held once',
+          by_id: ADMIN_ID }]),
+        JSON.stringify([spanNow.days, spanNow.tile, spanRow]));
+  await p.click('.obj-up-foot [data-obj-close]');
+  check('  its card says so, with the number it has',
+        await p.evaluate(function () {
+          const c = document.querySelector('[data-obj-open="AAP-1"]')
+            .closest('.obj-card');
+          return c.classList.contains('is-won') &&
+                 c.querySelector('.obj-no').textContent === '10' &&
+                 c.querySelector('.obj-acts').textContent === 'Update'; }));
+
+  /*
+    =======================================================================
+    THE RCA PORTAL, and the objective that is counted from it
+    =======================================================================
+  */
+  const rcaCard = function () {
+    return p.evaluate(function () {
+      const m = window.__portalScreen.objSmartById('AAP-2');
+      const c = Array.prototype.slice.call(
+        document.querySelectorAll('#objList .obj-card')).filter(function (x) {
+        return /TEST-PRT at least 2 RCA/.test(x.textContent); })[0];
+      return { n: m.value, says: c.querySelector('.obj-card-s').textContent };
+    });
+  };
+  const rcaSaysN = function (n) {
+    return p.waitForFunction(function (want) {
+      return window.__portalScreen.objSmartById('AAP-2').value === want;
+    }, n, { timeout: 8000 }).then(function () { return true; },
+                                  function () { return false; });
+  };
+  const rcaPage = function () {
+    return p.evaluate(function () {
+      const t = function (n) {
+        return n ? n.textContent.replace(/\s+/g, ' ').trim() : ''; };
+      const all = function (sel) {
+        return Array.prototype.slice.call(document.querySelectorAll(sel)); };
+      return {
+        page: document.getElementById('portalRoot').dataset.page,
+        title: t(document.querySelector('.kn-title')),
+        add: t(document.getElementById('knNew')),
+        tiles: all('#knStats .lrn-stat').map(t),
+        ids: all('#knList .kn-item').map(function (b) { return b.dataset.id; }),
+        heads: all('#knList .kn-when').map(t),
+        month: !document.getElementById('knMonthField').hidden,
+        months: all('#knFMonth option').map(function (o) { return o.value; }),
+        on: document.getElementById('knFMonth').value,
+        empty: t(document.querySelector('#knList .kn-empty strong'))
+      };
+    });
+  };
+  const listRead = function (what) {
+    return p.waitForResponse(function (r) {
+      return r.request().method() === 'GET' &&
+             r.url().replace(BASE, '') === what; }, { timeout: 15000 });
+  };
+  await db.query("DELETE FROM knowledge WHERE title LIKE 'TEST-PRT %'");
+  const rca0 = await rcaCard();
+  // With another card open, where the page asks nothing until it is left.
+  await p.click('[data-obj-open="AAP-1"]');
+  await Promise.all([listRead('/api/knowledge?shelf=rca'),
+                     p.click('[data-obj-view="rca"]')]);
+  await p.waitForTimeout(200);
+  const rp0 = await rcaPage();
+  check('VIEW RCAS OPENS THE RCA PORTAL, WITH ITS OWN WORDS ON IT',
+        rp0.page === 'rca' && rp0.title === 'Root Cause Analysis' &&
+        /New RCA$/.test(rp0.add) && rp0.month === true &&
+        rp0.tiles.length === 3 && /This month$/.test(rp0.tiles[0]),
+        JSON.stringify(rp0).slice(0, 260));
+
+  await p.click('#knNew');
+  const rpNew = await rcaPage();
+  const upToNow = objSrv.periods.filter(function (m) {
+    return m <= objSrv.current; });
+  check('AN RCA IS FOR A MONTH, and it opens on the one it is',
+        rpNew.on === objSrv.current &&
+        rpNew.months.join() === upToNow.join(), JSON.stringify(
+          [rpNew.months, rpNew.on]));
+  await p.click('#knPost');
+  const noTitle = await p.textContent('#knNote');
+  await p.fill('#knFTitle', 'TEST-PRT root cause');
+  await p.click('#knPost');
+  const noBody = await p.textContent('#knNote');
+  await p.fill('#knFBody', 'TEST-PRT the job had no restart step.');
+  await Promise.all([listRead('/api/knowledge?shelf=rca'),
+                     p.click('#knPost')]);
+  await p.waitForTimeout(250);
+  const rp1 = await rcaPage();
+  const rcaRow = (await db.query(
+    "SELECT share_id, author_id FROM knowledge WHERE title = 'TEST-PRT root " +
+    "cause'"))[0] || {};
+  check('WHAT IS SAVED IS IN THE LIST, UNDER ITS MONTH',
+        String(rcaRow.share_id).indexOf(
+          'R' + objSrv.current.replace('-', '') + '-') === 0 &&
+        rcaRow.author_id === ADMIN_ID && rp1.ids.indexOf(rcaRow.share_id) !== -1 &&
+        rp1.ids.length === rp0.ids.length + 1 &&
+        rp1.heads[0].indexOf(await p.evaluate(function (m) {
+          return window.__portalScreen.objMonthName(m); }, objSrv.current)) === 0,
+        JSON.stringify([rcaRow, rp1.heads]));
+  check('  it needs a title, and something in it',
+        noTitle.length > 0 && noBody.length > 0 && noTitle !== noBody,
+        noTitle + ' | ' + noBody);
+
+  await Promise.all([listRead('/api/knowledge'),
+                     p.evaluate(function () {
+                       window.__portalScreen.showView('knowledge'); })]);
+  await p.waitForTimeout(200);
+  const kn1 = await rcaPage();
+  check('KNOWLEDGE SHARE HAS ITS OWN WORDS BACK, AND NOT THE RCA',
+        kn1.title === 'What we worked out' && /New Share$/.test(kn1.add) &&
+        kn1.month === false && kn1.heads.length === 0 &&
+        kn1.ids.indexOf(rcaRow.share_id) === -1 &&
+        kn1.tiles.length === 3 && /Shares$/.test(kn1.tiles[0]),
+        JSON.stringify(kn1).slice(0, 260));
+
+  await p.evaluate(function () { window.__portalScreen.showView('objective'); });
+  const cameUp = await rcaSaysN(rca0.n + 1);
+  const rca1 = await rcaCard();
+  check('BACK ON THE SHEET THE OBJECTIVE HAS ONE MORE, whatever is open on it',
+        cameUp && rca1.says.indexOf((rca0.n + 1) + ' of 2 this month') !== -1 &&
+        await p.evaluate(function () {
+          return window.__portalScreen.OBJ.openId === 'AAP-1'; }),
+        rca0.says + ' then ' + rca1.says);
+
+  await Promise.all([listRead('/api/knowledge?shelf=rca'),
+                     p.click('[data-obj-view="rca"]')]);
+  await p.waitForTimeout(200);
+  await p.click('.kn-item[data-id="' + rcaRow.share_id + '"]');
+  const reading = await p.evaluate(function () {
+    return { title: document.getElementById('knTitle').textContent,
+             meta: document.getElementById('knMeta').textContent,
+             body: document.getElementById('knView').textContent }; });
+  check('  it is read there like any share, and says the month it is for',
+        reading.title === 'TEST-PRT root cause' &&
+        / for \w+ \d{4}/.test(' ' + reading.meta) &&
+        /no restart step/.test(reading.body), JSON.stringify(reading));
+  const leftOn = await p.evaluate(function () {
+    window.__portalScreen.showView('knowledge');
+    // Before anything has answered.
+    return ['knTitle', 'knMeta', 'knView', 'knStats'].map(function (id) {
+      return document.getElementById(id).textContent; }).join(' | '); });
+  check('  AND NONE OF IT IS LEFT ON THE OTHER ONE, not even while that loads',
+        !/root cause|restart step|RCA/i.test(leftOn) &&
+        /^Nothing open yet/.test(leftOn), leftOn);
+  await Promise.all([listRead('/api/knowledge?shelf=rca'),
+    p.evaluate(function () { window.__portalScreen.showView('rca'); })]);
+  await p.click('.kn-item[data-id="' + rcaRow.share_id + '"]');
+  p.once('dialog', function (d) { d.accept(); });
+  await Promise.all([listRead('/api/knowledge?shelf=rca'),
+                     p.click('#knDelete')]);
+  await p.waitForTimeout(200);
+  const rp2 = await rcaPage();
+  await p.evaluate(function () { window.__portalScreen.showView('objective'); });
+  check('  REMOVED, IT IS OUT OF THE LIST AND OUT OF THE COUNT',
+        rp2.ids.join() === rp0.ids.join() && await rcaSaysN(rca0.n),
+        JSON.stringify([rp0.ids.length, rp2.ids.length]));
+
+  /*
+    THE LIST IS SLOW AND SOMEBODY IS NOT. The months to pick come with the
+    list, and a form opened before it has arrived has none to pick from.
+  */
+  await p.route('**/api/knowledge?shelf=rca', async function (route) {
+    await new Promise(function (r) { setTimeout(r, 900); });
+    await route.continue();
+  });
+  await Promise.all([listRead('/api/knowledge?shelf=rca'),
+    p.evaluate(function () {
+      window.__portalScreen.showView('knowledge');
+      window.__portalScreen.showView('rca');
+      document.getElementById('knNew').click(); })]);
+  await p.waitForTimeout(150);
+  await p.unroute('**/api/knowledge?shelf=rca');
+  const early = await rcaPage();
+  check('  a form opened before the list has come still gets its months',
+        early.on === objSrv.current, JSON.stringify(early.months));
+
+  /*
+    THE SAVE BUTTON IS ON THE SCREEN OF A SMALL LAPTOP. The form was drawn in
+    the middle of the page and not of the window, so on a short one its lower
+    end was under the edge, with nothing to scroll.
+  */
+  const sizeWas = p.viewportSize();
+  const reach = [];
+  for (const view of ['rca', 'knowledge']) {
+    for (const size of [[1366, 640], [1260, 600], [1000, 600], [390, 700]]) {
+      await p.setViewportSize({ width: size[0], height: size[1] });
+      await p.evaluate(async function (v) {
+        window.__portalScreen.showView(v);
+        document.getElementById('knNew').click();
+        // Once the page has come in, which it is still doing under it.
+        await Promise.all(document.getElementById('view-knowledge')
+          .getAnimations().map(function (a) {
+            return a.finished.catch(function () { /* it was cut short */ });
+          }));
+      }, view);
+      reach.push(await p.evaluate(function () {
+        const b = document.getElementById('knPost').getBoundingClientRect();
+        const box = document.querySelector('.kn-sheet-box');
+        const r = box.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2,
+                                              b.top + b.height / 2);
+        // And its lower edge is its own, and not the footer's.
+        const edge = document.elementFromPoint(r.left + r.width / 2,
+                                               r.bottom - 3);
+        return b.top >= 0 && b.bottom <= window.innerHeight &&
+               Boolean(hit) && hit.id === 'knPost' && box.contains(edge);
+      }));
+      await p.click('#knCancel');
+    }
+  }
+  await p.setViewportSize(sizeWas);
+  check('THE SAVE BUTTON OF BOTH FORMS IS ON THE SCREEN, however short it is',
+        reach.length === 8 && reach.every(Boolean), reach.join());
+
+  await sweepPlaces();
   await open(p, 'ADMIN');
   await p.evaluate(function () { window.__portalScreen.showView('objective'); });
   await p.waitForTimeout(1200);
@@ -6489,7 +7020,8 @@ async function main() {
         JSON.stringify(posted));
   check('AND IT IS IN THE DATABASE, not only on the screen',
         (await db.query(
-          "SELECT count(*)::int AS n FROM knowledge WHERE title = $1",
+          "SELECT count(*)::int AS n FROM knowledge WHERE title = $1 " +
+          "AND share_id LIKE 'K%'",
           ['TEST-PRT ' + KN_ID]))[0].n === 1);
   check('with the author taken from the token and not from the form',
         (await db.query(
@@ -8396,6 +8928,7 @@ main().catch(async function (err) {
   console.error('\n  Failed: ' + err.message + '\n' + err.stack + '\n');
   recap();
   try { await sweepDocs(); } catch (e) { /* best effort */ }
+  try { await sweepPlaces(); } catch (e) { /* best effort */ }
   try { await db.pool.end(); } catch (e) { /* best effort */ }
   process.exit(1);
 });

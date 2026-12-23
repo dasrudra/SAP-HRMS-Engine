@@ -18,13 +18,15 @@
  * which is the same bargain the other 250 documents are on, and the reason
  * a 27 MB manual costs this database nothing.
  *
- * Removing a document removes the row. The file stays in Drive. Anybody
+ * Updating one says that it changed, and points at the new file where there
+ * is one. Removing a document removes the row. The file stays in Drive. Anybody
  * with the link still has it, and if the document is also in the scanned
  * folder it comes back on the next import - see remove() for why that is
  * said out loud rather than quietly prevented.
  */
 
 const db = require('./db');
+const obj = require('./objectives');
 const content = require('./content');
 
 
@@ -198,6 +200,155 @@ async function add(fields, by) {
 }
 
 
+// ---------------------------------------------------------------------------
+// What was added or updated, by month
+// ---------------------------------------------------------------------------
+/*
+  A DOCUMENT HAS ONE DATE, THE LAST TIME IT CHANGED. So one updated in
+  October and again in December says December, and October would lose a
+  document that somebody did update - and the objective that counts them, two
+  every month, would turn red on a month long closed.
+
+  What a closed month had is therefore written down before anything takes the
+  date away: a row of obj_log of its own kind, one for each document in each
+  month, under the document's id. byMonth reads those and the dates together
+  and counts a document once.
+*/
+const KEPT = 'LEARN';
+
+/** The months a document changed in, as its own two dates have it. */
+function monthsOf(row) {
+  return [row.updated, row.added_at].filter(Boolean).map(function (at) {
+    return obj.objPeriodOf(new Date(at)); });
+}
+
+/** How many documents were added or updated in each month: { '2026-11': 3 }. */
+async function byMonth() {
+  const seen = {};
+  const add = function (month, id) {
+    (seen[month] = seen[month] || {})[id] = true; };
+
+  (await db.query('SELECT file_id, updated, added_at FROM learn'))
+    .forEach(function (r) {
+      monthsOf(r).forEach(function (month) { add(month, r.file_id); }); });
+  (await db.query('SELECT period, ref_id FROM obj_log WHERE kind = $1', [KEPT]))
+    .forEach(function (r) { add(r.period, r.ref_id); });
+
+  const out = {};
+  Object.keys(seen).forEach(function (month) {
+    out[month] = Object.keys(seen[month]).length; });
+  return out;
+}
+
+/**
+ * Writes down what the closed months had, for the documents named - or for
+ * all of them, with this month as well, when the whole library is about to be
+ * loaded again. `client` is whoever is about to change them.
+ */
+async function keepMonths(client, ids) {
+  const now = obj.objPeriodOf(new Date());
+  const months = obj.objPeriods().filter(function (p) {
+    return ids ? p < now : p <= now; });
+
+  const rows = (await client.query(
+    'SELECT file_id, updated, added_at FROM learn ' +
+    'WHERE $1::text[] IS NULL OR file_id = ANY($1)', [ids || null])).rows;
+  const periods = [], refs = [];
+  rows.forEach(function (r) {
+    monthsOf(r).forEach(function (month) {
+      if (months.indexOf(month) === -1) return;
+      periods.push(month);
+      refs.push(r.file_id);
+    });
+  });
+  if (!refs.length) return;
+  await client.query(
+    `INSERT INTO obj_log (period, kind, ref_id, at)
+     SELECT DISTINCT t.period, $1, t.ref_id, now()
+       FROM unnest($2::text[], $3::text[]) AS t(period, ref_id)
+     ON CONFLICT DO NOTHING`, [KEPT, periods, refs]);
+}
+
+
+/**
+ * A document that has been updated.
+ *
+ * The same form it was added with, filled in. Saving it is what says that it
+ * changed today, so nothing on it has to be different: a manual corrected in
+ * place in Drive keeps its address and its title.
+ *
+ * A NEW FILE IS THE SAME DOCUMENT. With another link in the box the card
+ * points at that one from now on, and the months it was counted in go with it.
+ */
+async function update(id, fields, by) {
+  const was = String(id == null ? '' : id).trim();
+  const wrong = problemWith(fields);
+  if (wrong) return { ok: false, error: wrong, id: '', title: '' };
+
+  const now = driveIdFrom(fields.link);
+  const title = String(fields.title).trim();
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    const say = async function (error) {
+      await client.query('ROLLBACK');
+      return { ok: false, error: error, id: was, title: '' };
+    };
+
+    const had = (await client.query(
+      'SELECT kind, archived FROM learn WHERE file_id = $1 FOR UPDATE',
+      [was])).rows[0];
+    if (!had || had.archived) {
+      return await say('That document is not in the library any more. Press ' +
+                       'Ctrl+F5 to see the library as it is now.');
+    }
+    if (now !== was) {
+      const taken = (await client.query(
+        'SELECT title FROM learn WHERE file_id = $1', [now])).rows[0];
+      if (taken) {
+        return await say('That file is already in the library as "' +
+                         taken.title + '".');
+      }
+    }
+
+    await keepMonths(client, [was]);
+    if (now !== was) {
+      await client.query(
+        `INSERT INTO obj_log (period, kind, ref_id, at)
+         SELECT period, kind, $2, at FROM obj_log
+          WHERE kind = $3 AND ref_id = $1
+         ON CONFLICT DO NOTHING`, [was, now, KEPT]);
+      await client.query(
+        'DELETE FROM obj_log WHERE kind = $2 AND ref_id = $1', [was, KEPT]);
+    }
+
+    /*
+      One that points at a new file is nobody's but this library's until the
+      folder is scanned again, so it is marked the way an added one is, or
+      that scan would take it for a document that has gone from the folder.
+    */
+    const kind = kindFromTitle(title);
+    await client.query(
+      `UPDATE learn
+          SET file_id = $2, title = $3, type = $4, module = $5, business = $6,
+              kind = $7, size = CASE WHEN $1 = $2 THEN size ELSE '' END,
+              updated = now(),
+              added_by = CASE WHEN $1 = $2 THEN added_by ELSE $8 END
+        WHERE file_id = $1`,
+      [was, now, title, String(fields.type).trim(),
+       String(fields.module).trim(), String(fields.business || '').trim(),
+       kind === 'file' ? had.kind : kind, String(by || '')]);
+    await client.query('COMMIT');
+    return { ok: true, error: '', id: now, title: title };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+
 /**
  * Removes one document from the library.
  *
@@ -219,6 +370,7 @@ async function remove(id) {
   const want = String(id == null ? '' : id).trim();
   if (!want) return { ok: false, error: 'No document named.', title: '' };
 
+  await keepMonths(db.pool, [want]);
   const got = await db.query(
     'DELETE FROM learn WHERE file_id = $1 RETURNING title, added_by', [want]);
 
@@ -234,5 +386,6 @@ async function remove(id) {
 
 
 module.exports = {
-  driveIdFrom, kindFromTitle, problemWith, known, add, remove, KINDS
+  driveIdFrom, kindFromTitle, problemWith, known, add, update, remove,
+  byMonth, keepMonths, KINDS
 };

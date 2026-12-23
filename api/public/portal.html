@@ -914,14 +914,14 @@
       </button>
 
       <div class="kn-head">
+        <!--
+          TWO PORTALS ON THIS ONE SCREEN, Knowledge Share and RCA, so the
+          words are not here. Each data-kn names one of them in KN_SAY.
+        -->
         <div class="kn-head-words">
-          <span class="kn-eyebrow">Knowledge Share</span>
-          <h1 class="kn-title">What we worked out</h1>
-          <p class="kn-sub">
-            Notes, screenshots and walkthroughs from the team. Not approved
-            documents - those are in Learnings. Anybody signed in can add
-            to this.
-          </p>
+          <span class="kn-eyebrow" data-kn="name"></span>
+          <h1 class="kn-title" data-kn="title"></h1>
+          <p class="kn-sub" data-kn="sub"></p>
         </div>
         <div class="kn-stats" id="knStats"></div>
       </div>
@@ -931,9 +931,9 @@
           The Library. A feed, and the New Share button above it, because
           the thing somebody most often wants on this page is to add to it.
         -->
-        <aside class="lrn-tree kn-tree" aria-label="Shared knowledge">
+        <aside class="lrn-tree kn-tree" aria-label="What has been shared">
           <button class="kn-new" id="knNew" type="button">
-            <span aria-hidden="true">+</span> New Share
+            <span aria-hidden="true">+</span> <b data-kn="add"></b>
           </button>
           <div class="kn-list" id="knList"></div>
         </aside>
@@ -943,9 +943,7 @@
             <span class="kn-avatar" id="knAvatar" aria-hidden="true"></span>
             <span class="lrn-pane-who">
               <strong id="knTitle">Nothing open yet</strong>
-              <span class="lrn-pane-meta" id="knMeta">
-                Pick something on the left, or share what you know.
-              </span>
+              <span class="lrn-pane-meta" id="knMeta"></span>
             </span>
             <!--
               DOWNLOAD FOR EVERYBODY, REMOVE FOR THE AUTHOR. Download comes
@@ -986,7 +984,7 @@
         <div class="kn-sheet-box" role="dialog" aria-modal="true"
              aria-labelledby="knSheetTitle">
           <div class="kn-sheet-head">
-            <strong id="knSheetTitle">Share what you know</strong>
+            <strong id="knSheetTitle" data-kn="sheet"></strong>
             <button class="kn-sheet-x" id="knCancel" type="button"
                     aria-label="Close">&#xD7;</button>
           </div>
@@ -995,13 +993,19 @@
             <label class="kn-field">
               <span>Title</span>
               <input type="text" id="knFTitle" maxlength="200" autocomplete="off"
-                     placeholder="What is this about?">
+                     data-kn-hint="about">
+            </label>
+
+            <!-- On an RCA only: the month it counts in on the SMART sheet. -->
+            <label class="kn-field" id="knMonthField" hidden>
+              <span>Month</span>
+              <select id="knFMonth"></select>
             </label>
 
             <label class="kn-field">
-              <span>What you want to say</span>
+              <span data-kn="body"></span>
               <textarea id="knFBody" rows="8" maxlength="20000"
-                        placeholder="Type it out - the steps, the gotcha, what you tried first."></textarea>
+                        data-kn-hint="hint"></textarea>
             </label>
 
             <label class="kn-field">
@@ -1034,7 +1038,8 @@
           <div class="kn-sheet-foot">
             <div class="kn-bar" id="knBar" hidden><span></span></div>
             <button class="lrn-btn" id="knCancel2" type="button">Cancel</button>
-            <button class="lrn-btn is-primary" id="knPost" type="button">Share it</button>
+            <button class="lrn-btn is-primary" id="knPost" type="button"
+                    data-kn="save"></button>
           </div>
         </div>
       </div>
@@ -1370,30 +1375,54 @@
           Two pages that look the same would invite somebody to quote a
           colleague's screenshot as policy.
         -->
-        <button class="kn-portal" type="button" data-view="knowledge">
-          <span class="kn-portal-mark" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
-                 stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-                 stroke-linejoin="round">
-              <path d="M12 7.5c0-1.9-1.8-3-4.5-3S3 5.3 3 5.3v12s1.8-1.3 4.5-1.3
-                       S12 17.1 12 19"/>
-              <path d="M12 7.5c0-1.9 1.8-3 4.5-3S21 5.3 21 5.3v12s-1.8-1.3-4.5-1.3
-                       S12 17.1 12 19"/>
-            </svg>
-          </span>
-          <span class="kn-portal-who">
-            <strong>Knowledge Share portal</strong>
-            <span>What the team has worked out - notes, screenshots and
-                  walkthroughs from colleagues</span>
-          </span>
-          <span class="kn-portal-go" aria-hidden="true">
-            <svg viewBox="0 0 16 16" width="14" height="14" fill="none"
-                 stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                 stroke-linejoin="round">
-              <path d="M6 3.5L10.5 8 6 12.5"/>
-            </svg>
-          </span>
-        </button>
+        <div class="kn-portals">
+          <button class="kn-portal" type="button" data-view="knowledge">
+            <span class="kn-portal-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
+                   stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                   stroke-linejoin="round">
+                <path d="M12 7.5c0-1.9-1.8-3-4.5-3S3 5.3 3 5.3v12s1.8-1.3 4.5-1.3
+                         S12 17.1 12 19"/>
+                <path d="M12 7.5c0-1.9 1.8-3 4.5-3S21 5.3 21 5.3v12s-1.8-1.3-4.5-1.3
+                         S12 17.1 12 19"/>
+              </svg>
+            </span>
+            <span class="kn-portal-who">
+              <strong>Knowledge Share portal</strong>
+              <span>What the team has worked out - notes, screenshots and
+                    walkthroughs from colleagues</span>
+            </span>
+            <span class="kn-portal-go" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+                   stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round">
+                <path d="M6 3.5L10.5 8 6 12.5"/>
+              </svg>
+            </span>
+          </button>
+          <button class="kn-portal" type="button" data-view="rca">
+            <span class="kn-portal-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none"
+                   stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
+                   stroke-linejoin="round">
+                <circle cx="10.5" cy="10.5" r="6.5"/>
+                <path d="M15.3 15.3L20.5 20.5M10.5 7.5v3.4M10.5 13.6v.01"/>
+              </svg>
+            </span>
+            <span class="kn-portal-who">
+              <strong>RCA portal</strong>
+              <span>Root cause analyses and preventive actions, month by
+                    month</span>
+            </span>
+            <span class="kn-portal-go" aria-hidden="true">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none"
+                   stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                   stroke-linejoin="round">
+                <path d="M6 3.5L10.5 8 6 12.5"/>
+              </svg>
+            </span>
+          </button>
+        </div>
 
 
         <!--
@@ -1606,7 +1635,12 @@
 
   /* Which pages this file actually has, in nav order. */
   const PAGES = ['home', 'about', 'team', 'partners', 'projects',
-               'objective', 'learnings', 'knowledge', 'byweekly', 'links'];
+               'objective', 'learnings', 'knowledge', 'rca', 'byweekly',
+               'links'];
+
+  /* One of them has no screen of its own: it is Knowledge Share's, with the
+     other shelf on it. See openKnowledge. */
+  const DRAWN_ON = { rca: 'knowledge' };
 
   /*
     THE ONE TAB THAT IS NOT A PAGE. Portal.html: "KPI Engine carries
@@ -1824,7 +1858,7 @@
 
     const root = byId('portalRoot');
     root.querySelectorAll('.view').forEach(function (section) {
-      section.hidden = section.id !== 'view-' + name;
+      section.hidden = section.id !== 'view-' + (DRAWN_ON[name] || name);
     });
     root.dataset.page = name;
 
@@ -1865,6 +1899,13 @@
     showView(state.trail.pop(), { back: true });
   }
 
+  /** Opens a page, or hands over to the dashboard, on a month if it has one. */
+  function goTo(view, period) {
+    if (!ELSEWHERE[view]) { showView(view); return; }
+    window.location.href = ELSEWHERE[view] +
+      (period ? '?period=' + encodeURIComponent(period) : '');
+  }
+
   /** Hidden until there is somewhere to go back to. */
   function paintBack() {
     const el = byId('portalBack');
@@ -1878,6 +1919,7 @@
 
   /** What a view is called, for the Back button's tooltip. */
   function viewTitle(name) {
+    if (name === 'rca') return 'the RCA portal';
     const el = document.querySelector('.portal-tab[data-view="' + name + '"]');
     const text = el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
     return text || name;
@@ -1924,7 +1966,7 @@
     */
     if (name === 'objective') {
       wireObjective();
-      if (OBJ.data) objLiveBeat();
+      if (OBJ.data) objLiveBeat(true);
       else loadObjective('');
       return;
     }
@@ -1934,7 +1976,8 @@
       page is opened rather than at boot. Most visits to the portal never
       go near either of these.
     */
-    if (name === 'knowledge') { wireKnowledge(); loadKnowledge(); return; }
+    if (name === 'knowledge') { openKnowledge(''); return; }
+    if (name === 'rca') { openKnowledge('rca'); return; }
     if (name === 'byweekly') { loadByWeekly(); return; }
 
     /*
@@ -1995,10 +2038,7 @@
         if (!view) return;
         if (button.disabled) return;
 
-        button.addEventListener('click', function () {
-          if (ELSEWHERE[view]) { window.location.href = ELSEWHERE[view]; return; }
-          showView(view);
-        });
+        button.addEventListener('click', function () { goTo(view); });
       });
 
     bind('portalBack', 'click', goBack);
@@ -3053,6 +3093,12 @@
         reaches - one of them will open the reader AND archive the
         document.
       */
+      (admin && !archived
+        ? '<button class="lrn-update" type="button" ' +
+            'data-update="' + escapeHtml(d.id) + '" ' +
+            'title="It has been corrected, or replaced by a new file">' +
+            'Update</button>'
+        : '') +
       (admin
         ? '<button class="lrn-archive" type="button" ' +
             'data-archive="' + escapeHtml(d.id) + '" ' +
@@ -3105,6 +3151,14 @@
 
 
   function wireLearnCards() {
+    document.querySelectorAll('[data-update]').forEach(function (button) {
+      button.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        updateDoc(button);
+      });
+    });
+
     document.querySelectorAll('[data-remove]').forEach(function (button) {
       button.addEventListener('click', function (e) {
         e.preventDefault();
@@ -3184,8 +3238,46 @@
   }
 
 
+  /** Adds a document to the library. */
+  function addDoc() {
+    return saveDoc({}, '/api/learn/add', {
+      title: 'Add a document to the library',
+      subtitle: 'It appears for everybody straight away',
+      confirmLabel: 'Add it',
+      refused: 'It was not added',
+      done: 'Added',
+      body: 'It is in the library now, and everybody can see it.'
+    });
+  }
+
+
   /**
-   * Adds a document, asking again with what was typed if it is refused.
+   * Says that a document has been updated.
+   *
+   * THE SAME FORM, FILLED IN, because either half can be true. A manual
+   * corrected in place in Drive keeps its address, and pressing the button is
+   * the whole of it; one that was put there again as a new file has a new
+   * link, which goes in the box over the old one.
+   */
+  function updateDoc(button) {
+    const d = learnDocById(button.getAttribute('data-update'));
+    if (!d) return Promise.resolve();
+    return saveDoc({ id: d.id, title: d.title, link: driveUrl(d.id),
+                     type: d.type, module: d.module, business: d.business },
+      '/api/learn/update', {
+        title: 'Update this document',
+        subtitle: 'It counts as updated today',
+        confirmLabel: 'Update it',
+        refused: 'It was not updated',
+        done: 'Updated',
+        body: 'The library shows today as its date.'
+      });
+  }
+
+
+  /**
+   * Asks about a document and sends it, asking again with what was typed if
+   * it is refused.
    *
    * RE-ASKED RATHER THAN VALIDATED IN PLACE. The dialog closes when its
    * button is pressed; keeping it open to show a complaint would need a
@@ -3194,27 +3286,27 @@
    * the sentence comes from the server, so the screen cannot disagree
    * with what is actually allowed.
    */
-  async function addDoc() {
-    let draft = {};
+  async function saveDoc(d, path, say) {
+    let draft = d;
     for (;;) {
       const got = await easDialog.form({
-        title: 'Add a document to the library',
-        subtitle: 'It appears for everybody straight away',
+        title: say.title,
+        subtitle: say.subtitle,
         body: learnFormHtml(draft),
-        confirmLabel: 'Add it'
+        confirmLabel: say.confirmLabel
       });
       if (!got) return;
       draft = got;
 
       let answer;
       try {
-        answer = await post('/api/learn/add', {
-          title: got.title, link: got.link, type: got.type,
+        answer = await post(path, {
+          id: d.id, title: got.title, link: got.link, type: got.type,
           module: got.module, business: got.business
         });
       } catch (err) {
         await easDialog.tell({
-          title: 'It was not added',
+          title: say.refused,
           body: '<p>' + escapeHtml(err.message) + '</p>'
         });
         continue;
@@ -3224,9 +3316,9 @@
       LEARN.got.archived = null;
       await openLearnings();
       await easDialog.tell({
-        title: 'Added',
+        title: say.done,
         subtitle: answer.title,
-        body: '<p>It is in the library now, and everybody can see it.</p>'
+        body: '<p>' + say.body + '</p>'
       });
       return;
     }
@@ -4632,13 +4724,13 @@
   }
 
 
-  /** The SMART objectives, in the order of the sheet. One is one entry. */
+  /** The SMART objectives, in the order they are numbered. */
   function objSmart(data) {
     const out = [];
     ((data.plan && data.plan.rows) || []).forEach(function (r) {
       (r.milestones || []).forEach(function (m) { out.push(m); });
     });
-    return out;
+    return out.sort(function (a, b) { return a.no - b.no; });
   }
 
 
@@ -4650,11 +4742,39 @@
   }
 
 
-  /** One month of one of them, as the server sent it. */
+  /**
+   * The entry a month belongs to, as the server sent it. On most of them that
+   * is the month's own; on some it covers three months, or all six.
+   */
   function objMonthOf(m, period) {
     return (m.months || []).filter(function (mo) {
-      return mo.period === period;
+      return mo.from <= period && period <= mo.period;
     })[0] || {};
+  }
+
+
+  /** 'December 2026', or 'October 2026 to March 2027'. */
+  function objEntryName(mo) {
+    return (mo.from === mo.period ? '' : objMonthName(mo.from) + ' to ') +
+      objMonthName(mo.period);
+  }
+
+
+  /** 'Dec', or 'Oct \u2013 Mar', which is what goes on a square. */
+  function objEntryShort(mo) {
+    return (mo.from === mo.period ? '' : objMonthShort(mo.from) + ' \u2013 ') +
+      objMonthShort(mo.period);
+  }
+
+
+  /** Everything there is to say about one, for the tooltip on its square. */
+  function objEntryTitle(m, mo) {
+    const bits = [objEntryName(mo)];
+    if (mo.says) bits.push(mo.says);
+    if (!m.auto && objMarked(mo) && mo.at) bits.push(objMarkedWhen(mo.at));
+    if (mo.byHand && mo.note) bits.push(mo.note.t);
+    else if (mo.note) bits.push('has a note');
+    return escapeHtml(bits.join(' - '));
   }
 
 
@@ -5608,22 +5728,27 @@
 
 
   /*
-    ---- EVERYONE AND OVERALL KEEP THEMSELVES UP TO DATE ----
+    ---- THE PAGE KEEPS ITSELF UP TO DATE ----
 
-    Both are about what other people are doing, so somebody saving a note at
-    their own desk changes this page by itself. It asks whether anything has
-    been recorded, which costs next to nothing, and reads the page again only
-    when something has.
+    Everyone and Overall are about what other people are doing, and four of the
+    SMART objectives are counted from other pages, so this one changes while
+    nobody touches it. It asks whether anything has been recorded, which costs
+    next to nothing, and reads the page again only when something has.
 
-    NOT ON THE OTHER TWO, which are where people are writing, and not in a
-    browser tab nobody is looking at.
+    NOT WHERE SOMEBODY IS WRITING, which is Unique Roles and a SMART objective
+    that is open, and not in a browser tab nobody is looking at.
+
+    `back` is somebody coming back to this page from another, maybe from the
+    very one that has just been added to. It asks then, whatever is open.
   */
   const OBJ_LIVE_MS = 5000;
 
-  function objLiveBeat() {
+  function objLiveBeat(back) {
     const idle = function () {
       return !state.token || state.view !== 'objective' || document.hidden ||
-             !OBJ.data || !objOfPeople() || OBJ.got !== OBJ.asked;
+             !OBJ.data || OBJ.got !== OBJ.asked ||
+             !(back === true || objOfPeople() ||
+               (OBJ.sheet === 'plan' && !OBJ.openId));
     };
     if (idle()) return Promise.resolve();
     return get('/api/objectives/stamp').then(function (r) {
@@ -5762,7 +5887,8 @@
 
   // ------------------------------------------------------------------ plan
   /**
-   * The six pips under an objective's bar - one per month of the period.
+   * The pips under an objective's bar - one for every entry it is owed, which
+   * on most of them is one a month.
    *
    * A MONTH THAT HAS NOT HAPPENED YET IS BLANK, and that is tested against
    * data.current rather than against the month being looked at. It matters
@@ -5784,10 +5910,14 @@
       page.
     */
     let pips = '', letters = '';
+    const now = objMonthOf(m, data.period);
     (m.months || []).forEach(function (mo) {
       pips += '<i class="' + (OBJ_CELL[mo.state] || '') +
-        (mo.period === data.period ? ' is-now' : '') + '"></i>';
-      letters += '<span>' + objMonthLetter(mo.period) + '</span>';
+        (mo === now ? ' is-now' : '') + '" title="' +
+        objEntryTitle(m, mo) + '"></i>';
+      letters += '<span>' + (m.every > 1 ? objEntryShort(mo)
+                                         : objMonthLetter(mo.period)) +
+        '</span>';
     });
     return '<div class="obj-pips">' + pips + '</div>' +
            '<div class="obj-pipl">' + letters + '</div>';
@@ -5825,7 +5955,7 @@
 
   /** Whether a figure is typed for it, or only a note. */
   function objTyped(m) {
-    return m.countType !== 'DONE' && m.auto !== 'UNIQUE_ROLES';
+    return m.countType !== 'DONE' && !m.auto;
   }
 
 
@@ -5841,60 +5971,97 @@
   }
 
 
+  /*
+    WHERE THE PORTAL COUNTS IT, and the way there. Nothing is written on one of
+    these: it is done on that page, so that is where its button goes.
+  */
+  const OBJ_FROM = {
+    UNIQUE_ROLES: { name: 'Unique Roles', go: 'View roles',
+                    to: 'data-obj-sheet="task"' },
+    RCA: { name: 'the RCA portal', go: 'View RCAs', to: 'data-obj-view="rca"' },
+    KPI: { name: 'the KPI Engine', go: 'View KPI', to: 'data-obj-view="kpi1"' },
+    LEARN: { name: 'Learnings', go: 'View library',
+             to: 'data-obj-view="learnings"' }
+  };
+
+
+  /** Whether the target is met for the month on screen. */
+  function objWon(m, data) {
+    return m.fraction >= 1 && objMarked(objMonthOf(m, data.period));
+  }
+
+
+  /** The line over its title: its number, its category, and Achieved. */
+  function objPlanTop(m, data, colour) {
+    return '<span class="obj-no">' + m.no + '</span>' +
+      '<span class="obj-tag" data-c="' + colour + '">' +
+        escapeHtml(m.category) + '</span>' +
+      (objWon(m, data) ? '<span class="obj-won ' +
+        OBJ_CELL[objMonthOf(m, data.period).state] + '">Achieved</span>' : '');
+  }
+
+
   function objPlanCard(m, data, colour) {
-    const pct = Math.round(m.fraction * 100);
+    // 99.6 is not drawn as a hundred: it has not been met.
+    const pct = m.fraction >= 1 ? 100
+      : Math.min(99, Math.round(m.fraction * 100));
     const mo = objMonthOf(m, data.period);
+    const from = OBJ_FROM[m.auto];
     const who = escapeHtml(m.by || 'somebody');
     const figure = objTyped(m) && typeof mo.value === 'number'
       ? ' &middot; ' + objUnit(m, m.value) + ' of ' + objUnit(m, m.target) +
         (objWhole(m) ? ' so far' : '') : '';
 
     let note = '';
-    if (m.auto === 'UNIQUE_ROLES' && data.unique) {
-      // OUT OF WHAT IS DUE, and the rest said separately. "30 of 85 on
-      // schedule" counted the thirty whose slot had not arrived as wins.
-      const u = data.unique;
-      note = '<span class="is-auto">counted automatically</span> from Unique ' +
-        'Roles &middot; ' + u.on + ' of ' + u.due + ' due so far' +
-        (u.waiting ? ' &middot; ' + u.waiting + ' not due yet' : '');
-    } else if (m.auto === 'KNOWLEDGE') {
+    if (mo.byHand) {
+      note = 'Recorded by ' + who + ' by hand';
+    } else if (from) {
       note = '<span class="is-auto">counted automatically</span> from ' +
-        'Knowledge Share &middot; ' + m.value + ' this month';
-    } else if (m.auto === 'LEARN') {
-      note = '<span class="is-auto">counted automatically</span> from ' +
-        'Learnings &middot; ' + m.value + ' updated this month';
+        from.name + ' &middot; ';
+      if (m.auto === 'UNIQUE_ROLES' && data.unique) {
+        // OUT OF WHAT IS DUE, and the rest said separately. "30 of 85 on
+        // schedule" counted the thirty whose slot had not arrived as wins.
+        const u = data.unique;
+        note += u.on + ' of ' + u.due + ' due so far' +
+          (u.waiting ? ' &middot; ' + u.waiting + ' not due yet' : '');
+      } else if (mo.says) {
+        note += escapeHtml(mo.says) +
+          (m.countType === 'NUMBER' ? ' this month' : '');
+      } else {
+        note += 'no figure for ' + escapeHtml(objMonthName(data.period)) +
+          ' yet';
+      }
     } else if (objMarked(mo)) {
       note = 'Recorded by ' + who + figure +
-        (mo.state === 'late' ? ' &middot; after the month closed' : '');
+        (mo.state === 'late' ? ' &middot; after ' + (m.every > 1
+          ? objMonthName(mo.period) : 'the month') + ' closed' : '');
     } else if (typeof mo.value === 'number') {
       // From before a month was marked by its note.
       note = 'Saved by ' + who + figure +
         ' &middot; <span class="is-bad">its note is missing</span>';
     } else {
-      note = 'Nothing recorded for ' + escapeHtml(objMonthName(data.period));
+      note = 'Nothing recorded for ' + escapeHtml(objEntryName(mo));
       const behind = (m.months || []).filter(function (x) {
         return x.state === 'missed';
       }).length;
       if (behind > 1) {
         note += ' &middot; <span class="is-bad">' + behind +
-          ' months behind</span>';
+          (m.every > 1 ? ' entries' : ' months') + ' behind</span>';
       }
     }
 
-    // One the portal counts is never marked; it is recorded once there is
-    // something on it.
-    const on = m.auto ? Boolean(mo.note) || typeof mo.value === 'number'
-                      : objMarked(mo);
-    const act = m.auto === 'UNIQUE_ROLES'
-      ? '<button class="obj-btn is-wide" data-obj-sheet="task">View roles</button>'
+    const on = objMarked(mo);
+    const act = from
+      ? '<button class="obj-btn is-wide" ' + from.to + '>' + from.go +
+          '</button>'
       : '<button class="obj-btn is-wide' + (on ? '' : ' is-primary') +
           '" data-obj-open="' + escapeHtml(m.id) + '">' +
           (on ? 'Update' : 'Record') + '</button>';
 
-    return '<div class="obj-card">' +
+    return '<div class="obj-card' +
+        (objWon(m, data) && mo.state === 'done' ? ' is-won' : '') + '">' +
       '<div>' +
-        '<span class="obj-tag" data-c="' + colour + '">' +
-          escapeHtml(m.category) + '</span>' +
+        objPlanTop(m, data, colour) +
         '<div class="obj-card-t">' + escapeHtml(m.milestone) + '</div>' +
         objParts(m) +
         '<div class="obj-card-s">' + note + '</div>' +
@@ -5912,15 +6079,15 @@
 
 
   /**
-   * The card that is open: the six months on the left and the entry for one
-   * of them on the right, the same two halves a unique role opens onto.
+   * The card that is open: its months on the left and the entry for one of
+   * them on the right, the same two halves a unique role opens onto.
    */
   function objPlanOpen(m, data, colour) {
+    const many = m.months.length > 1;
     return '<div class="obj-card is-open">' +
       '<div class="obj-up-head">' +
         '<div>' +
-          '<span class="obj-tag" data-c="' + colour + '">' +
-            escapeHtml(m.category) + '</span>' +
+          objPlanTop(m, data, colour) +
           '<div class="obj-card-t">' + escapeHtml(m.milestone) + '</div>' +
           (objParts(m) || (m.objective ? '<div class="obj-card-s">' +
             escapeHtml(m.objective) + '</div>' : '')) +
@@ -5931,9 +6098,11 @@
 
       '<div class="obj-up-body">' +
         '<div>' +
-          '<label class="obj-fl">The six months <i>click one and write its ' +
-            'note' + (m.auto ? '' : ' to mark it') +
-            ' &middot; double-click to change it</i></label>' +
+          '<label class="obj-fl">' + (m.every > 1
+              ? 'One entry for ' + (many ? 'every ' : 'the ') + m.every +
+                ' months' : 'The six months') +
+            ' <i>' + (many ? 'click one and ' : '') + 'write its note to ' +
+            'mark it &middot; double-click to change it</i></label>' +
           objPlanMonths(m, data) +
         '</div>' +
         '<div>' + objPlanEntry(m) + '</div>' +
@@ -5953,8 +6122,8 @@
       return '<div class="obj-np is-hint"><p class="obj-np-none">Click a ' +
         'month to write its note.</p></div>';
     }
-    return objNotePanel({ label: objMonthName(n.period), smart: m, mine: true,
-                          note: objNoteAt(n) });
+    return objNotePanel({ label: objEntryName(objMonthOf(m, n.period)),
+                          smart: m, mine: true, note: objNoteAt(n) });
   }
 
 
@@ -5969,10 +6138,7 @@
    */
   function objFigure(m, n) {
     if (n.value !== undefined) return n.value;
-    const mo = objMonthOf(m, n.period);
-    if (typeof mo.value === 'number') return mo.value;
-    // One the portal counts opens on its count.
-    return m.auto && n.period === OBJ.data.period ? Number(m.value) || 0 : 0;
+    return Number(objMonthOf(m, n.period).value) || 0;
   }
 
 
@@ -6056,15 +6222,15 @@
     const per = m.per === 'MONTH' ? 'a month'
               : m.per === 'QUARTER' ? 'a quarter'
               : 'for the whole period';
-    line('Counted', m.countType === 'DONE' ? 'done or not done, each month'
-      : (m.auto ? 'from the unique roles, ' : '') +
-        objUnit(m, m.target) + ' ' + per);
+    line('Counted', m.countType === 'DONE' ? 'done or not done, ' +
+        (m.every > 1 ? 'once in ' + m.every + ' months' : 'each month')
+      : objUnit(m, m.target) + ' ' + per);
     line('Produce', m.trackedBy);
     line('From', m.source);
     line('Details', m.details);
 
     const can = OBJ.data && OBJ.data.me && OBJ.data.me.admin;
-    if (can) {
+    if (can && !m.settled) {
       bits.push('<button type="button" class="obj-says-edit" ' +
         'data-obj-counting="' + escapeHtml(m.id) + '">How it is counted' +
         '</button>');
@@ -6144,7 +6310,7 @@
 
 
   /**
-   * The Updates timeline, of the month on screen.
+   * The Updates timeline, of the entry on screen.
    *
    * It is what makes this a record rather than a scoreboard: a number on its
    * own cannot be questioned, and a number with who put it there, when, and
@@ -6159,7 +6325,7 @@
     if (!all.length) return '';
 
     let html = '<div class="obj-hist"><div class="obj-hist-h">Updates for ' +
-      escapeHtml(objMonthName(data.period)) + '</div>';
+      escapeHtml(objEntryName(mo)) + '</div>';
     all.slice(0, 8).forEach(function (h) {
       const who = String(h.by || 'Somebody');
       const initials = who.split(/\s+/).slice(0, 2)
@@ -6386,7 +6552,8 @@
         (smart && objTyped(smart) ? objFigureBox(smart, n) : '') +
         '<textarea class="obj-np-in" rows="4" maxlength="' + max + '" ' +
           'data-obj-nbox placeholder="' + (smart
-            ? 'What was done this month. Everybody can read it.'
+            ? 'What was done' + (smart.every > 1 ? '' : ' this month') +
+              '. Everybody can read it.'
             : 'Why this one could not be recorded, or what was checked. ' +
               'Anybody looking at this square will see it.') +
           '">' + escapeHtml(text) + '</textarea>' +
@@ -6456,46 +6623,36 @@
 
 
   /**
-   * An objective's six months, as the squares its notes hang off.
+   * An objective's months, as the squares its notes hang off.
    *
-   * THE SMART OBJECTIVE IS MONITORED TOO, and it is recorded once a month -
-   * so a month IS its monitoring period, the same way a day is a daily
-   * objective's. That makes the four colours mean the same thing on both
-   * sheets: green recorded while the month was still running, yellow written
-   * up after it closed, red a month that ended with nothing, blank one that
-   * has not come round. And they are reached the same way: a click opens the
-   * month, a double-click opens it to be changed, and its note marks it.
+   * THE SMART OBJECTIVE IS MONITORED TOO, and what it is recorded for IS its
+   * monitoring period, the same way a day is a daily objective's: a month on
+   * most of them, three months or all six on some, and then one square is as
+   * wide as the months it covers. That makes the four colours mean the same
+   * thing on both sheets: green recorded while it was still running, yellow
+   * written up after it closed, red one that ended with nothing, blank one
+   * that has not come round. And they are reached the same way: a click opens
+   * it, a double-click opens it to be changed, and its note marks it.
    */
   function objPlanMonths(m, data) {
     const open = objNoteOpenRef('PLAN', m.id);
-    let cells = '';
-    (m.months || []).forEach(function (mo) {
-      const future = mo.period > String(data.current || data.period);
-      const has = Boolean(mo.note);
-      let title = objMonthName(mo.period);
-      if ((mo.state === 'late' || mo.state === 'done') && mo.at) {
-        title += ' - ' + objMarkedWhen(mo.at);
-      }
-      if (m.auto) {
-        title += mo.says ? ' - ' + mo.says
-                         : ' - counted by the portal, nothing to tick';
-      }
-      if (has) title += ' - has a note';
-      // Only a month that has not come round is dead, because there is
-      // nothing yet to say about it.
-      cells += '<button class="obj-day is-week ' +
-        (OBJ_CELL[mo.state] || '') +
-        (mo.period === data.period ? ' is-now' : '') +
-        (has ? ' has-note' : '') +
-        (m.auto ? ' is-fixed' : '') +
+    const now = objMonthOf(m, data.period);
+    const cells = (m.months || []).map(function (mo) {
+      // Only one that has not come round is dead, because there is nothing
+      // yet to say about it.
+      const future = mo.from > String(data.current || data.period);
+      return '<button class="obj-day is-week ' + (OBJ_CELL[mo.state] || '') +
+        (mo === now ? ' is-now' : '') +
+        (mo.note ? ' has-note' : '') +
         (open && open.period === mo.period ? ' is-reading' : '') + '"' +
         (future ? ' disabled' : '') +
-        ' title="' + escapeHtml(title) + '"' +
+        (m.every > 1 ? ' style="grid-column: span ' + m.every + '"' : '') +
+        ' title="' + objEntryTitle(m, mo) + '"' +
         ' data-obj-tick="' + escapeHtml(m.id) + '"' +
         ' data-kind="PLAN" data-slot="0"' +
         ' data-period="' + escapeHtml(mo.period) + '">' +
-        objMonthShort(mo.period) + '</button>';
-    });
+        objEntryShort(mo) + '</button>';
+    }).join('');
     return '<div class="obj-days is-months">' + cells + '</div>';
   }
 
@@ -6782,6 +6939,10 @@
    * square has nothing written on it would not be worth the click.
    */
   function objOpenNote(kind, ref, period, slot, edit) {
+    // One that covers several months is the same one from any of them.
+    if (kind === 'PLAN') {
+      period = objMonthOf(objSmartById(ref) || {}, period).period || period;
+    }
     const now = OBJ.note;
     const same = now && now.kind === kind && now.ref === ref &&
                  now.period === period && now.slot === Number(slot);
@@ -6851,17 +7012,11 @@
     const text = objNoteBoxText();
     const sent = { kind: n.kind, ref_id: n.ref, period: n.period,
                    slot: n.slot, note: text };
-    /*
-      WHAT THE BOX SAYS IS WHAT IS SAVED. A nought that was not touched is a
-      figure too: none this month. Except on one the portal counts, whose box
-      opens on the count - a count nobody typed is not to be put on record as
-      if somebody had.
-    */
+    // What the box says is what is saved. A nought that was not touched is a
+    // figure too: none this month.
     const smart = n.kind === 'PLAN' ? objSmartById(n.ref) : null;
     if (smart) sent.seen = n.seen;
-    if (smart && objTyped(smart) && (!smart.auto || n.value !== undefined)) {
-      sent.value = objFigure(smart, n);
-    }
+    if (smart && objTyped(smart)) sent.value = objFigure(smart, n);
 
     n.busy = true;
     n.draft = text;
@@ -7127,6 +7282,13 @@
 
       const sheet = e.target.closest('[data-obj-sheet]');
       if (sheet) { objShowSheet(sheet.getAttribute('data-obj-sheet')); return; }
+
+      // The page an objective is counted from, on the month being looked at.
+      const away = e.target.closest('[data-obj-view]');
+      if (away) {
+        goTo(away.getAttribute('data-obj-view'), OBJ.period);
+        return;
+      }
 
       const face = e.target.closest('[data-ov]');
       if (face) { openOverall(face.getAttribute('data-ov')); return; }
@@ -8078,8 +8240,51 @@
   // and the whole screen wears its own colour so that a colleague's note is
   // never mistaken for an approved document.
 
+  /*
+    AND THE RCA PORTAL IS THIS SCREEN TOO. An RCA is written, read, attached to
+    and removed exactly as a share is, so it is the same page with its own
+    words on it and one more question: which month it is for, because that is
+    the month it counts in on the SMART sheet.
+  */
+  const KN_SAY = {
+    '': {
+      name: 'Knowledge Share', title: 'What we worked out',
+      sub: 'Notes, screenshots and walkthroughs from the team. Not approved ' +
+           'documents - those are in Learnings. Anybody signed in can add ' +
+           'to this.',
+      add: 'New Share', many: 'Shares', none: 'Nothing shared yet',
+      first: 'Be the first. Press New Share and write down the thing you ' +
+             'had to work out.',
+      pick: 'Pick something on the left, or share what you know.',
+      read: 'Choose a share on the left to read it here.',
+      sheet: 'Share what you know', about: 'What is this about?',
+      body: 'What you want to say',
+      hint: 'Type it out - the steps, the gotcha, what you tried first.',
+      empty: 'Write something, or attach something. An empty share helps ' +
+             'nobody.',
+      save: 'Share it', saving: 'Sharing...'
+    },
+    rca: {
+      name: 'RCA portal', title: 'Root Cause Analysis',
+      sub: 'RCAs and preventive actions from the team. Each one counts for ' +
+           'its month on the SMART Objective sheet, and anybody signed in ' +
+           'can add one.',
+      add: 'New RCA', many: 'RCAs', none: 'No RCA yet',
+      first: 'Press New RCA to write one up or attach the document.',
+      pick: 'Pick one on the left, or press New RCA.',
+      read: 'Choose an RCA on the left to read it here.',
+      sheet: 'New RCA', about: 'What went wrong?',
+      body: 'What happened, the root cause and what was done',
+      hint: 'What happened, what caused it, and what was changed so that it ' +
+            'does not happen again.',
+      empty: 'Write what happened, or attach the RCA document.',
+      save: 'Save RCA', saving: 'Saving...'
+    }
+  };
+
   const KN = { data: null, openId: '', fileAt: 0, picked: [], busy: false,
     wired: false,
+    shelf: '',            // or 'rca', which is the RCA portal
     /*
       The share this dialog has ALREADY created, when a first attempt
       saved the words and then lost an attachment. A second press of the
@@ -8089,7 +8294,34 @@
     postedId: '' };
 
 
+  /** Puts one of the two on the screen, and reads it again. */
+  function openKnowledge(shelf) {
+    const blank = !KN.wired;
+    wireKnowledge();
+    if (blank || shelf !== KN.shelf) {
+      // Nothing of the other one is left behind, not even while this loads.
+      KN.shelf = shelf;
+      KN.data = null;
+      KN.fileAt = 0;
+      knSheet(false);
+      byId('knStats').innerHTML = '';
+      renderKnShare(null);
+
+      const say = KN_SAY[shelf];
+      document.querySelectorAll('[data-kn]').forEach(function (el) {
+        el.textContent = say[el.dataset.kn];
+      });
+      document.querySelectorAll('[data-kn-hint]').forEach(function (el) {
+        el.placeholder = say[el.dataset.knHint];
+      });
+      byId('knMonthField').hidden = shelf !== 'rca';
+    }
+    loadKnowledge();
+  }
+
+
   function loadKnowledge() {
+    const shelf = KN.shelf;
     const list = document.getElementById('knList');
     // RE-FETCHED EVERY VISIT, unlike the Learnings library. That one mirrors
     // a Drive folder that changes a few times a month. This changes the
@@ -8097,10 +8329,17 @@
     // tab stays open is a feed people stop believing.
     if (list && !KN.data) list.innerHTML = '<div class="kn-wait">Loading...</div>';
 
-    get('/api/knowledge')
-      .then(function (data) { KN.data = data; renderKn(data); })
+    get('/api/knowledge' + (shelf ? '?shelf=' + shelf : ''))
+      .then(function (data) {
+        // Somebody may be on the other one by the time it answers.
+        if (shelf !== KN.shelf) return;
+        KN.data = data;
+        renderKn(data);
+        // The form can be open already, waiting for them.
+        if (!byId('knFMonth').value) renderKnMonths();
+      })
       .catch(function (err) {
-        if (list) {
+        if (list && shelf === KN.shelf) {
           list.innerHTML = '<div class="kn-empty"><strong>Could not load</strong>' +
             '<span>' + escapeHtml(String(err && err.message || err)) + '</span></div>';
         }
@@ -8136,10 +8375,17 @@
     });
 
     const tiles = [
-      { n: data.count, label: 'Shares' },
-      { n: Object.keys(people).length, label: 'Contributors' },
-      { n: files, label: 'Attachments' }
+      { n: data.count, label: KN_SAY[KN.shelf].many },
+      { n: Object.keys(people).length, label: 'Contributors' }
     ];
+    if (KN.shelf === 'rca') {
+      const now = data.months[data.months.length - 1];
+      tiles.unshift({ label: 'This month',
+        n: data.shares.filter(function (s) { return s.month === now; })
+          .length });
+    } else {
+      tiles.push({ n: files, label: 'Attachments' });
+    }
     box.innerHTML = tiles.map(function (t) {
       return '<span class="lrn-stat"><strong>' + t.n + '</strong>' +
         '<span>' + escapeHtml(t.label) + '</span></span>';
@@ -8168,17 +8414,28 @@
     const box = document.getElementById('knList');
     if (!box || !KN.data) return;
 
-    const shares = KN.data.shares || [];
+    const shares = (KN.data.shares || []).slice();
     if (!shares.length) {
-      box.innerHTML = '<div class="kn-empty"><strong>Nothing shared yet</strong>' +
-        '<span>Be the first. Press New Share and write down the thing you ' +
-        'had to work out.</span></div>';
+      const say = KN_SAY[KN.shelf];
+      box.innerHTML = '<div class="kn-empty"><strong>' + say.none +
+        '</strong><span>' + say.first + '</span></div>';
       return;
     }
 
-    box.innerHTML = shares.map(function (s) {
+    // RCAs under the month they are for, the newest month first. A share is
+    // for no month, so the feed stays in the order it was written.
+    const under = {};
+    shares.forEach(function (s) { under[s.month] = (under[s.month] || 0) + 1; });
+    shares.sort(function (a, b) {
+      return a.month < b.month ? 1 : a.month > b.month ? -1 : 0;
+    });
+
+    box.innerHTML = shares.map(function (s, i) {
       const on = KN.openId === s.id;
-      return '<button class="kn-item' + (on ? ' is-on' : '') + '" type="button" ' +
+      const first = s.month && (!i || shares[i - 1].month !== s.month);
+      return (first ? '<div class="kn-when">' + objMonthName(s.month) +
+          '<i>' + under[s.month] + '</i></div>' : '') +
+        '<button class="kn-item' + (on ? ' is-on' : '') + '" type="button" ' +
           'data-id="' + escapeHtml(s.id) + '" ' +
           'aria-pressed="' + (on ? 'true' : 'false') + '">' +
         '<span class="kn-item-top">' +
@@ -8258,12 +8515,12 @@
     if (!share) {
       if (avatar) { avatar.textContent = ''; avatar.hidden = true; }
       if (title) title.textContent = 'Nothing open yet';
-      if (meta) meta.textContent = 'Pick something on the left, or share what you know.';
+      if (meta) meta.textContent = KN_SAY[KN.shelf].pick;
       if (view) {
         view.innerHTML = '<div class="kn-blank">' +
           '<span class="kn-blank-mark" aria-hidden="true"></span>' +
           '<strong>Nothing open</strong>' +
-          '<span>Choose a share on the left to read it here.</span></div>';
+          '<span>' + KN_SAY[KN.shelf].read + '</span></div>';
       }
       renderKnAttachments(null);
       return;
@@ -8278,6 +8535,7 @@
       meta.textContent = [
         share.author, share.created,
         share.edited ? 'edited' : '',
+        share.month ? 'for ' + objMonthName(share.month) : '',
         (share.files || []).length
           ? share.files.length + (share.files.length === 1 ? ' attachment' : ' attachments')
           : ''
@@ -8855,6 +9113,7 @@
       if (t) { t.value = ''; t.focus(); }
       setValue('knFBody', '');
       setValue('knFTags', '');
+      renderKnMonths();
       const files = document.getElementById('knFFiles');
       if (files) files.value = '';
       KN.picked = [];
@@ -8863,6 +9122,17 @@
       knNote('');
       knProgress(-1);
     }
+  }
+
+
+  /** On the month it is. An earlier one is for an RCA that was missed. */
+  function renderKnMonths() {
+    const months = (KN.data && KN.data.months) || [];
+    byId('knFMonth').innerHTML = months.map(function (m, i) {
+      return '<option value="' + m + '"' +
+        (i === months.length - 1 ? ' selected' : '') + '>' +
+        objMonthName(m) + '</option>';
+    }).join('');
   }
 
 
@@ -8998,13 +9268,14 @@
       return;
     }
     if (!body.trim() && !KN.picked.length) {
-      knNote('Write something, or attach something. An empty share helps nobody.', true);
+      knNote(KN_SAY[KN.shelf].empty, true);
       return;
     }
 
     KN.busy = true;
+    const say = KN_SAY[KN.shelf];
     const post = document.getElementById('knPost');
-    if (post) { post.disabled = true; post.textContent = 'Sharing...'; }
+    if (post) { post.disabled = true; post.textContent = say.saving; }
     knNote('');
 
     try {
@@ -9038,7 +9309,8 @@
         share = { id: KN.postedId };
       } else {
         const out = await api('POST', '/api/knowledge',
-          { title: title, body: body, tags: tags });
+          { title: title, body: body, tags: tags, shelf: KN.shelf,
+            month: byId('knFMonth').value });
         share = out.share || out;
       }
 
@@ -9125,7 +9397,7 @@
           "Share it" invites somebody to think they are about to post a
           second copy.
         */
-        post.textContent = KN.postedId ? 'Attach them again' : 'Share it';
+        post.textContent = KN.postedId ? 'Attach them again' : say.save;
       }
     }
   }
@@ -9899,6 +10171,7 @@
       them names a person - whose state a beat sets comes out of the signed
       token on the server and is not reachable from here at all.
     */
+    openKnowledge: openKnowledge,
     loadKnowledge: loadKnowledge,
     renderKn: renderKn,
     knShareById: knShareById,

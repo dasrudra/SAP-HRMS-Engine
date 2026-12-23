@@ -1958,7 +1958,8 @@
     anything, so there is no measurement to get wrong.
   */
   .portal[data-page="learnings"] .portal-sky,
-  .portal[data-page="knowledge"] .portal-sky { height: 100%; border-radius: 0; }
+  .portal[data-page="knowledge"] .portal-sky,
+  .portal[data-page="rca"] .portal-sky { height: 100%; border-radius: 0; }
 
   /* ---------- the shared head ---------- */
   .pcontent-head { padding: 26px 0 34px; }
@@ -3090,9 +3091,32 @@
     --lrn-faint: rgba(255, 255, 255, .65);
     --lrn-accent: var(--kn);
     max-width: 1340px;
+    /*
+      THE WAY IN MUST LET GO WHEN IT IS OVER. Holding its last frame leaves a
+      transform on this section, and a composer inside one is pinned to the
+      section and not to the window: on a laptop its Save button was below
+      the bottom of the screen.
+    */
+    animation-fill-mode: backwards;
+  }
+
+  /*
+    AND THE RCA PORTAL HAS ONE OF ITS OWN, on the same two things: the way in
+    to it and the screen itself, which it borrows. The two would otherwise be
+    told apart by reading them.
+  */
+  .portal[data-page="rca"] #view-knowledge, .kn-portal[data-view="rca"] {
+    --kn-rgb: 52, 124, 128;
+    --kn-lit-rgb: 116, 190, 190;
+    --kn-pale-rgb: 176, 224, 222;
+    --kn-deep: #1f5356;
   }
 
   /* ---------- the way in, from the Learnings page ---------- */
+  .kn-portals {
+    display: grid; gap: 12px; margin-bottom: 14px;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  }
   /*
     FILLED, NOT TINTED.
 
@@ -3104,7 +3128,7 @@
   */
   .kn-portal {
     display: flex; align-items: center; gap: 14px; width: 100%;
-    margin-bottom: 14px; padding: 13px 16px;
+    padding: 13px 16px;
     border-radius: 15px;
     border: 1px solid rgba(var(--kn-lit-rgb), .62);
     background:
@@ -3228,6 +3252,19 @@
   }
 
   .kn-list { display: flex; flex-direction: column; gap: 4px; }
+  /* the month a run of RCAs is for, and how many it has */
+  .kn-when {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 10px 5px;
+    font-size: 11px; font-weight: 800; letter-spacing: .06em;
+    text-transform: uppercase; color: rgba(var(--kn-pale-rgb), .95);
+  }
+  .kn-when:first-child { padding-top: 5px; }
+  .kn-when i {
+    min-width: 20px; padding: 3px 6px; border-radius: 999px;
+    background: rgba(var(--kn-pale-rgb), .2);
+    font-style: normal; line-height: 1; text-align: center; color: #fff;
+  }
   .kn-item {
     display: flex; flex-direction: column; gap: 5px; width: 100%;
     padding: 10px; border-radius: 11px;
@@ -3380,6 +3417,13 @@
     background: rgba(2, 8, 24, .66);
     -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
   }
+  /* The page is under its footer. Not while somebody is writing on it. */
+  .portal-body:has(.kn-sheet:not([hidden])) { z-index: 40; }
+  /* And under the messages button, which comes over the Save button on a
+     window narrower than this. */
+  @media (max-width: 1240px) {
+    .portal:has(.kn-sheet:not([hidden])) { z-index: 310; }
+  }
   .kn-sheet-box {
     width: min(680px, 100%); max-height: calc(100vh - 48px);
     display: flex; flex-direction: column;
@@ -3411,6 +3455,7 @@
     padding: 18px; overflow-y: auto;
   }
   .kn-field { display: flex; flex-direction: column; gap: 6px; }
+  .kn-field[hidden] { display: none; }
   .kn-field > span {
     font-size: 11px; font-weight: 800; letter-spacing: .09em;
     text-transform: uppercase; color: rgba(255, 255, 255, .62);
@@ -3426,7 +3471,7 @@
     drops the lot - which is how .portal-cta spent months in the wrong
     typeface.
   */
-  .kn-field input, .kn-field textarea {
+  .kn-field input, .kn-field textarea, .kn-field select {
     width: 100%; padding: 11px 13px;
     border-radius: 11px;
     border: 1px solid rgba(var(--kn-pale-rgb), .24);
@@ -3437,10 +3482,17 @@
     transition: border-color .16s ease, box-shadow .16s ease;
   }
   .kn-field textarea { resize: vertical; min-height: 120px; }
+  /* The arrow is drawn, because appearance: none has taken the browser's. */
+  .kn-field select {
+    cursor: pointer; padding-right: 36px;
+    background: rgba(8, 16, 34, .5) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M2.5 4.5L6 8l3.5-3.5'/%3E%3C/svg%3E") right 13px center / 12px no-repeat;
+  }
+  .kn-field select option { background: #14233f; color: #fff; }
   .kn-field input::placeholder, .kn-field textarea::placeholder {
     color: rgba(255, 255, 255, .34); font-weight: 400;
   }
-  .kn-field input:focus, .kn-field textarea:focus {
+  .kn-field input:focus, .kn-field textarea:focus,
+  .kn-field select:focus {
     outline: 0; border-color: var(--kn-lit);
     box-shadow: 0 0 0 3px rgba(var(--kn-rgb), .26);
   }
@@ -3519,6 +3571,12 @@
   .kn-sheet .lrn-btn.is-primary {
     background: linear-gradient(180deg, #8b9fbd 0%, #637b9c 100%);
     border-color: rgba(var(--kn-pale-rgb), .6);
+  }
+  .portal[data-page="rca"] #view-knowledge .lrn-btn.is-primary {
+    background: linear-gradient(180deg, #4b9a9c 0%, #2f7376 100%);
+  }
+  .portal[data-page="rca"] #view-knowledge .lrn-btn.is-primary:hover {
+    background: linear-gradient(180deg, #5cadae 0%, #39848a 100%);
   }
   .kn-sheet .lrn-btn.is-primary:hover {
     background: linear-gradient(180deg, #9db0cc 0%, #7288a9 100%);
@@ -4052,6 +4110,26 @@
   .obj-tag[data-c="6"] { background: #fef3f2; color: #b42318; }
   .obj-tag[data-c="7"] { background: #f2f4f7; color: #344054; }
 
+  /* its number, in front of the category */
+  .obj-no {
+    display: inline-grid; place-items: center; margin-right: 8px;
+    min-width: 24px; height: 24px; padding: 0 6px; border-radius: 8px;
+    background: var(--ob-accent); color: #fff;
+    font-size: 12.4px; font-weight: 700; font-variant-numeric: tabular-nums;
+  }
+  /* and after it, that the target is met: green, or yellow if it was late */
+  .obj-won {
+    display: inline-block; margin-left: 8px; padding: 4px 10px;
+    border-radius: 7px; font-size: 11px; font-weight: 750;
+    letter-spacing: .2px; background: var(--ob-green); color: var(--ob-green-ink);
+  }
+  .obj-won::before { content: "\2713"; margin-right: 5px; }
+  .obj-won.is-l { background: var(--ob-yellow); color: var(--ob-yellow-ink); }
+  .obj-card.is-won {
+    border-color: #a6e7bf;
+    box-shadow: inset 5px 0 0 var(--ob-green), 0 1px 2px rgba(16, 24, 40, .04);
+  }
+
   .obj-card-t {
     font-size: 14.6px; font-weight: 600; line-height: 1.4;
     letter-spacing: -.1px; color: var(--ob-ink);
@@ -4435,23 +4513,6 @@
   .obj-day.is-y.has-note::after  { background: var(--ob-green-ink); opacity: .8; }
   .obj-day.is-n.has-note::after  { background: #b42318; opacity: .8; }
   .obj-day.is-l.has-note::after  { background: var(--ob-yellow-ink); opacity: .8; }
-  /* Nothing to tick here - a counted milestone, or somebody who may read
-     the notes but not record. Still pressable, so the note can be opened. */
-  .obj-day.is-fixed { cursor: default; }
-  .obj-day.is-fixed:hover:not([disabled]) {
-    background: var(--ob-paper); border-color: var(--ob-line-2);
-    transform: none;
-  }
-  .obj-day.is-y.is-fixed:hover:not([disabled]) {
-    background: var(--ob-green); border-color: var(--ob-green-edge);
-  }
-  .obj-day.is-n.is-fixed:hover:not([disabled]) {
-    background: #fef3f2; border-color: #f04438;
-  }
-  .obj-day.is-l.is-fixed:hover:not([disabled]) {
-    background: var(--ob-yellow); border-color: var(--ob-yellow-edge);
-  }
-
   /* The square whose note is open, so the panel below has an anchor. */
   .obj-day.is-reading {
     box-shadow: 0 0 0 2px var(--ob-ink); border-color: var(--ob-ink);
@@ -4895,7 +4956,7 @@
   .lrn-cardwrap.is-archived > .lrn-card { opacity: .76; }
   .lrn-cardwrap.is-archived > .lrn-card:hover { opacity: 1; }
 
-  .lrn-archive {
+  .lrn-archive, .lrn-update {
     position: absolute; top: 10px; right: 10px;
     appearance: none; border: 1px solid rgba(255,255,255,.26);
     background: rgba(12,20,34,.55); color: rgba(255,255,255,.86);
@@ -4909,8 +4970,11 @@
   /* SHOWN ON HOVER AND ON FOCUS, and the focus half is not
      optional: a control that only appears under a mouse cannot
      be reached by a keyboard at all. */
-  .lrn-cardwrap:hover .lrn-archive,
-  .lrn-archive:focus-visible { opacity: 1; }
+  .lrn-cardwrap:hover .lrn-archive, .lrn-archive:focus-visible,
+  .lrn-cardwrap:hover .lrn-update, .lrn-update:focus-visible { opacity: 1; }
+  /* On the line at the foot, beside the date it changes. The other two are
+     over the end of the title already. */
+  .lrn-update { top: auto; bottom: 12px; right: 98px; }
 
   /*
     REMOVE, tucked to the left of Archive and drawn as an icon.
@@ -4940,11 +5004,11 @@
   /* Restore is a longer word than Archive, so the icon moves out of its
      way on the Previous Version shelf. */
   .lrn-cardwrap.is-archived .lrn-remove { right: 78px; }
-  .lrn-archive:hover {
+  .lrn-archive:hover, .lrn-update:hover {
     background: var(--blue-500); border-color: var(--blue-500);
     color: #fff;
   }
-  .lrn-archive:focus-visible {
+  .lrn-archive:focus-visible, .lrn-update:focus-visible {
     outline: 2px solid #fff; outline-offset: 2px;
   }
   .lrn-archive[disabled] { opacity: .5; cursor: default; }
@@ -4958,7 +5022,7 @@
      there - and the card has room for it because the grid is
      one column wide. */
   @media (max-width: 700px) {
-    .lrn-archive { opacity: 1; }
+    .lrn-archive, .lrn-update { opacity: 1; }
     .lrn-shelf { padding: 8px 13px; font-size: 12.5px; }
   }
 

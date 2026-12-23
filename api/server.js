@@ -86,6 +86,7 @@ async function requireAuth(req, res, next) {
 const obj = require('./objectives');
 const objRead = require('./objectives-read');
 const objGroup = require('./objective-group');
+const objConnect = require('./objective-connect');
 const objBook = require('./objective-adopt');
 const objWrite = require('./objectives-write');
 const objAll = require('./objective-everyone');
@@ -1117,15 +1118,22 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       the sheet have three under one objective. From here down the plan has
       one per objective and the log one row a month for it, so every figure,
       square and count below is about objectives - see objective-group.js.
+
+      WHERE EACH ONE GETS ITS FIGURE is laid over that, with the number it
+      has on the screen - see objective-connect.js.
     */
-    const plan = objGroup.onePerObjective(sheet);
+    const plan = objConnect.connect(objGroup.onePerObjective(sheet));
 
     /*
       THE LOG IS READ AS THE PERSON LOOKING AT IT. readObjLog lays their
       own TASK squares over the shared keys; objWhoAmI is read beside it
       because the cards below need both.
     */
-    const log = await objRead.readObjLog(req.user.employeeId, plan.leadOf);
+    const [log, counted] = await Promise.all([
+      objRead.readObjLog(req.user.employeeId, plan.leadOf,
+                         objConnect.monthsOf(plan, periods)),
+      objConnect.counts(plan, periods, now)
+    ]);
 
     /*
       THE DEPARTMENT'S VIEW, NOT THIS PERSON'S.
@@ -1143,6 +1151,7 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
     const deptTasks = objRead.expandByOwner(tasks.tasks, log.owners);
     const deptLog = { byKey: log.pairByKey, count: log.count };
     const autoAll = obj.objAutoAll(deptTasks, deptLog, periods, now);
+    periods.forEach(function (p) { Object.assign(autoAll[p], counted[p]); });
 
     /*
       THE TWO SUMMARY CARDS DESCRIBE WHAT THE READER CAN SEE.
@@ -1247,66 +1256,32 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
     /*
       ---- the plan side, with this month's standing on each milestone ----
 
-      EVERY MONTH, NOT JUST THE ONE ON SCREEN. The six pips under each
-      milestone need the other five, and each is scored against ITS OWN
-      month's auto sources rather than against the month being looked at -
-      "a counted milestone has a different figure every month and the pips
-      are the only place that shows the shape of it."
+      EVERY MONTH, NOT JUST THE ONE ON SCREEN, each with its note: the row of
+      squares on a card is its monitoring periods, and clicking any of them
+      has to show what was written there. Fetching that month on its own
+      would be a round trip per square.
     */
     const planRows = plan.rows.map(function (row) {
       return {
         rowId: row.rowId, category: row.category, weight: row.weight,
         milestones: row.milestones.map(function (m) {
-          const s = obj.objMilestoneScore(m, log, want,
-                                          { auto: autoAll[want] || {} });
+          const entries = objConnect.entriesOf(m, log, periods, now, autoAll);
+          // The one on screen, which on some covers three months or all six.
+          const s = entries.filter(function (e) {
+            return e.from <= want && want <= e.period; })[0];
           const entry = s.entry;
 
-          const months = periods.map(function (p) {
-            const e = log.byKey[obj.objLogKey(p, obj.OBJ_KIND_PLAN, m.id)];
-            /*
-              A counted milestone needs its figure for that month to be
-              coloured by it; a typed one is coloured by its mark and does
-              not need scoring six times over on every page load.
-            */
-            const ms = m.auto
-              ? obj.objMilestoneScore(m, log, p, { auto: autoAll[p] || {} })
-              : null;
-            const st = obj.objPlanMonthState(
-              m, e, p, now, Boolean((autoAll[p] || {})[m.auto]),
-              ms ? ms.fraction : 0);
-
-            /*
-              EVERY MONTH'S NOTE, not only the one on screen. A milestone's
-              six squares are its monitoring periods and double-clicking
-              any of them has to show what was written against it. Fetching
-              that month on its own would be a round trip per square.
-            */
-            return {
-              period: p,
-              state: st.state,
-              at: st.at,
-              // What the portal counted that month, for the tooltip. The
-              // colour alone cannot say "0 of 85"; this can.
-              says: ms ? obj.objCountedSays(m, autoAll[p] || {}, ms) : '',
-              note: (e && e.notes && e.notes['0']) || null,
-              /*
-                WHAT WAS TYPED FOR THAT MONTH, which is not always `value`
-                below. An objective counted over the whole period adds its
-                months up, so in December `value` is October, November and
-                December together - and a box asking "how many this month?"
-                that opened on that total saved it as December's own.
-              */
-              value: e ? e.value : null
-            };
-          });
-
           return {
-            id: m.id, rowId: m.rowId, category: m.category, weight: m.weight,
+            id: m.id, no: m.no,
+            rowId: m.rowId, category: m.category, weight: m.weight,
             objective: m.objective, milestone: m.milestone,
             // The milestones under it, on an objective that has several.
             parts: m.parts,
             countType: m.countType, target: s.target, per: m.per,
             auto: m.auto,
+            // How many months one entry covers, and whether the way it is
+            // counted is settled and not an admin's to change.
+            every: m.every, settled: m.settled,
             /*
               What the workbook says about this milestone, for the screen:
               the Objective details paragraph, what has to be produced for
@@ -1316,7 +1291,7 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
             details: m.details || '',
             trackedBy: m.trackedBy || '',
             source: m.source || '',
-            value: s.value, fraction: s.fraction,
+            value: s.total, fraction: s.fraction, state: s.state,
             status: entry ? entry.status : '',
             note: entry ? entry.note : '',
             by: entry ? entry.by : '',
@@ -1336,11 +1311,17 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
                            status: h.status, note: h.note || h.noteWas || '' };
                 })
               : [],
-            months: months
+            months: entries.map(function (e) {
+              return { period: e.period, from: e.from, state: e.state,
+                       at: e.at, says: e.says, byHand: e.byHand,
+                       note: e.note, value: e.value };
+            })
           };
         })
       };
     });
+    progress.plan = objConnect.progress(planRows, want, now);
+    progressAll.plan = progress.plan;
 
     /*
       ---- the ninety, with this month's marks on each ----
@@ -1794,6 +1775,13 @@ app.post('/api/objectives/milestone/counting', requireAuth, requireAdmin,
         return res.status(404).json({ ok: false,
           error: 'There is no objective with the id ' + id + '.' });
       }
+      if (was.settled) {
+        return res.status(400).json({ ok: false,
+          error: was.auto
+            ? 'The portal counts this one. There is nothing to set.'
+            : 'This one is done or not done, by its note. There is ' +
+              'nothing to set.' });
+      }
 
       await db.query(
         'UPDATE obj_plan SET count_type = $2, target = $3, per = $4 ' +
@@ -2178,7 +2166,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     const body = req.body || {};
     const kind = String(body.kind || '').trim().toUpperCase();
     const ref = String(body.ref_id || '').trim();
-    const period = String(body.period || '').trim();
+    let period = String(body.period || '').trim();
     const slot = Number(body.slot);
 
     const periods = obj.objPeriods();
@@ -2190,6 +2178,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
     const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
     let slots;
+    let months = [period];           // the ones this entry covers
     /* hoisted: the reply needs it to score the row the note just ticked. */
     let task = null;
     let smart = null;
@@ -2213,12 +2202,15 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
           error: 'That objective is not in the plan any more. Press Ctrl+F5 ' +
                  'to see the plan as it is now.' });
       }
-      // It is recorded once a month, so its month is its one slot.
+      // It is one entry, so it has one slot, and an entry that covers
+      // several months is kept under the last of them.
       slots = 1;
+      months = objConnect.spanAt(smart, period, periods);
+      period = months[months.length - 1];
 
       if (body.value !== undefined && body.value !== null && body.value !== '') {
         figure = Number(body.value);
-        if (smart.auto === 'UNIQUE_ROLES' || smart.countType === 'DONE') {
+        if (smart.auto || smart.countType === 'DONE') {
           return res.status(400).json({ ok: false,
             error: 'There is no figure to record on this one. Press Ctrl+F5 ' +
                    'and write its note.' });
@@ -2385,7 +2377,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
       noteMarks = { marks: marks, markedAt: markedAt };
       return Object.assign(fields, noteMarks);
-    }, { name: me.name, id: me.id }, noteOwner, others);
+    }, { name: me.name, id: me.id }, noteOwner, others, months);
 
     /*
       AND THE REPLY CARRIES THE SQUARE'S NEW COLOUR.
@@ -2433,7 +2425,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
 /** The SMART objective a milestone belongs to, as the one entry it is. */
 async function findSmart(id) {
-  const plan = objGroup.onePerObjective(await objRead.readObjPlan());
+  const plan = objConnect.connect(
+    objGroup.onePerObjective(await objRead.readObjPlan()));
   const lead = plan.leadOf[id] || id;
   let found = null;
   plan.rows.forEach(function (row) {
@@ -3071,7 +3064,9 @@ app.post('/api/byweekly', requireAuth, requireMaster,
 // ---------------------------------------------------------------------------
 app.get('/api/knowledge', requireAuth, async function (req, res) {
   try {
-    const data = await content.getKnowledge(req.user.employeeId);
+    // The RCA portal is this screen's other shelf. See content.js.
+    const data = await content.getKnowledge(req.user.employeeId,
+                                            String(req.query.shelf || ''));
     data.ok = true;
     /*
       WHETHER THIS ACCOUNT MAY REMOVE SOMEBODY ELSE'S, so the page can
@@ -3454,6 +3449,38 @@ app.post('/api/learn/add', requireAuth, requireAdmin,
                  message: 'Added to the library.' });
     } catch (err) {
       fail(res, err, 'could not add that document');
+    }
+  });
+
+
+// ---------------------------------------------------------------------------
+// POST /api/learn/update - say that a document has changed. ADMINS.
+// ---------------------------------------------------------------------------
+/*
+  "Complete/update at least 2 documents per month" is counted from this
+  library, and it could only be added to. An SOP corrected in Drive, or put
+  there again as a new file, had no way of saying so before the next import.
+*/
+app.post('/api/learn/update', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const body = req.body || {};
+      const done = await learnWrite.update(body.id, {
+        title: body.title,
+        link: body.link,
+        type: body.type,
+        module: body.module,
+        business: body.business
+      }, req.user.employeeId);
+      if (!done.ok) {
+        return res.status(400).json({ ok: false, error: done.error });
+      }
+
+      console.log('  Updated "' + done.title + '" in Learnings by ' +
+                  req.user.employeeId);
+      res.json({ ok: true, id: done.id, title: done.title });
+    } catch (err) {
+      fail(res, err, 'could not update that document');
     }
   });
 

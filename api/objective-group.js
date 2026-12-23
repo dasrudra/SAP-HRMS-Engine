@@ -283,17 +283,20 @@ function figureOf(row) {
 
 
 /**
- * Several milestones' rows for one month, as the one row they make.
+ * Several rows for one entry, as the one row they make.
  *
- * Rows of obj_log as the database gives them, and `lead` is the milestone
- * the month is kept under. One row is that row, and none is null.
+ * Rows of obj_log as the database gives them: a month's, from the milestones
+ * of one objective, and from all of its months where one entry covers three
+ * or six. `lead` is the milestone it is kept under. One row is that row, and
+ * none is null.
  *
  * WHATEVER WAS RECORDED COUNTS. A month marked on any of the milestones is
  * a month somebody recorded this objective in, and turning it red because
  * the other two were never pressed would take away a mark they made. It was
  * recorded when the first of them was, so one made in time keeps it green.
  *
- * EVERY NOTE IS KEPT, in the order of the sheet, one after the other.
+ * EVERY NOTE IS KEPT, by month and then in the order of the sheet, one after
+ * the other.
  *
  * THE FIGURE IS THE FIRST ONE DOWN THE SHEET. Two sessions and a hundred
  * per cent do not add up to anything, so the others are not in it. They are
@@ -307,7 +310,8 @@ function oneRow(rows, lead) {
     return msOf(b.at) - msOf(a.at);
   });
   const inOrder = rows.slice().sort(function (a, b) {
-    return String(a.ref_id).localeCompare(String(b.ref_id), 'en',
+    return String(a.period || '').localeCompare(String(b.period || '')) ||
+           String(a.ref_id).localeCompare(String(b.ref_id), 'en',
                                           { numeric: true });
   });
   const value = figureOf(inOrder.filter(function (r) {
@@ -360,8 +364,12 @@ function oneRow(rows, lead) {
  *
  * `leadOf` is onePerObjective's. Every row that is not a milestone's, and
  * every milestone that is an objective on its own, comes through untouched.
+ *
+ * `monthsOf` is objective-connect's, and says which months share one entry.
+ * Whatever is recorded in any of them is that entry, so it is handed back
+ * under all of them: whoever asks about November is asking about it too.
  */
-function foldLog(rows, leadOf) {
+function foldLog(rows, leadOf, monthsOf) {
   const lead = {};
   Object.keys(leadOf || {}).forEach(function (id) {
     lead[id] = leadOf[id];
@@ -371,14 +379,18 @@ function foldLog(rows, leadOf) {
   const out = [];
   const months = {};
   rows.forEach(function (r) {
-    const to = r.kind === obj.OBJ_KIND_PLAN ? lead[r.ref_id] : '';
-    if (!to) { out.push(r); return; }
-    const key = r.period + '|' + to;
-    if (!months[key]) months[key] = { to: to, rows: [] };
+    const plan = r.kind === obj.OBJ_KIND_PLAN;
+    const to = plan && lead[r.ref_id] || r.ref_id;
+    const span = plan && monthsOf ? monthsOf(to, r.period) : [r.period];
+    if (!plan || (!lead[r.ref_id] && span.length === 1)) { out.push(r); return; }
+    const key = span[0] + '|' + to;
+    if (!months[key]) months[key] = { to: to, span: span, rows: [] };
     months[key].rows.push(r);
   });
   Object.keys(months).forEach(function (key) {
-    out.push(oneRow(months[key].rows, months[key].to));
+    const one = oneRow(months[key].rows, months[key].to);
+    months[key].span.forEach(function (p) {
+      out.push(Object.assign({}, one, { period: p })); });
   });
   return out;
 }
@@ -395,24 +407,35 @@ function foldLog(rows, leadOf) {
  * its months are its own: they go to whichever milestone now stands for it.
  *
  * The same objective is one that still has any of the milestones it had, or
- * failing that has the same words in the same category. Where there is
- * neither, it was retired, and it is not in this list.
+ * failing that has the same words in the same category. Failing both, a new
+ * line that takes its place among the thirteen is that objective, said
+ * another way: `places` is objective-connect's, and says which those are.
+ * Where there is none of them, it was retired, and it is not in this list.
  *
  * Both are flat lists of milestones, as objectivesOf takes them.
  */
-function moved(before, after) {
+function moved(before, after, places) {
+  const then = objectivesOf(before);
   const now = objectivesOf(after);
-  const kept = {};
+  const had = {}, kept = {};
+  before.forEach(function (m) { had[m.id] = true; });
   after.forEach(function (m) { kept[m.id] = true; });
+  const placed = function (list) {
+    return places
+      ? places(list.map(function (o) { return o.milestones[0]; })) : {}; };
+  const wasAt = placed(then), nowAt = placed(now);
 
   const out = [];
-  objectivesOf(before).forEach(function (was) {
+  then.forEach(function (was) {
     const ids = was.milestones.map(function (m) { return m.id; });
     const still = now.filter(function (o) {
       return o.milestones.some(function (m) {
         return ids.indexOf(m.id) !== -1; });
     })[0] || now.filter(function (o) {
       return o.title && was.title && o.key === was.key;
+    })[0] || now.filter(function (o) {
+      return !had[o.id] && nowAt[o.id] !== undefined &&
+             nowAt[o.id] === wasAt[was.id];
     })[0];
     if (!still) return;
     if (still.id === was.id &&

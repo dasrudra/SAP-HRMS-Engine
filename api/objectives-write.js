@@ -176,8 +176,11 @@ function objTickOwner(me, task) {
  * `others` is the rest of a SMART objective's milestones. An objective has
  * one row a month, under its first; what was recorded on the others before
  * that was so is read as part of it here, and goes into it with this write.
+ * `months` is the same thing for one that is recorded once in several of
+ * them: `period` is the one it is kept under, and the rest go into it.
  */
-async function writeObjLog(period, kind, ref, compute, who, ownerId, others) {
+async function writeObjLog(period, kind, ref, compute, who, ownerId, others,
+                           months) {
   /*
     WHOSE SQUARE. '' means shared, which is what a SMART milestone is and
     what every row written before 31-objective-roles.sql holds. A caller
@@ -185,6 +188,8 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId, others) {
     behaviour on the day it arrived.
   */
   const owner = String(ownerId === null || ownerId === undefined ? '' : ownerId).trim();
+  const refs = [ref].concat(others || []);
+  const span = months || [period];
 
   const client = await db.pool.connect();
   try {
@@ -194,11 +199,12 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId, others) {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key]);
 
     const had = group.oneRow((await client.query(
-      `SELECT ref_id, marks, value, status, note, by_name, by_id, at, history,
-              marked_at, notes
+      `SELECT period, ref_id, marks, value, status, note, by_name, by_id, at,
+              history, marked_at, notes
          FROM obj_log
-        WHERE period = $1 AND kind = $2 AND ref_id = ANY($3) AND owner_id = $4`,
-      [period, kind, [ref].concat(others || []), owner])).rows, ref);
+        WHERE period = ANY($1) AND kind = $2 AND ref_id = ANY($3)
+          AND owner_id = $4`,
+      [span, kind, refs, owner])).rows, ref);
 
     /*
       The caller's arithmetic runs HERE, on the row as it is under the
@@ -255,11 +261,12 @@ async function writeObjLog(period, kind, ref, compute, who, ownerId, others) {
        JSON.stringify(history), JSON.stringify(next.markedAt),
        JSON.stringify(next.notes)]);
 
-    if (others && others.length) {
+    if (refs.length > 1 || span.length > 1) {
       await client.query(
-        `DELETE FROM obj_log WHERE period = $1 AND kind = $2
-            AND ref_id = ANY($3) AND owner_id = $4`,
-        [period, kind, others, owner]);
+        `DELETE FROM obj_log WHERE period = ANY($1) AND kind = $2
+            AND ref_id = ANY($3) AND owner_id = $4
+            AND NOT (period = $5 AND ref_id = $6)`,
+        [span, kind, refs, owner, period, ref]);
     }
 
     await client.query('COMMIT');

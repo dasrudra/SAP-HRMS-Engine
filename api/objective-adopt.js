@@ -31,6 +31,7 @@ const db = require('./db');
 const book = require('./objective-book');
 const roles = require('./objective-roles');
 const group = require('./objective-group');
+const connect = require('./objective-connect');
 const write = require('./objectives-write');
 
 
@@ -251,6 +252,7 @@ function staying(stored, diff) {
     .map(function (s) {
       return Object.assign({
         id: s.milestone_id, category: s.category, objective: s.objective,
+        milestone: s.milestone,
         countType: s.count_type, target: s.target, per: s.per,
         auto: s.auto_source
       }, now[s.milestone_id]);
@@ -291,8 +293,9 @@ async function smartLook(smartText, trackText) {
   const moves = group.moved(
     stored.map(function (s) {
       return { id: s.milestone_id, category: s.category,
-               objective: s.objective };
-    }), stay.concat(added));
+               objective: s.objective, milestone: s.milestone };
+    }), stay.concat(added.map(function (a) {
+      return Object.assign({ milestone: a.text }, a); })), connect.places);
   const type = {};
   stored.forEach(function (s) { type[s.milestone_id] = s.count_type; });
   added.forEach(function (a) { type[a.id] = a.countType; });
@@ -390,13 +393,17 @@ async function look(sheets) {
     already on record is counted - that rule is what makes it safe to
     upload a corrected sheet at all. It is reported, and the card's own
     "How it is counted" button changes it in one press.
+
+    Not for one of the thirteen. That is measured as a percentage of the
+    roles there are, however many, and has no such number to go stale.
   */
   const after = stored.length + diff.added.length - diff.removed.length;
   const auto = await db.query(
     "SELECT milestone_id, target, milestone FROM obj_plan " +
     "WHERE auto_source = 'UNIQUE_ROLES' ORDER BY milestone_id");
   const retarget = auto
-    .filter(function (m) { return Number(m.target) !== after; })
+    .filter(function (m) {
+      return Number(m.target) !== after && !connect.isCounted(m); })
     .map(function (m) {
       return { id: m.milestone_id, was: Number(m.target), now: after,
                text: m.milestone };

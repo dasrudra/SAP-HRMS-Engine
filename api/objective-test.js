@@ -1644,6 +1644,13 @@ chk('  a changed row is not also counted as unchanged',
     "'Zed every unique role','', 'NUMBER', $2, 'MONTH','','UNIQUE_ROLES')",
     ['ZZR-900', taskNow]);
 
+  await db.query(
+    "INSERT INTO obj_plan (milestone_id, row_id, category, weight, " +
+    "objective, milestone, expected_outcome, count_type, target, per, " +
+    "owner, auto_source) VALUES ('ZZR-901','ZZR-R01','Zed',10,'Zed two'," +
+    "'Monitor 40 SAP processes, Zed 98.5% SLA','', 'NUMBER', 96, 'MONTH'," +
+    "'','UNIQUE_ROLES')");
+
   const shorter = await adopt.look(sheetA);
   const zzOne = (shorter.retarget || []).filter(function (r) {
     return r.id === 'ZZR-900'; })[0];
@@ -1659,6 +1666,11 @@ chk('  a changed row is not also counted as unchanged',
       Boolean(zzOne) && zzOne.was === taskNow &&
       zzOne.now === taskNow + 4,
       JSON.stringify(zzOne || (shorter.retarget || []).slice(0, 2)));
+  chk('  but not the one of the thirteen that is a percentage of them',
+      (shorter.retarget || []).filter(function (r) {
+        return r.id === 'ZZR-901'; }).length === 0,
+      JSON.stringify(shorter.retarget || []).slice(0, 200));
+  await db.query("DELETE FROM obj_plan WHERE milestone_id = 'ZZR-901'");
 
   chk('  and looking changed none of them',
       JSON.stringify(await db.query(
@@ -4659,6 +4671,590 @@ chk('  a changed row is not also counted as unchanged',
   await wipeKeeps();
 
 
+  // =========================================================================
+  console.log('');
+  console.log('  Where each SMART objective gets its figure');
+  // =========================================================================
+  /*
+    THIRTEEN OBJECTIVES, EACH KNOWN BY ITS OWN WORDS, because its words are
+    all that an upload keeps. These are not the sheet's: they are invented
+    round the few the table looks for, with other figures in them, so that a
+    target written down instead of read would show.
+  */
+  const con = require('./objective-connect');
+  const kpiRead = require('./kpi-read');
+  const SAID = [
+    '1. Monitor 40 SAP processes and hold 98.5% SLA, zed.',
+    '2. Complete at least 3 RCA(Root Cause)/preventive actions, zed.',
+    '3. Complete 100% monthly closing monitoring, zed.',
+    '4. Conduct 1 service performance review every month, zed.',
+    'Complete 100% of zed project milestones on time.',
+    '1. Conduct at least 1 knowledge-sharing session, zed.',
+    '2. Complete/update at least 4 documents per month, zed.',
+    '3. Complete one team initiative each month, zed.',
+    'Promote TVL culture, zed.',
+    "The 'Go-to-Market' strategy, zed.",
+    '1. Maintain 100% compliance with governance requirements, zed.',
+    '2. Ensure 100% of critical issues have a plan, zed.',
+    '1. Conduct monthly coordination meetings, zed.'];
+  const cPlan = function (said) {
+    return { leadOf: {}, rows: said.map(function (w, i) {
+      return { rowId: 'C' + i, category: 'Zed', weight: 1, milestones: [
+        zm('C-' + (i + 1), Object.assign({ target: 7, per: 'QUARTER',
+          objective: w, milestone: w }, typeof w === 'string' ? {} : w))] };
+    }) };
+  };
+  const cAll = function (plan) {
+    return [].concat.apply([], plan.rows.map(function (r) {
+      return r.milestones; }))
+      .sort(function (a, b) { return a.no - b.no; });
+  };
+  const cRead = function (said) { return cAll(con.connect(cPlan(said))); };
+
+  const c13 = cRead(SAID.slice().reverse());
+  chk('THE THIRTEEN ARE NUMBERED IN THEIR OWN ORDER, whatever the sheet\'s is',
+      equal(c13.map(function (m) { return m.objective; }), SAID) &&
+      c13.map(function (m) { return m.no; }).join() ===
+        '1,2,3,4,5,6,7,8,9,10,11,12,13',
+      c13.map(function (m) { return m.no + ' ' + m.id; }).join(', '));
+  const cHow = c13.map(function (m) {
+    return [m.auto || 'typed', m.countType, m.target, m.per, m.every,
+            m.settled ? 'settled' : 'open'].join(' ');
+  });
+  chk('EACH ONE IS COUNTED FROM WHERE IT WAS SAID IT SHOULD BE',
+      equal(cHow, [
+        'UNIQUE_ROLES PERCENT 98.5 MONTH 1 settled',
+        'RCA NUMBER 3 MONTH 1 settled',
+        'typed NUMBER 7 QUARTER 1 open',
+        'KPI PERCENT 99.5 MONTH 1 settled',
+        'typed NUMBER 7 QUARTER 1 open',
+        'typed DONE 1 MONTH 6 settled',
+        'LEARN NUMBER 4 MONTH 1 settled',
+        'typed DONE 1 MONTH 1 settled',
+        'typed DONE 1 MONTH 3 settled',
+        'typed DONE 1 MONTH 6 settled',
+        'typed NUMBER 7 QUARTER 1 open',
+        'typed DONE 1 MONTH 6 settled',
+        'typed DONE 1 MONTH 6 settled']),
+      cHow.join(' | '));
+  chk('  THE TWO THAT WERE RENAMED SAY THEIR NEW NAMES',
+      c13[7].milestone ===
+        'Complete 100% of Assignment milestones on time (If any).' &&
+      c13[12].milestone === 'Establish regular coordination meetings with ' +
+        'other TVL departments as needed.',
+      c13[7].milestone + ' | ' + c13[12].milestone);
+  chk('  and the rest say the sheet\'s, without the number it had in its cell',
+      c13.every(function (m, i) {
+        return i === 7 || i === 12 ||
+               m.milestone === SAID[i].replace(/^\d\. /, ''); }) &&
+      cRead(['2.5 zed hours a month'])[0].milestone === '2.5 zed hours a month',
+      c13.map(function (m) { return m.milestone.slice(0, 14); }).join(' | '));
+  const cNew = cRead(['2. Complete 90% of Assignment milestones, zed.',
+                      'Establish regular coordination meetings, zed.']);
+  chk('  once a workbook has a name of its own for them, that is the name',
+      cNew[0].milestone === 'Complete 90% of Assignment milestones, zed.' &&
+      cNew[1].milestone === 'Establish regular coordination meetings, zed.' &&
+      cNew[0].every === 1 && cNew[1].every === 6 && cNew[0].settled,
+      JSON.stringify(cNew.map(function (m) { return m.milestone; })));
+  chk('  CAPITALS, CURLED QUOTES AND SPACES DO NOT LOSE ONE',
+      cRead(['  THE \u2018GO-TO-MARKET\u2019   STRATEGY zed'])[0].every === 6);
+
+  const inOwnCell = function (cell) {
+    return cRead([{ milestone: 'Zed hold 2 sessions', objective: cell }])[0]; };
+  chk('  one known by its Objective cell is known by that, if it is its own',
+      inOwnCell('4. Promote TVL culture, zed.').every === 3 &&
+      inOwnCell('1. Promote TVL culture, zed. 2. Zed keep to it.').every === 1);
+
+  const cOther = cRead(['Zed of its own', 'Promote TVL culture, zed.',
+                        'Promote TVL culture again, zed.']);
+  chk('ONE THE TABLE DOES NOT KNOW COMES AFTER, COUNTED AS IT ALWAYS WAS',
+      equal(cOther.map(function (m) { return [m.id, m.no, m.every, m.settled]; }),
+            [['C-2', 1, 3, true], ['C-1', 2, 1, false], ['C-3', 3, 1, false]]) &&
+      cOther[1].countType === 'NUMBER' && cOther[1].target === 7,
+      JSON.stringify(cOther.map(function (m) {
+        return [m.id, m.no, m.every, m.settled]; })));
+  chk('  and so is a second line that says what one of them says',
+      cOther[2].countType === 'NUMBER' && cOther[2].target === 7,
+      cOther[2].countType);
+  chk('  a source nobody reads is one that is typed, and the roles are read',
+      cRead([{ milestone: 'Zed a', objective: 'Zed a',
+               auto: 'KNOWLEDGE' }])[0].auto === '' &&
+      cRead([{ milestone: 'Zed a', objective: 'Zed a',
+               auto: 'UNIQUE_ROLES' }])[0].auto === 'UNIQUE_ROLES');
+  chk('  IT KNOWS WHICH OF THE SHEET\'S LINES THE PORTAL COUNTS',
+      equal(SAID.filter(function (w) { return con.isCounted({ milestone: w }); }),
+            [SAID[0], SAID[1], SAID[3], SAID[6]]) &&
+      !con.isCounted({ milestone: 'Zed of its own', objective: 'Zed' }));
+  const cHanded = cPlan(SAID);
+  const cHandedWas = JSON.stringify(cHanded);
+  con.connect(cHanded);
+  chk('  and nothing of it is written on the plan it was handed',
+      JSON.stringify(cHanded) === cHandedWas);
+
+  /* ---- one entry, and the months it covers ---- */
+  const P6 = ['2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03'];
+  const cSpans = function (every, periods) {
+    return con.spans({ every: every }, periods || P6)
+      .map(function (s) { return s.length; }).join(); };
+  chk('AN ENTRY COVERS ONE MONTH, THREE, OR ALL SIX',
+      cSpans(1) === '1,1,1,1,1,1' && cSpans(3) === '3,3' && cSpans(6) === '6' &&
+      cSpans(3, P6.slice(0, 5)) === '3,2',
+      [cSpans(1), cSpans(3), cSpans(6)].join(' | '));
+
+  const cSmart = con.connect(cPlan(SAID));
+  const cMonths = con.monthsOf(cSmart, P6);
+  chk('  whichever of them is asked about',
+      equal(cMonths('C-9', '2026-11'), P6.slice(0, 3)) &&
+      equal(cMonths('C-9', '2027-01'), P6.slice(3)) &&
+      equal(cMonths('C-10', '2027-02'), P6) &&
+      equal(cMonths('C-3', '2026-11'), ['2026-11']) &&
+      equal(cMonths('nobody', '2026-11'), ['2026-11']));
+
+  const cAlone = zRow('C-3', 3, { marks: 'Y' });
+  const cTask = zRow('C-10', 3, { kind: 'TASK', marks: 'Y' });
+  const cLog = grp.foldLog([
+    zRow('C-10', 25, { period: '2026-12', notes: zSaid('Zed second.', 25) }),
+    zRow('C-10', 20, { period: '2026-10', marks: 'Y',
+                       marked_at: { 0: zDay(20) },
+                       notes: zSaid('Zed first.', 20) }),
+    zRow('C-9', 21, { period: '2026-12', marks: 'Y' }),
+    zRow('C-9', 22, { period: '2027-01', notes: zSaid('Zed the next.', 22) }),
+    cAlone, cTask], {}, cMonths);
+  const cOf = function (id) {
+    return cLog.filter(function (r) {
+      return r.kind === 'PLAN' && r.ref_id === id; })
+      .sort(function (a, b) { return a.period < b.period ? -1 : 1; }); };
+  chk('WHAT WAS RECORDED IN ANY OF ITS MONTHS IS THE ONE ENTRY',
+      equal(cOf('C-10').map(function (r) { return r.period; }), P6) &&
+      cOf('C-10').every(function (r) {
+        return r.marks === 'Y' &&
+               r.notes[0].t === 'Zed first.\nZed second.'; }),
+      JSON.stringify(cOf('C-10')[0]).slice(0, 200));
+  chk('  two entries of one objective stay two',
+      equal(cOf('C-9').map(function (r) { return r.marks; }),
+            ['Y', 'Y', 'Y', '', '', '']),
+      cOf('C-9').map(function (r) { return r.marks || '-'; }).join());
+  chk('  and what is recorded every month, or is not SMART, is untouched',
+      cLog.indexOf(cAlone) !== -1 && cLog.indexOf(cTask) !== -1 &&
+      cLog.length === 14, String(cLog.length));
+
+  /* ---- what colour a month is, in the middle of December ---- */
+  const cNow = new Date(2026, 11, 15, 12);
+  const inDec = new Date(2026, 11, 5, 12).getTime();
+  const cMonth = function (auto, period, got, entry, over) {
+    const many = auto === 'RCA' || auto === 'LEARN';
+    const all = {};
+    if (got) all[auto] = got;
+    return con.counted(Object.assign({ id: 'C', auto: auto, per: 'MONTH',
+      countType: many ? 'NUMBER' : 'PERCENT', target: many ? 2 : 99.5 }, over),
+      period, cNow, all, entry || null);
+  };
+  const cSay = function () {
+    const r = cMonth.apply(null, arguments);
+    return r.state + ' ' + r.value;
+  };
+  const rcas = function (times) { return { value: times.length, times: times }; };
+  chk('NOTHING IS RED UNTIL ITS MONTH IS OVER',
+      cSay('RCA', '2026-12', rcas([])) === 'pending 0' &&
+      cSay('RCA', '2026-11', rcas([])) === 'missed 0' &&
+      cSay('LEARN', '2026-12', { value: 0 }) === 'pending 0' &&
+      cSay('LEARN', '2026-11', { value: 0 }) === 'missed 0',
+      cSay('RCA', '2026-12', rcas([])) + ', ' +
+      cSay('RCA', '2026-11', rcas([])));
+  chk('  YELLOW ON THE WAY AND GREEN WHEN IT IS THERE',
+      cSay('RCA', '2026-12', rcas([inDec])) === 'part 1' &&
+      cSay('RCA', '2026-11', rcas([inNov])) === 'part 1' &&
+      cSay('RCA', '2026-12', rcas([inDec, inDec])) === 'done 2' &&
+      cSay('LEARN', '2026-11', { value: 3 }) === 'done 3' &&
+      cMonth('RCA', '2026-12', rcas([inDec])).fraction === 0.5 &&
+      cMonth('LEARN', '2026-11', { value: 3 }).fraction === 1);
+  chk('  and what it counted is said in words',
+      cMonth('RCA', '2026-12', rcas([inDec])).says === '1 of 2' &&
+      cMonth('LEARN', '2026-11', { value: 3 }).says === '3 of 2');
+  /* the second one written is the one that got it there */
+  const cLate = cMonth('RCA', '2026-11', rcas([inNov, inDec]));
+  chk('WRITTEN UP AFTER THE MONTH HAS CLOSED IS LATE, WHEN IT WAS NEEDED',
+      cLate.state === 'late' && cLate.at === inDec &&
+      cSay('RCA', '2026-11', rcas([inNov, inNov, inDec])) === 'done 3',
+      cLate.state + ' ' + cLate.at);
+  chk('  and a month that has not come has nothing to say',
+      equal([cMonth('RCA', '2027-01', rcas([inDec, inDec])).state,
+             cMonth('RCA', '2027-01', rcas([inDec, inDec])).says],
+            ['pending', '']));
+
+  const kpiSays = function (value, band, fraction, period) {
+    return cMonth('KPI', period || '2026-11',
+                  { value: value, band: band, fraction: fraction }); };
+  chk('THE KPI ENGINE DECIDES WHETHER ITS TARGET IS MET, and not the rounding',
+      kpiSays(99.5, 'GREEN', 1).state === 'done' &&
+      kpiSays(99.5, 'YELLOW', 0.999).state === 'part' &&
+      kpiSays(99.5, 'GREEN', 1).says === '99.50%, the target is 99.50%',
+      kpiSays(99.5, 'GREEN', 1).says);
+  chk('  red there is red here, once the month is over',
+      kpiSays(80, 'RED', 0.8).state === 'missed' &&
+      kpiSays(80, 'RED', 0.8, '2026-12').state === 'part');
+  chk('  and with nothing completed there is no figure to be red about',
+      equal([cMonth('KPI', '2026-11').state, cMonth('KPI', '2026-11').says],
+            ['pending', '']));
+
+  const rolesSay = function (on, due, period, over) {
+    return cMonth('UNIQUE_ROLES', period || '2026-12',
+      { on: on, due: due, fraction: due ? on / due : 1 }, null, over); };
+  chk('THE ROLES ARE A PERCENTAGE OF WHAT HAS COME ROUND',
+      rolesSay(445, 446).state === 'done' && rolesSay(445, 446).value === 99.7 &&
+      rolesSay(199, 201).state === 'part' && rolesSay(199, 201).value === 99 &&
+      rolesSay(199, 201).says === '199 of 201 on schedule',
+      JSON.stringify([rolesSay(445, 446), rolesSay(199, 201)]));
+  chk('  none of them is a month missed once it is over, and not before',
+      rolesSay(0, 196).state === 'pending' &&
+      rolesSay(0, 196).says === '0 of 196 on schedule' &&
+      rolesSay(0, 196, '2026-11').state === 'missed');
+  chk('  AND ON THE FIRST OF A MONTH NOBODY HAS ACHIEVED ANYTHING YET',
+      rolesSay(0, 0).state === 'pending' && rolesSay(0, 0).fraction === 0 &&
+      rolesSay(0, 0).says === '', JSON.stringify(rolesSay(0, 0)));
+  chk('  one that asks for a number of them is its share of that number',
+      rolesSay(48, 96, '', { countType: 'NUMBER', target: 96 }).value === 48);
+
+  /*
+    WHAT WAS RECORDED BY HAND BEFORE THE PORTAL COUNTED IT was recorded the
+    only way there was. From December on its own count is the only answer.
+  */
+  const byHand = function (when, value) {
+    return { marks: 'Y', markedAt: { 0: when }, value: value }; };
+  const cHand = cMonth('RCA', '2026-10', rcas([]), byHand(inOct, 3));
+  chk('A MONTH RECORDED BY HAND BEFORE THIS STANDS AS IT WAS LEFT',
+      cHand.state === 'done' && cHand.byHand === true && cHand.value === 3 &&
+      cHand.fraction === 1 && cHand.says === 'Recorded by hand' &&
+      cMonth('LEARN', '2026-10', { value: 0 }, byHand(inNov, 2)).state === 'late',
+      JSON.stringify(cHand));
+  const cBetter = cMonth('RCA', '2026-10', rcas([inOct, inOct]),
+                         byHand(inNov, 2));
+  chk('  unless the count does better', cBetter.state === 'done' &&
+      !cBetter.byHand && cBetter.says === '2 of 2', JSON.stringify(cBetter));
+  const cTyped = cMonth('RCA', '2026-10', rcas([]), { marks: '', value: 2 });
+  const cMarked = cMonth('RCA', '2026-10', rcas([inOct]), byHand(inOct, null));
+  chk('  a figure that was never marked is not a month that was done',
+      cTyped.state === 'missed' && !cTyped.byHand && cTyped.value === 0,
+      JSON.stringify(cTyped));
+  chk('  and one marked without a figure has the one that was counted',
+      cMarked.state === 'done' && cMarked.byHand === true &&
+      cMarked.value === 1, JSON.stringify(cMarked));
+  chk('  AND NOT FROM DECEMBER ON, nor where the KPI Engine has the answer',
+      cSay('RCA', '2026-12', rcas([]), byHand(inDec, 2)) === 'pending 0' &&
+      cMonth('KPI', '2026-10', { value: 80, band: 'RED', fraction: 0.8 },
+             byHand(inOct, null)).state === 'missed');
+
+  /* ---- the two figures over the sheet ---- */
+  const cKeys = {};
+  cKeys[obj.objLogKey('2027-03', obj.OBJ_KIND_PLAN, 'C-10')] =
+    { marks: 'Y', markedAt: { 0: inOct }, value: null, notes: {} };
+  const cNone = {};
+  P6.forEach(function (p) { cNone[p] = {}; });
+  const cRows = cSmart.rows.map(function (r) {
+    return { milestones: r.milestones.map(function (m) {
+      return { id: m.id, months: con.entriesOf(m, { byKey: cKeys }, P6, cNow,
+                                               cNone) };
+    }) };
+  });
+  const cGtm = cRows[9].milestones[0].months;
+  const cTwice = cRows[8].milestones[0].months;
+  chk('ONE RECORDED ONCE IN SIX MONTHS IS ONE ENTRY, NOT DUE UNTIL THE LAST',
+      cGtm.length === 1 && cGtm[0].from === '2026-10' &&
+      cGtm[0].period === '2027-03' && cGtm[0].state === 'done' &&
+      equal(cTwice.map(function (e) {
+        return [e.from, e.period, e.state]; }),
+        [['2026-10', '2026-12', 'pending'], ['2027-01', '2027-03', 'pending']]),
+      JSON.stringify(cTwice).slice(0, 200));
+  const cProg = con.progress(cRows, '2026-12', cNow);
+  chk('THE MONTH\'S FIGURE HAS A SQUARE FOR EVERY OBJECTIVE, AND ONE EACH',
+      cProg.base === 13 && cProg.month.total === 13 &&
+      cProg.month.onTimeN === 1 &&
+      con.progress(cRows, '2026-10', cNow).month.total === 13 &&
+      con.progress(cRows, '2026-10', cNow).month.onTimeN === 1,
+      JSON.stringify(cProg.month));
+  /* eight every month for three months, four once in six, one of its two */
+  chk('  AND THE OVERALL ONE FOR EVERY ENTRY THAT HAS BEGUN',
+      cProg.overall.total === 8 * 3 + 4 + 1 && cProg.overall.onTimeN === 1,
+      JSON.stringify(cProg.overall));
+
+  /* ---- a new workbook that says one of them another way ---- */
+  const wLine = function (id, cell, said) {
+    return { id: id, category: 'Zed', objective: cell, milestone: said }; };
+  const wWas = [wLine('W-7', '2. Zed write it down.', '2. Zed write it down.'),
+                wLine('W-8', '3. Zed keep them engaged.', SAID[7])];
+  const wNow = wLine('W-20', '3. Zed hand out the work.',
+                     'Complete 100% of Assignment milestones, zed.');
+  chk('AN OBJECTIVE SAID ANOTHER WAY IN BOTH ITS CELLS KEEPS ITS MONTHS',
+      equal(grp.moved(wWas, [wWas[0], wNow], con.places),
+            [{ to: 'W-20', from: ['W-8'] }]),
+      JSON.stringify(grp.moved(wWas, [wWas[0], wNow], con.places)));
+  chk('  and they do not go to a line that was there all along',
+      equal(grp.moved(wWas.concat([wNow]), [wWas[0], wNow], con.places), []));
+  chk('  nor to a new one about something else',
+      equal(grp.moved(wWas, [wWas[0], wLine('W-21', 'Zed new.', 'Zed new.')],
+                      con.places), []));
+
+  /*
+    ---- what the portal counts, out of the tables it counts in ----
+
+    In January 2099, which no page asks about. The tickets are scored by the
+    KPI Engine itself, so what has to be the same is its answer and this one.
+  */
+  const FAR = '2099-01';
+  const farNow = new Date(2099, 0, 20, 12);
+  const wipeFar = async function () {
+    await db.query("DELETE FROM ticket WHERE ticket_id LIKE 'TEST-CN-%'");
+    await db.query("DELETE FROM learn WHERE file_id LIKE 'TEST-CN-%'");
+    await db.query("DELETE FROM knowledge WHERE share_id LIKE 'R209901-%'");
+  };
+  await wipeFar();
+  for (let i = 0; i < 3; i++) {
+    await db.query(
+      `INSERT INTO ticket (ticket_id, in_charge, service, part, department,
+                           request_date, completion_date, delay_days,
+                           in_dept, in_overall, last_updated)
+       VALUES ($1, 'Zed Nobody', 'SAP', 'MM', 'Zed', '2099-01-05 09:00+06',
+               '2099-01-06 17:00+06', $2, true, true, now())`,
+      ['TEST-CN-' + i, i === 0 ? 3 : 0]);
+  }
+  await db.query(
+    "INSERT INTO learn (file_id, title, type, module, updated) VALUES " +
+    "('TEST-CN-1', 'Zed manual', 'SOP', 'MM', '2099-01-09 10:00+06')");
+  await db.query(
+    "INSERT INTO knowledge (share_id, title, author, created) VALUES " +
+    "('R209901-20990110120000-ZED01', 'Zed cause', 'Zed', " +
+    "'2099-01-10 12:00+06'), " +
+    "('R209901-20990110120000-ZED02', 'Zed cause two', 'Zed', " +
+    "'2099-02-03 12:00+06')");
+
+  const far = (await con.counts(cSmart, [FAR], farNow))[FAR];
+  const farKpi = (await kpiRead.kpiComparison([FAR], 'EAS')).totals[FAR];
+  chk('THE RCAS, THE DOCUMENTS AND THE TICKETS OF A MONTH ARE COUNTED',
+      far.RCA.value === 2 && far.LEARN.value === 1 &&
+      far.KPI.value === 66.67 && far.KPI.band === 'RED',
+      JSON.stringify(far));
+  chk('  an RCA counts for the month it is for, whenever it was written',
+      equal(far.RCA.times, [Date.parse('2099-01-10T12:00+06:00'),
+                            Date.parse('2099-02-03T12:00+06:00')]),
+      JSON.stringify(far.RCA));
+  chk('  AND THE RATE IS THE ONE THE KPI ENGINE GIVES',
+      farKpi.completed === 3 && far.KPI.band === farKpi.band &&
+      far.KPI.value === Math.round(farKpi.rate * 100) / 100,
+      JSON.stringify([far.KPI, farKpi.rate, farKpi.band]));
+  chk('  a month that has not come is not asked about',
+      equal(await con.counts(cSmart, ['2099-01', '2099-02'],
+                             new Date(2098, 11, 20)),
+            { '2099-01': {}, '2099-02': {} }));
+
+  const realKpi = kpiRead.kpiComparison, realErr = console.error;
+  let kpiAsked = 0, saidErr = '';
+  let without, broken, hair, idle;
+  try {
+    kpiRead.kpiComparison = async function () {
+      kpiAsked++; throw new Error('zed is down'); };
+    console.error = function (t) { saidErr += t; };
+    without = await con.counts(con.connect(cPlan(['Zed of its own'])), [FAR],
+                               farNow);
+    broken = kpiAsked === 0 ? await con.counts(cSmart, [FAR], farNow) : null;
+    kpiRead.kpiComparison = async function () {
+      return { totals: { '2099-01': { completed: 5000, rate: 99.496,
+                                      band: 'YELLOW', achievement: 100 } } }; };
+    hair = (await con.counts(cSmart, [FAR], farNow))[FAR];
+    kpiRead.kpiComparison = async function () {
+      return { totals: { '2099-01': { completed: 0, rate: 0,
+                                      band: 'RED', achievement: 0 } } }; };
+    idle = (await con.counts(cSmart, [FAR], farNow))[FAR];
+  } finally {
+    kpiRead.kpiComparison = realKpi;
+    console.error = realErr;
+  }
+  chk('  nor is a table no objective is counted from',
+      equal(without, { '2099-01': {} }) && kpiAsked === 1, String(kpiAsked));
+  chk('ONE THAT CANNOT BE READ DOES NOT TAKE THE OTHERS WITH IT',
+      Boolean(broken) && broken[FAR].KPI === undefined &&
+      broken[FAR].RCA.value === 2 && /KPI .*zed is down/.test(saidErr),
+      JSON.stringify(broken) + ' ' + saidErr);
+  const cHair = con.counted(cAll(cSmart)[3], FAR, farNow, hair);
+  chk('  A RATE THAT ONLY LOOKS LIKE THE TARGET HAS NOT MET IT',
+      cHair.value === 99.5 && cHair.target === 99.5 && cHair.fraction < 1 &&
+      cHair.state === 'part', JSON.stringify(cHair));
+  chk('  and a month with no ticket finished has no rate, and is not red',
+      idle.KPI === undefined && idle.RCA.value === 2, JSON.stringify(idle));
+  await wipeFar();
+
+  /*
+    ---- and through the doors the pages use ----
+
+    Before the first line of the real plan, so that these are the ones that
+    are taken for the thirteen while this runs, whatever is on the plan.
+  */
+  const CN = '20995404';
+  const wipeCn = async function () {
+    await db.query("DELETE FROM obj_log  WHERE ref_id LIKE 'AAN-%'");
+    await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'AAN-%'");
+    await db.query("DELETE FROM upload_run WHERE upload_id = 'TEST-CN-UPLOAD'");
+    await db.query('DELETE FROM knowledge WHERE author_id = $1', [CN]);
+    await db.query("DELETE FROM learn WHERE file_id = '2099ZEDCONNECTDOCUMENT'");
+    await db.query('DELETE FROM team WHERE employee_id = $1', [CN]);
+  };
+  await wipeCn();
+  await db.query(
+    `INSERT INTO team (employee_id, full_name, module, is_active)
+     VALUES ($1, 'Zed Connector', 'FI', true)`, [CN]);
+  await db.query(
+    `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
+                           milestone, count_type, target, per, owner, auto_source)
+     VALUES ('AAN-1', 'AAN-R', 'Zed', 1, 'Zed what the cell says.',
+             'Zed the go-to-market way.', 'NUMBER', 5, 'MONTH', '', ''),
+            ('AAN-2', 'AAN-S', 'Zed', 1, 'Zed at least 2 RCA a month.',
+             'Zed at least 2 RCA a month.', 'NUMBER', 5, 'MONTH', '', ''),
+            ('AAN-3', 'AAN-T', 'Zed', 1, 'Zed 2 documents per month.',
+             'Zed 2 documents per month.', 'NUMBER', 5, 'MONTH', '', '')`);
+  const openNow = openMonth <= KM[5];
+  await db.query(
+    `INSERT INTO obj_log (period, kind, ref_id, marks, marked_at, notes,
+                          by_name, at)
+     VALUES ($1, 'PLAN', 'AAN-1', 'Y', $2, $3, 'Zed Early', now())`,
+    [KM[0], JSON.stringify({ 0: 5 }),
+     JSON.stringify({ 0: { t: 'Zed before', by: 'Zed Early', at: 5, made: 5,
+                           n: 1 } })]);
+
+  const cSee = async function (id) {
+    return entryOf(await screen(CN, 'USER'), id) || {}; };
+  const gtm = await cSee('AAN-1');
+  chk('WHAT WAS RECORDED UNDER ONE OF ITS MONTHS IS SHOWN AS THE ONE ENTRY',
+      gtm.every === 6 && gtm.settled === true && gtm.countType === 'DONE' &&
+      (gtm.months || []).length === 1 && gtm.months[0].from === KM[0] &&
+      gtm.months[0].period === KM[5] && gtm.months[0].state === 'done' &&
+      gtm.months[0].note.t === 'Zed before' && gtm.state === 'done',
+      JSON.stringify(gtm.months).slice(0, 220));
+
+  const cnNote = function (body) {
+    return keepNote(Object.assign({ ref_id: 'AAN-1', period: openMonth }, body),
+                    CN); };
+  const cUnseen = await cnNote({ note: 'Zed over it', seen: 0 });
+  const cFigure = await cnNote({ note: 'Zed five', seen: 5, value: 5 });
+  const cSaved = await cnNote({ note: 'Zed held on the 10th', seen: 5 });
+  const cnRows = await db.query(
+    "SELECT period, marks, notes->'0'->>'t' AS said, history FROM obj_log " +
+    "WHERE ref_id = 'AAN-1'");
+  chk('A NOTE WRITTEN IN ANY OF ITS MONTHS IS KEPT ONCE, UNDER THE LAST',
+      cSaved.status === 200 &&
+      cSaved.body.state === (openNow ? 'done' : 'late') &&
+      cnRows.length === 1 && cnRows[0].period === KM[5] &&
+      cnRows[0].marks === 'Y' && cnRows[0].said === 'Zed held on the 10th',
+      cSaved.status + ' ' + JSON.stringify(cnRows).slice(0, 200));
+  chk('  with the one from the other month in its timeline',
+      (cnRows[0].history || []).length === 1 &&
+      cnRows[0].history[0].noteWas === 'Zed before',
+      JSON.stringify(cnRows[0].history));
+  chk('  NOBODY WRITES OVER ONE THEY HAVE NOT SEEN, whichever month it is under',
+      cUnseen.status === 409 && cUnseen.body.note.t === 'Zed before',
+      cUnseen.status + ' ' + JSON.stringify(cUnseen.body).slice(0, 120));
+  chk('  and it has no figure, because the note is all of it',
+      cFigure.status === 400 && /no figure/.test(cFigure.body.error),
+      cFigure.status + ' ' + cFigure.body.error);
+  const cCleared = await cnNote({ note: '',
+    seen: Number(cSaved.body.note && cSaved.body.note.at) });
+  chk('  taken away, it is not done, and not red until the six months are over',
+      cCleared.status === 200 &&
+      cCleared.body.state === (openNow ? 'pending' : 'missed'),
+      cCleared.status + ' ' + cCleared.body.state);
+
+  const cSet = [
+    await counting({ id: 'AAN-1', countType: 'NUMBER', target: 9,
+                     per: 'MONTH' }),
+    await counting({ id: 'AAN-2', countType: 'NUMBER', target: 9,
+                     per: 'MONTH' })];
+  chk('HOW ONE OF THE THIRTEEN IS COUNTED IS SETTLED, for an admin as well',
+      cSet[0].status === 400 && /by its note/.test(cSet[0].body.error) &&
+      cSet[1].status === 400 && /portal counts/.test(cSet[1].body.error) &&
+      (await db.query("SELECT sum(target)::int AS n FROM obj_plan " +
+                      "WHERE milestone_id LIKE 'AAN-%'"))[0].n === 15,
+      cSet.map(function (r) { return r.status + ' ' + r.body.error; }).join(' | '));
+
+  /* ---- an RCA, and a document, are on the sheet as soon as they are saved */
+  const cValue = async function (id) {
+    const page = await screen(CN, 'USER');
+    const m = entryOf(page, id);
+    const mo = m.months.filter(function (x) { return x.period === openMonth; })[0];
+    return { n: Number(mo.says.split(' ')[0]), auto: m.auto, target: m.target,
+             stamp: page.stamp };
+  };
+  const cPost = async function (path, body, role) {
+    const r = await fetch(B + path, { method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' },
+                             asMe(CN, role || 'USER')),
+      body: JSON.stringify(body) });
+    return r.json();
+  };
+  const rcaWas = await cValue('AAN-2');
+  const rcaMade = await cPost('/api/knowledge', { shelf: 'rca',
+    month: openMonth, title: 'Zed root cause', body: 'Zed' });
+  const rcaIs = await cValue('AAN-2');
+  await cPost('/api/knowledge/delete', { share_id: rcaMade.share.id });
+  const rcaGone = await cValue('AAN-2');
+  chk('AN RCA ANYBODY SAVES IS COUNTED ON THE SHEET AT ONCE',
+      rcaWas.auto === 'RCA' && rcaWas.target === 2 &&
+      rcaIs.n === rcaWas.n + 1 && rcaGone.n === rcaWas.n,
+      [rcaWas.n, rcaIs.n, rcaGone.n].join(' then '));
+  chk('  and a page that is open is told to look again, both times',
+      rcaIs.stamp !== rcaWas.stamp && rcaGone.stamp !== rcaIs.stamp,
+      [rcaWas.stamp, rcaIs.stamp].join('  '));
+
+  const docWas = await cValue('AAN-3');
+  await cPost('/api/learn/add', { title: 'Zed manual.pdf',
+    link: '2099ZEDCONNECTDOCUMENT', type: 'SOP', module: 'MM' }, 'ADMIN');
+  const docIs = await cValue('AAN-3');
+  await cPost('/api/learn/delete', { id: '2099ZEDCONNECTDOCUMENT' }, 'ADMIN');
+  const docGone = await cValue('AAN-3');
+  chk('AND SO IS A DOCUMENT ADDED TO THE LIBRARY',
+      docWas.auto === 'LEARN' && docIs.n === docWas.n + 1 &&
+      docGone.n === docWas.n && docIs.stamp !== docWas.stamp &&
+      docGone.stamp !== docIs.stamp,
+      [docWas.n, docIs.n, docGone.n].join(' then '));
+
+  const cStamp = require('./objectives-read').objStamp;
+  const upWas = await cStamp();
+  await db.query("INSERT INTO upload_run (upload_id) VALUES ('TEST-CN-UPLOAD')");
+  const upIs = await cStamp();
+  await db.query("DELETE FROM upload_run WHERE upload_id = 'TEST-CN-UPLOAD'");
+  const share = await cPost('/api/knowledge', { title: 'Zed share', body: 'Zed' });
+  chk('  AND THE TICKETS OF AN UPLOAD, but not a share, which counts nowhere',
+      upIs !== upWas && share.share.id.charAt(0) === 'K' &&
+      await cStamp() === upWas, [upWas, upIs].join('  '));
+
+  /* ---- the two figures over the sheet are these, for whoever reads it */
+  for (const role of ['USER', 'ADMIN']) {
+    const page = await screen(CN, role);
+    const mine = JSON.stringify(con.progress(page.plan.rows, page.period,
+                                             new Date()));
+    chk('THE TWO FIGURES OVER THE SHEET ARE OF ITS ENTRIES, for ' + role,
+        JSON.stringify(page.progress.plan) === mine &&
+        JSON.stringify(page.progressAll.plan) === mine &&
+        page.progress.plan.month.total === page.plan.count,
+        mine.slice(0, 160) + ' ' +
+        JSON.stringify(page.progressAll.plan).slice(0, 160));
+  }
+
+  /*
+    ---- and a workbook that says one of them another way ----
+
+    With nothing in it of what is on record, which is looked at and never
+    adopted: the one of these that is known by its words is the first.
+  */
+  const sayAgain = async function (cell, line) {
+    const look = await adopt.look({ smart: [SHEAD,
+      srow('Zed', cell, '', [line], '10', '')].join('\n') });
+    return look.smart.removed.filter(function (r) {
+      return r.id === 'AAN-1'; })[0].monthsStay;
+  };
+  chk('AN OBJECTIVE SAID ANOTHER WAY IN A NEW WORKBOOK KEEPS ITS MONTHS',
+      await sayAgain('Zed something else.', '1. Zed go-to-market again.') &&
+      !(await sayAgain('Zed something else.', '1. Zed and not that one.')));
+  await wipeCn();
+
+
   await db.query('DELETE FROM obj_person  WHERE short_name = ANY($1)', [SIDN]);
   await db.query('DELETE FROM team        WHERE employee_id = ANY($1)', [SID]);
 
@@ -4740,4 +5336,18 @@ chk('  a changed row is not also counted as unchanged',
   console.log('');
   await db.pool.end();
   process.exit(bad ? 1 : 0);
-})();
+})().catch(async function (err) {
+  console.error(err);
+  /*
+    THREE LINES THIS PUTS ON THE PLAN ARE TAKEN FOR REAL ONES while they are
+    on it, so they do not wait there for the next run to be cleared.
+  */
+  const db = require('./db');
+  for (const sql of [
+    "DELETE FROM obj_log WHERE ref_id LIKE 'AAN-%'",
+    "DELETE FROM obj_plan WHERE milestone_id LIKE 'AAN-%'",
+    "DELETE FROM upload_run WHERE upload_id = 'TEST-CN-UPLOAD'"]) {
+    await db.query(sql).catch(function () { /* best effort */ });
+  }
+  process.exit(1);
+});

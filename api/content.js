@@ -32,6 +32,7 @@
 
 const crypto = require('crypto');
 const db = require('./db');
+const obj = require('./objectives');
 const preview = require('./preview');
 
 const TZ = 'Asia/Dhaka';                      // appsscript.json
@@ -435,10 +436,64 @@ function learnSize(bytes) {
  * The timestamp makes it sortable and tells you when it was made from the
  * id alone; the random tail stops two people posting in the same second
  * from colliding. Not a row number - rows move when somebody sorts.
+ *
+ * An RCA's says which month it is for as well - see below.
  */
-function newKnowledgeId() {
-  return 'K' + idStamp(new Date()) + '-' +
+function newKnowledgeId(month) {
+  return (month ? 'R' + month.replace('-', '') + '-' : 'K') +
+    idStamp(new Date()) + '-' +
     crypto.randomBytes(4).toString('hex').slice(0, 5).toUpperCase();
+}
+
+
+/*
+  ===========================================================================
+   THE RCA PORTAL IS A SECOND SHELF OF THIS SCREEN.
+  ===========================================================================
+
+  A root cause analysis is written, read, attached to and removed the way a
+  share is, so it is kept as one, in the same table and by the same
+  functions. What it has that a share has not is THE MONTH IT IS FOR: the
+  objective it counts towards asks for two every month, and one found in
+  November can be written up in December. That is kept in its id, which is
+  also what says that it is an RCA:
+
+      K20261223101500-4F2A1            a share
+      R202611-20261223101500-4F2A1     an RCA for November 2026
+
+  So there is nothing to add to the database, and nothing that can leave one
+  half written: posting is still one INSERT and removing one DELETE.
+*/
+const RCA_ID = /^R(\d{4})(\d{2})-/;
+
+/** The month an RCA is for, as '2026-11', or '' for a share. */
+function rcaMonthOf(id) {
+  const m = RCA_ID.exec(String(id || ''));
+  return m ? m[1] + '-' + m[2] : '';
+}
+
+/** The months one can be written for: the objective's, up to this one. */
+function rcaMonths() {
+  const now = obj.objPeriodOf(new Date());
+  return obj.objPeriods().filter(function (p) { return p < now; })
+    .concat(now);
+}
+
+/**
+ * The RCAs of each month, as when each was written, first to last.
+ *
+ *   { '2026-11': [1764580000000, 1766480000000] }
+ */
+async function rcaByMonth() {
+  const out = {};
+  (await db.query(
+    `SELECT share_id, created FROM knowledge
+      WHERE share_id ~ '^R[0-9]{6}-'
+      ORDER BY created, share_id`)).forEach(function (r) {
+    const month = rcaMonthOf(r.share_id);
+    (out[month] = out[month] || []).push(new Date(r.created).getTime());
+  });
+  return out;
 }
 
 /**
@@ -551,6 +606,7 @@ function knowledgeShape(row) {
             .filter(Boolean),
     author: String(row.author || '').trim() || 'Unknown',
     authorId: String(row.author_id || '').trim(),
+    month: rcaMonthOf(row.share_id),
     created: shortDate(created),
     stamp: created ? created.getTime() : 0,
     // A minute's grace, so that the two timestamps written together when a
@@ -568,8 +624,10 @@ function knowledgeShape(row) {
  * worked out lately, and the useful end of it is the recent end. Learnings
  * is the other way round - a library is ordered by where a thing belongs,
  * not by when it arrived.
+ *
+ * Or every RCA, for 'rca'. Neither is ever in the other's list.
  */
-async function readKnowledge() {
+async function readKnowledge(shelf) {
   /*
     THE ATTACHMENTS COME BACK WITH THE SHARES, in one query rather than one
     per share. Five shares is five extra round trips today and thirty is
@@ -597,7 +655,8 @@ async function readKnowledge() {
           WHERE kf.share_id = k.share_id AND kf.complete
        ) f ON true
       WHERE btrim(k.title) <> ''
-      ORDER BY k.created DESC, k.share_id DESC`);
+        AND (k.share_id ~ '^R[0-9]{6}-') = $1
+      ORDER BY k.created DESC, k.share_id DESC`, [shelf === 'rca']);
 
   const shares = rows.map(knowledgeShape);
   return { shares: shares, count: shares.length, filled: true };
@@ -617,8 +676,9 @@ async function readKnowledge() {
  * console. No admin flag goes with it, and that is deliberate - see
  * deleteKnowledge. Removing is the author's and nobody else's.
  */
-async function getKnowledge(employeeId) {
-  const data = await readKnowledge();
+async function getKnowledge(employeeId, shelf) {
+  const data = await readKnowledge(shelf);
+  if (shelf === 'rca') data.months = rcaMonths();
   data.me = String(employeeId || '');
   data.maxFile = KNOWLEDGE_MAX_FILE;
   data.maxFiles = KNOWLEDGE_MAX_FILES;
@@ -655,13 +715,23 @@ async function knowledgeAuthor(employeeId) {
  * Returns the whole share rather than just its id, so the page can draw it
  * without a second round trip and without inventing a local copy that
  * might differ from what was actually stored.
+ *
+ * `shelf: 'rca'` makes it an RCA, for the `month` that goes with it.
  */
 async function createKnowledge(employeeId, draft) {
   const d = draft || {};
   const title = String(d.title || '').trim();
   const body = String(d.body || '').trim();
+  const rca = d.shelf === 'rca';
+  const month = rca ? String(d.month || '') : '';
 
-  if (!title) return { ok: false, message: 'A share needs a title.' };
+  if (!title) {
+    return { ok: false,
+             message: (rca ? 'An RCA' : 'A share') + ' needs a title.' };
+  }
+  if (rca && rcaMonths().indexOf(month) === -1) {
+    return { ok: false, message: 'Pick the month this RCA is for.' };
+  }
   if (title.length > KNOWLEDGE_TITLE_MAX) {
     return { ok: false,
              message: 'That title is too long - ' + KNOWLEDGE_TITLE_MAX +
@@ -669,7 +739,8 @@ async function createKnowledge(employeeId, draft) {
   }
   if (body.length > KNOWLEDGE_BODY_MAX) {
     return { ok: false,
-             message: 'That is longer than a share should be - ' +
+             message: 'That is longer than ' +
+                      (rca ? 'an RCA' : 'a share') + ' should be - ' +
                       KNOWLEDGE_BODY_MAX.toLocaleString('en-GB') +
                       ' characters at most. Anything bigger belongs in a ' +
                       'document, attached.' };
@@ -685,7 +756,7 @@ async function createKnowledge(employeeId, draft) {
      VALUES ($1,$2,$3,$4,$5,$6)
      RETURNING share_id, title, body, tags, author, author_id,
                created, updated, files`,
-    [newKnowledgeId(), title, body, tags, who.name, who.id]);
+    [newKnowledgeId(month), title, body, tags, who.name, who.id]);
 
   return { ok: true, share: knowledgeShape(rows[0]) };
 }
@@ -1159,6 +1230,7 @@ module.exports = {
     and it must read THESE rather than keep a copy - the same rule the KPI
     definitions follow, for the same reason.
   */
+  rcaMonthOf, rcaMonths, rcaByMonth,
   LEARN_TYPES, LEARN_MODULES,
   LEARN_BUSINESS, LEARN_FALLBACK_TYPE, LEARN_FRESH_DAYS,
   shortDate, idStamp,

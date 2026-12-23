@@ -63,6 +63,7 @@
 
 const db = require('./db');
 const content = require('./content');
+const learnWrite = require('./learn-write');
 
 
 /**
@@ -251,6 +252,8 @@ async function loadRows(rows) {
     const was = await client.query(
       'SELECT file_id, archived, archived_at, archived_by FROM learn');
     was.rows.forEach(function (r) { kept[r.file_id] = r; });
+    // The dates are about to be replaced, and the months were counted by them.
+    await learnWrite.keepMonths(client, null);
 
     /*
       ROWS ADDED BY HAND SURVIVE THE RELOAD.
