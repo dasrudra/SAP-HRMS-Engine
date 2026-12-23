@@ -4772,8 +4772,7 @@
     const bits = [objEntryName(mo)];
     if (mo.says) bits.push(mo.says);
     if (!m.auto && objMarked(mo) && mo.at) bits.push(objMarkedWhen(mo.at));
-    if (mo.byHand && mo.note) bits.push(mo.note.t);
-    else if (mo.note) bits.push('has a note');
+    if (mo.note) bits.push('has a note');
     return escapeHtml(bits.join(' - '));
   }
 
@@ -6013,9 +6012,7 @@
         (objWhole(m) ? ' so far' : '') : '';
 
     let note = '';
-    if (mo.byHand) {
-      note = 'Recorded by ' + who + ' by hand';
-    } else if (from) {
+    if (from) {
       note = '<span class="is-auto">counted automatically</span> from ' +
         from.name + ' &middot; ';
       if (m.auto === 'UNIQUE_ROLES' && data.unique) {

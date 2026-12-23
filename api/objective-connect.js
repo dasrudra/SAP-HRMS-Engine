@@ -11,8 +11,8 @@
  *   written   by hand, with a note: once a month, or once in three or six.
  *
  * NOTHING OF IT IS STORED. It is laid over the plan each time the plan is
- * read, so a new workbook cannot undo it, and what was recorded before a
- * figure was connected is still there underneath.
+ * read, so a new workbook cannot undo it. What somebody typed for a month
+ * before the portal counted it is still in the log, and is not read.
  *
  * A line of the sheet this table does not know comes after the thirteen and
  * is counted the way it always was. That is what keeps "Add objective" and
@@ -73,14 +73,6 @@ const SMART = [
   here is the whole of the change, if it is ever to be the other one.
 */
 const KPI_STANDARD = 'EAS';
-
-/*
-  THE MONTH THE PORTAL BEGAN COUNTING. From here on its count is the only
-  answer. An RCA or a document somebody recorded by hand before that was
-  recorded the only way there was, so those months stand as they were left,
-  unless the count does better.
-*/
-const SINCE = '2026-12';
 
 
 /**
@@ -328,10 +320,8 @@ async function counts(plan, periods, now) {
  * NOTHING IS RED WHILE ITS MONTH IS STILL RUNNING. It has no colour until
  * there is something to count, yellow on the way, and green as soon as it is
  * there. Once the month has closed, nothing at all is red.
- *
- * `entry` is what was recorded by hand - see SINCE.
  */
-function counted(m, period, now, auto, entry) {
+function counted(m, period, now, auto) {
   const current = obj.objPeriodOf(now);
   const target = Number(m.target) || 1;
   const got = (auto || {})[m.auto];
@@ -372,17 +362,6 @@ function counted(m, period, now, auto, entry) {
     return out;
   }
 
-  if (period < SINCE && (m.auto === 'RCA' || m.auto === 'LEARN')) {
-    const was = obj.objPlanMonthState({}, entry, period, now);
-    if (was.state === 'done' || was.state === 'late') {
-      out.value = Math.max(value, (entry && entry.value) || 0);
-      return Object.assign(out, {
-        state: was.state, at: was.at, byHand: true,
-        fraction: Math.min(1, out.value / target),
-        says: 'Recorded by hand' });
-    }
-  }
-
   const missed = !fraction || got.band === 'RED';
   out.state = missed && period < current ? 'missed'
     : fraction ? 'part' : 'pending';
@@ -403,14 +382,15 @@ function counted(m, period, now, auto, entry) {
 function entriesOf(m, log, periods, now, autoAll) {
   return spans(m, periods).map(function (span) {
     const kept = span[span.length - 1];
-    const entry = log.byKey[obj.objLogKey(kept, obj.OBJ_KIND_PLAN, m.id)] ||
-                  null;
-    const s = m.auto ? counted(m, kept, now, autoAll[kept], entry)
+    // Two typed for October are not two RCAs in the portal.
+    const entry = m.auto ? null
+      : log.byKey[obj.objLogKey(kept, obj.OBJ_KIND_PLAN, m.id)] || null;
+    const s = m.auto ? counted(m, kept, now, autoAll[kept])
                      : obj.objMilestoneScore(m, log, kept, {});
     const st = m.auto ? s : obj.objPlanMonthState(m, entry, kept, now);
     return {
       period: kept, from: span[0], state: st.state, at: st.at,
-      says: s.says || '', byHand: Boolean(s.byHand),
+      says: s.says || '',
       note: (entry && entry.notes && entry.notes['0']) || null,
       value: entry ? entry.value : null,
       total: s.value, target: s.target, fraction: s.fraction, entry: entry

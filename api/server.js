@@ -1313,8 +1313,8 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
               : [],
             months: entries.map(function (e) {
               return { period: e.period, from: e.from, state: e.state,
-                       at: e.at, says: e.says, byHand: e.byHand,
-                       note: e.note, value: e.value };
+                       at: e.at, says: e.says, note: e.note,
+                       value: e.value };
             })
           };
         })

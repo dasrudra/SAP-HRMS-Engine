@@ -4841,13 +4841,13 @@ chk('  a changed row is not also counted as unchanged',
   /* ---- what colour a month is, in the middle of December ---- */
   const cNow = new Date(2026, 11, 15, 12);
   const inDec = new Date(2026, 11, 5, 12).getTime();
-  const cMonth = function (auto, period, got, entry, over) {
+  const cMonth = function (auto, period, got, over) {
     const many = auto === 'RCA' || auto === 'LEARN';
     const all = {};
     if (got) all[auto] = got;
     return con.counted(Object.assign({ id: 'C', auto: auto, per: 'MONTH',
       countType: many ? 'NUMBER' : 'PERCENT', target: many ? 2 : 99.5 }, over),
-      period, cNow, all, entry || null);
+      period, cNow, all);
   };
   const cSay = function () {
     const r = cMonth.apply(null, arguments);
@@ -4899,7 +4899,7 @@ chk('  a changed row is not also counted as unchanged',
 
   const rolesSay = function (on, due, period, over) {
     return cMonth('UNIQUE_ROLES', period || '2026-12',
-      { on: on, due: due, fraction: due ? on / due : 1 }, null, over); };
+      { on: on, due: due, fraction: due ? on / due : 1 }, over); };
   chk('THE ROLES ARE A PERCENTAGE OF WHAT HAS COME ROUND',
       rolesSay(445, 446).state === 'done' && rolesSay(445, 446).value === 99.7 &&
       rolesSay(199, 201).state === 'part' && rolesSay(199, 201).value === 99 &&
@@ -4916,33 +4916,44 @@ chk('  a changed row is not also counted as unchanged',
       rolesSay(48, 96, '', { countType: 'NUMBER', target: 96 }).value === 48);
 
   /*
-    WHAT WAS RECORDED BY HAND BEFORE THE PORTAL COUNTED IT was recorded the
-    only way there was. From December on its own count is the only answer.
+    WHAT WAS TYPED FOR A MONTH BEFORE THE PORTAL COUNTED IT IS NOT A COUNT.
+    October and November were typed, one in time and one late, and the RCA
+    portal was empty: the card said "0 of 2" with two yellow months over it.
   */
-  const byHand = function (when, value) {
-    return { marks: 'Y', markedAt: { 0: when }, value: value }; };
-  const cHand = cMonth('RCA', '2026-10', rcas([]), byHand(inOct, 3));
-  chk('A MONTH RECORDED BY HAND BEFORE THIS STANDS AS IT WAS LEFT',
-      cHand.state === 'done' && cHand.byHand === true && cHand.value === 3 &&
-      cHand.fraction === 1 && cHand.says === 'Recorded by hand' &&
-      cMonth('LEARN', '2026-10', { value: 0 }, byHand(inNov, 2)).state === 'late',
-      JSON.stringify(cHand));
-  const cBetter = cMonth('RCA', '2026-10', rcas([inOct, inOct]),
-                         byHand(inNov, 2));
-  chk('  unless the count does better', cBetter.state === 'done' &&
-      !cBetter.byHand && cBetter.says === '2 of 2', JSON.stringify(cBetter));
-  const cTyped = cMonth('RCA', '2026-10', rcas([]), { marks: '', value: 2 });
-  const cMarked = cMonth('RCA', '2026-10', rcas([inOct]), byHand(inOct, null));
-  chk('  a figure that was never marked is not a month that was done',
-      cTyped.state === 'missed' && !cTyped.byHand && cTyped.value === 0,
-      JSON.stringify(cTyped));
-  chk('  and one marked without a figure has the one that was counted',
-      cMarked.state === 'done' && cMarked.byHand === true &&
-      cMarked.value === 1, JSON.stringify(cMarked));
-  chk('  AND NOT FROM DECEMBER ON, nor where the KPI Engine has the answer',
-      cSay('RCA', '2026-12', rcas([]), byHand(inDec, 2)) === 'pending 0' &&
-      cMonth('KPI', '2026-10', { value: 80, band: 'RED', fraction: 0.8 },
-             byHand(inOct, null)).state === 'missed');
+  const cOld = { byKey: {} };
+  [['2026-10', inOct], ['2026-11', inDec]].forEach(function (x) {
+    cOld.byKey[obj.objLogKey(x[0], obj.OBJ_KIND_PLAN, 'C')] = {
+      marks: 'Y', markedAt: { 0: x[1] }, value: 2, by: 'Zed', history: [],
+      notes: { 0: { t: 'Zed typed it', at: x[1] } } }; });
+  const cOver = function (auto, has) {
+    const all = {};
+    P6.forEach(function (p) { all[p] = {}; all[p][auto] = has[p] || rcas([]); });
+    return con.entriesOf({ id: 'C', auto: auto, per: 'MONTH', every: 1,
+                           countType: 'NUMBER', target: 2 },
+                         cOld, P6, cNow, all);
+  };
+  const cStates = function (list) {
+    return list.map(function (e) { return e.state; }).join(' '); };
+  ['RCA', 'LEARN'].forEach(function (auto) {
+    const got = cOver(auto, {});
+    chk('WITH NOTHING IN THE PORTAL A CLOSED MONTH IS RED, whatever was typed ' +
+        'for it: ' + auto,
+        cStates(got) === 'missed missed pending pending pending pending' &&
+        got[0].says === '0 of 2' && got.every(function (e) {
+          return e.total === 0 && e.value === null && e.note === null &&
+                 e.entry === null; }),
+        cStates(got) + ' ' + JSON.stringify(got[0]));
+  });
+  const cBack = cOver('RCA', { '2026-10': rcas([inDec, inDec]),
+                               '2026-11': rcas([inDec]) });
+  chk('  AND WRITING THEM UP NOW MAKES THEM LATE, which is yellow',
+      cStates(cBack.slice(0, 2)) === 'late part' && cBack[0].total === 2 &&
+      cBack[1].says === '1 of 2', cStates(cBack));
+  chk('  one that is not counted still has what was written for it',
+      cStates(con.entriesOf({ id: 'C', auto: '', per: 'MONTH', every: 1,
+                              countType: 'DONE', target: 1 },
+                            cOld, P6, cNow, {}).slice(0, 3)) ===
+        'done late pending');
 
   /* ---- the two figures over the sheet ---- */
   const cKeys = {};
@@ -5172,6 +5183,29 @@ chk('  a changed row is not also counted as unchanged',
       (await db.query("SELECT sum(target)::int AS n FROM obj_plan " +
                       "WHERE milestone_id LIKE 'AAN-%'"))[0].n === 15,
       cSet.map(function (r) { return r.status + ' ' + r.body.error; }).join(' | '));
+
+  /* ---- and what was typed for a counted one is not on the sheet at all ---- */
+  await db.query(
+    `INSERT INTO obj_log (period, kind, ref_id, marks, marked_at, value, notes,
+                          by_name, at)
+     SELECT $1, 'PLAN', ref, 'Y', $2, 2, $3, 'Zed Early', now()
+       FROM unnest(ARRAY['AAN-2', 'AAN-3']) AS ref`,
+    [KM[0], JSON.stringify({ 0: 5 }),
+     JSON.stringify({ 0: { t: 'Zed typed it', by: 'Zed Early', at: 5, made: 5,
+                           n: 1 } })]);
+  // Whatever the two of them really hold for that month on this machine.
+  const heldN = [
+    ((await require('./content').rcaByMonth())[KM[0]] || []).length,
+    (await require('./learn-write').byMonth())[KM[0]] || 0];
+  const typedNow = await screen(CN, 'USER');
+  const typedSeen = ['AAN-2', 'AAN-3'].map(function (id) {
+    return entryOf(typedNow, id).months[0]; });
+  chk('A MONTH SAYS WHAT ITS PORTAL HOLDS, and not what was typed for it once',
+      typedSeen.every(function (mo, i) {
+        return mo.period === KM[0] && mo.says === heldN[i] + ' of 2' &&
+               mo.value === null && mo.note === null &&
+               (heldN[i] >= 2 || (mo.state !== 'done' && mo.state !== 'late'));
+      }), JSON.stringify([heldN, typedSeen]));
 
   /* ---- an RCA, and a document, are on the sheet as soon as they are saved */
   const cValue = async function (id) {

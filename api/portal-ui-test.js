@@ -6449,7 +6449,7 @@ async function main() {
       for (let i = 0; i < six.length; i += m.every) {
         m.months.push(Object.assign({ from: six[i],
           period: six[Math.min(i + m.every, six.length) - 1],
-          state: 'pending', at: 0, says: '', byHand: false, note: null,
+          state: 'pending', at: 0, says: '', note: null,
           value: null }, m.on));
       }
       return { rowId: m.rowId, category: m.category, weight: 1,
@@ -6471,10 +6471,9 @@ async function main() {
       made(9, { every: 3, fraction: 1,
                 on: { state: 'done', note: { t: 'Zed', at: 1 } } }),
       made(10, { every: 6, on: { state: 'missed' } }),
-      made(11, counted('RCA', 1, 'done', 'Recorded by hand', 'NUMBER')),
+      made(11, counted('RCA', 0, 'missed', '0 of 2', 'NUMBER')),
       made(12, counted('KPI', 0, 'pending', '')),
       made(13, { every: 6 })];
-    rows[10].milestones[0].months.forEach(function (mo) { mo.byHand = true; });
     S.renderObj(Object.assign({}, real, {
       plan: Object.assign({}, real.plan, { filled: true, count: 13,
                                            rows: rows.reverse() }) }));
@@ -6515,7 +6514,7 @@ async function main() {
         dn(7).won === 'Achieved is-l' && !dn(7).edge, JSON.stringify(dn(7)));
   check('  AND ONE THAT IS SHORT OF IT BY A HAIR DOES NOT SAY IT AT ALL',
         dn(1).won === '' && dn(1).pct === '99%' && !dn(1).edge &&
-        cards13.filter(function (c) { return c.won; }).length === 4,
+        cards13.filter(function (c) { return c.won; }).length === 3,
         JSON.stringify(dn(1)));
   const goes = function (no) { return dn(no).button + ' > ' + dn(no).goes; };
   check('EACH COUNTED ONE HAS THE WAY TO WHERE IT IS COUNTED, and no Record',
@@ -6535,7 +6534,8 @@ async function main() {
                        '99.80%, the target is 99.50%' &&
         /from the KPI Engine \u00b7 no figure for \w+ \d+ yet$/
           .test(dn(12).note) &&
-        dn(11).note === 'Recorded by Zed Somebody by hand',
+        dn(11).note === 'counted automatically from the RCA portal \u00b7 ' +
+                        '0 of 2 this month',
         [dn(2).note, dn(4).note, dn(12).note, dn(11).note].join(' | '));
   const spanName = await p.evaluate(function () {
     const S = window.__portalScreen, six = S.OBJ.data.periods;
