@@ -851,6 +851,101 @@ function main() {
      same + ' of ' + built + ' agreed' +
      (wrong.length ? '\n    ' + wrong.join('\n    ') : ''));
 
+  // ---- 14. everybody, with one module's people side by side ----
+  /*
+    NOT IN Team.gs. It is the order of the faces on the Overall tab of the
+    Objective page, made from the same chart - with the module cells written
+    as people write them.
+  */
+  (function () {
+    const SC = SECTIONS[0], SA = SECTIONS[1], MA = SECTIONS[2],
+          FA = SECTIONS[3], IB = SECTIONS[4];
+    const row = function (id, module, section, head) {
+      return dbRow({ id: id, name: 'Somebody ' + id, module: module,
+                     section: section, head: head || '' });
+    };
+    const asked = [
+      row('tax', 'Tax', FA),             row('plant', '', MA),
+      row('co', 'CO', FA),               row('basis', 'BASIS', IB),
+      row('fi-only', 'FI', FA),          row('fi-head', 'FI/CO', FA, 'Yes'),
+      row('fi', 'FI / CO', FA),          row('pp', 'PP', MA),
+      row('pp-head', 'PP', MA, 'Yes'),
+      row('pp-supply', 'PP', SC),        row('sales', '', SA),
+      row('sd', 'SD', SA),               row('sd-head', 'sd', SA, 'Yes'),
+      row('mm-sales', 'MM, SD', SA),     row('md', 'MD/MM (Purchase)', SC),
+      row('itsm-fi', 'ITSM', FA),        row('itsm', 'ITSM', SC),
+      row('pur', 'MM-PUR', SC),          row('mm', 'MM', SC),
+      row('pur-b', 'MM - PUR', SC),      row('mm-b', ' mm', SC),
+      row('lead', 'MM', departmentSection, 'Yes'),
+      row('sd-all', 'SD', departmentSection)
+    ];
+    const got = port.byModule(asked, {}).join(' ');
+    ok('one module side by side, in the order of the chart',
+       got === 'lead mm mm-b pur pur-b mm-sales md itsm itsm-fi ' +
+               'sd-head sd sd-all sales pp-head pp-supply pp plant ' +
+               'fi-head fi fi-only co tax basis', got);
+    const printed = {};
+    printed[SC] = ['mm-b', 'mm'].map(function (id) {
+      return roster.matchPerson('Somebody ' + id); });
+    ok('and inside one module as the printed chart lists them',
+       port.byModule(asked, printed).join(' ')
+         .indexOf('lead mm-b mm pur pur-b ') === 0,
+       port.byModule(asked, printed).join(' '));
+
+    const unlisted = function (module) {
+      return port.byModule([row('sd', 'SD', SA), row('mm', 'MM', SC),
+        row('itsm', 'ITSM', FA),
+        row('lead', module, departmentSection, 'Yes')], {}).join(' ');
+    };
+    ok('a head with no module, or one of their own, is before everybody',
+       unlisted('') === 'lead mm sd itsm' &&
+       unlisted('ITSM') === 'lead itsm mm sd',
+       unlisted('') + ' and ' + unlisted('ITSM'));
+    ok('nobody at all is an empty list, and so is nobody with an ID',
+       port.byModule([], {}).length === 0 &&
+       port.byModule([row(null, 'ITSM', FA), row('itsm', 'ITSM', FA),
+                      row('mm', 'MM', SC)], {}).join(' ') === 'mm itsm',
+       port.byModule([row(null, 'ITSM', FA), row('itsm', 'ITSM', FA),
+                      row('mm', 'MM', SC)], {}).join(' '));
+
+    const IS = { 'MM': 'MM', 'mm': 'MM', 'MM-PUR': 'MM', 'MM, SD': 'MM',
+                 'MD/MM (Purchase)': 'MD', 'SD': 'SD', 'PP': 'PP',
+                 'FI/CO': 'FI', 'FI / CO': 'FI', 'TR': 'TR', 'CO': 'CO',
+                 'SD (Export)': 'SD', 'CO, PCA': 'CO', 'PP/QM': 'PP',
+                 'ITSM': 'ITSM', 'BASIS': 'BASIS', '': '' };
+    const cells = Object.keys(IS);
+    const places = SECTIONS.concat(departmentSection, '');
+    const apart = [];
+    for (let run = 0; run < 300; run++) {
+      const team = [];
+      for (let i = 1 + Math.floor(next() * 40); i; i--) {
+        team.push(row('id' + i, cells[Math.floor(next() * cells.length)],
+                      places[Math.floor(next() * places.length)],
+                      next() < 0.15 ? 'Yes' : ''));
+      }
+      const order = port.byModule(team, sections);
+      const each = {};
+      order.forEach(function (id, at) {
+        const module = IS[team.filter(function (r) {
+          return r.employee_id === id; })[0].module];
+        if (module) (each[module] = each[module] || []).push(at);
+      });
+      const split = Object.keys(each).filter(function (m) {
+        return each[m][each[m].length - 1] - each[m][0] !== each[m].length - 1;
+      });
+      const first = ['MM', 'MD', 'SD', 'PP', 'FI', 'TR', 'CO']
+        .filter(function (m) { return each[m]; })
+        .map(function (m) { return each[m][0]; });
+      if (split.length || new Set(order).size !== team.length ||
+          order.length !== team.length ||
+          first.some(function (at, i) { return i && at < first[i - 1]; })) {
+        apart.push('run ' + run + ' ' + split.join(','));
+      }
+    }
+    ok('and in 300 generated teams nobody is lost and no module is in two',
+       apart.length === 0, apart.length + ' - ' + apart.slice(0, 3).join('; '));
+  }());
+
   // ---- the count ----
   console.log('  ' + '-'.repeat(68));
   console.log('  ' + pass + ' passed, ' + fail + ' failed.');

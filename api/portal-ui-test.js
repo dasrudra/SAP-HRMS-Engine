@@ -5711,6 +5711,61 @@ async function main() {
         ovA.photo === true && ovB.photo === null && ovB.initials === 'PO',
         JSON.stringify([ovA.photo, ovB.photo, ovB.initials]));
 
+  /*
+    ONE MODULE'S PEOPLE SIDE BY SIDE, AND NOTHING ON THE PAGE SAYING SO. The
+    server puts them in order; here they are drawn in it, with their name and
+    their month on each, and no heading between one module and the next.
+  */
+  const lined = await p.evaluate(function () {
+    return {
+      drawn: [].map.call(document.querySelector('.ov-ring').children,
+        function (el) { return el.getAttribute('data-ov'); }).join(),
+      sent: window.__portalScreen.OBJ.data.overall.rows.map(function (r) {
+        return r.id; }).join(),
+      words: [].map.call(document.querySelectorAll('.ov-pick'), function (el) {
+        return el.textContent.replace(
+          el.querySelector('.ov-face').textContent +
+          el.querySelector('.ov-name').textContent +
+          el.querySelector('.ov-note').textContent, ''); }).join('')
+    };
+  });
+  check('  in the order they are sent in, and no module written on the page',
+        lined.drawn === lined.sent && lined.words === '' &&
+        lined.sent.indexOf(OV_B) < lined.sent.indexOf(OV_A),
+        JSON.stringify(lined).slice(0, 300));
+
+  /*
+    THE TWO CARDS ARE THE DEPARTMENT'S, AND EVERYONE HAS THEM. They were over
+    the faces as well, saying it a second time.
+  */
+  const topOf = function () {
+    return p.evaluate(function () {
+      const box = document.getElementById('objStats');
+      return box.querySelectorAll('.tile').length +
+             (getComputedStyle(box).display === 'none' ? ' and no gap' : '');
+    });
+  };
+  const tops = [];
+  let deptTile = '';
+  for (const tab of ['All', 'Over', 'Task', 'Over', 'Plan', 'Over']) {
+    await p.click('#objTab' + tab);
+    tops.push(await topOf());
+    if (tab === 'All') {
+      deptTile = await p.evaluate(function () {
+        const all = window.__portalScreen.OBJ.data.progressAll.tasks;
+        const says = document.getElementById('objStats').textContent;
+        return [all.month.ticked + ' of ' + all.month.total + ' ticks on the ' +
+                all.base + ' EAS objectives'].filter(function (t) {
+          return says.indexOf(t) === -1; }).join();
+      });
+    }
+  }
+  check('THE TWO CARDS ARE ON EVERY OTHER TAB, AND NOT ON THIS ONE',
+        tops.join() === '2,0 and no gap,2,0 and no gap,2,0 and no gap',
+        tops.join());
+  check('  and on Everyone they are everyone\'s, not the reader\'s own',
+        deptTile === '', 'it does not say ' + deptTile);
+
   const dSlots = engine.objSlotCount(ovMonth, 'Daily');
   const wSlots = engine.objSlotCount(ovMonth, 'Weekly');
   const ovAll = dSlots + wSlots + 1;
@@ -5911,6 +5966,8 @@ async function main() {
         await p.evaluate(function (sel) {
           return document.querySelector(sel).kept === true; }, discOf(OV_A)),
         ov2.two[0].says);
+  check('  and the two cards do not come back with it',
+        await topOf() === '0 and no gap', await topOf());
 
   /* ---- asking costs next to nothing, and only where it is wanted ---- */
   const askedOn = function (before) {

@@ -85,6 +85,24 @@ const DEPARTMENT_SECTION = 'ALL';
 const SECTION_ORDER = ['supply chain', 'sales', 'manufacturing', 'financial'];
 
 
+/*
+  THE MODULES IN THAT SAME ORDER, and the last one each of those sections
+  has. MD is beside MM because the people who hold it hold both.
+*/
+const MODULE_ORDER = ['MM', 'MD', 'SD', 'PP', 'FI', 'TR', 'CO'];
+const SECTION_LAST = ['MD', 'SD', 'PP', 'CO'];
+
+
+/** Where a section stands on the organogram, anything unnamed after it. */
+function sectionRank(name) {
+  const flat = String(name).toLowerCase();
+  for (let i = 0; i < SECTION_ORDER.length; i++) {
+    if (flat.indexOf(SECTION_ORDER[i]) !== -1) return i;
+  }
+  return SECTION_ORDER.length;
+}
+
+
 /** The Head cell's yes-words.                                [Team.gs:857] */
 function yes(value) {
   return /^(y|yes|true|1|head)$/i.test(String(value === null ||
@@ -336,15 +354,8 @@ function shape(rows, sections, names, stored) {
   });
 
   // ---- in the organogram's order, with anything unnamed after it ----
-  const rank = function (name) {
-    const flat = String(name).toLowerCase();
-    for (let i = 0; i < SECTION_ORDER.length; i++) {
-      if (flat.indexOf(SECTION_ORDER[i]) !== -1) return i;
-    }
-    return SECTION_ORDER.length;
-  };
   order.sort(function (a, b) {
-    const ra = rank(a), rb = rank(b);
+    const ra = sectionRank(a), rb = sectionRank(b);
     return ra === rb ? order.indexOf(a) - order.indexOf(b) : ra - rb;
   });
 
@@ -440,6 +451,67 @@ function shape(rows, sections, names, stored) {
 }
 
 
+/**
+ * Everybody's employee ID, the people of one module side by side.
+ *
+ * THE MODULE CELL IS TYPED BY HAND - 'MM', 'MD/MM (Purchase)', 'FI/CO' - so
+ * somebody stands with the first module theirs names, and inside that with
+ * whoever has it written the same way. One that names none of them stands at
+ * the end of their section's, and the head of the department before everybody.
+ *
+ * All the rest is the chart's own order, with the heads of the sections
+ * first. Anybody it does not draw is after the ones it does.
+ */
+function byModule(rows, sections) {
+  // Somebody who has not been given an ID yet cannot be named by one.
+  const known = rows.filter(function (row) { return row.employee_id; });
+  const team = shape(known, sections);
+  const lead = team.lead ? team.lead.id : '';
+  const people = known.map(function (row) { return person(row); });
+  const chart = [team.lead].concat(
+    team.sections.map(function (section) { return section.head; }),
+    ...team.sections.map(function (section) { return section.members; }),
+    people).map(function (p) { return p ? p.id : ''; });
+  people.sort(function (a, b) {
+    return chart.indexOf(a.id) - chart.indexOf(b.id);
+  });
+
+  const written = people.map(function (p) {
+    return p.module.toUpperCase().replace(/\s+/g, '');
+  });
+  const rank = people.map(function (p, i) {
+    const code = p.module.toUpperCase().split(/[^A-Z]+/).filter(function (c) {
+      return MODULE_ORDER.indexOf(c) !== -1;
+    })[0];
+    if (code) return MODULE_ORDER.indexOf(code);
+
+    // One that is not listed is still one module, in one place: that of the
+    // first person to have it.
+    const first = written[i] ? people[written.indexOf(written[i])] : p;
+    if (first.id === lead) return -1;
+    const last = SECTION_LAST[sectionRank(first.section)];
+    return last ? MODULE_ORDER.indexOf(last) + 0.5 : MODULE_ORDER.length;
+  });
+
+  return people.map(function (p, i) { return i; }).sort(function (a, b) {
+    return rank[a] - rank[b] ||
+           written.indexOf(written[a]) - written.indexOf(written[b]) ||
+           a - b;
+  }).map(function (i) { return people[i].id; });
+}
+
+
+/** The same, read from the tables. */
+async function moduleOrder() {
+  const rows = await db.query(
+    `SELECT employee_id, full_name, module, sub_department, is_head,
+            heads_section
+       FROM team
+      ORDER BY sub_department, full_name`);
+  return byModule(rows, await roster.loadSections());
+}
+
+
 /** Roster display names, for the drift report. */
 async function rosterNames() {
   const rows = await db.query(
@@ -523,5 +595,5 @@ const DIRECTORY_SQL = `
 module.exports = {
   DEPARTMENT_SECTION, SECTION_ORDER, DIRECTORY_SQL,
   yes, isWholeDepartment, photoId, photoUrl, photoAltUrl,
-  person, shape, read, rosterNames
+  person, shape, byModule, moduleOrder, read, rosterNames
 };

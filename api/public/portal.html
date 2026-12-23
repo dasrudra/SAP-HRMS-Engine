@@ -4901,16 +4901,16 @@
     const box = document.getElementById('objStats');
     if (!box) return;
 
-    const all = data.progress;
-    if (!all) { box.innerHTML = ''; return; }
-
     /*
       THE CARDS FOLLOW THE TAB. Unique Roles is the reader's own work, so
-      its cards are their own; Everyone and Overall are the department, so
-      their cards are the department's - counted in pairs, which is what
-      those tabs are for.
+      its cards are their own; Everyone is the department, so its cards are
+      the department's - counted in pairs, which is what that tab is for.
+      Overall has none: they would be Everyone's over again.
     */
-    const dept = objOfPeople() ? data.progressAll : all;
+    const all = data.progress;
+    box.hidden = !all || OBJ.sheet === 'overall';
+    if (box.hidden) { box.innerHTML = ''; return; }
+    const dept = OBJ.sheet === 'all' ? data.progressAll : all;
     const side = OBJ.sheet === 'plan' ? all.plan : dept.tasks;
     const month = side.month;
     const whole = side.overall;

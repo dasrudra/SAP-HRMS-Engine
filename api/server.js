@@ -1183,10 +1183,9 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       passed: objProgressAll reads the plan from `plan` and `autoAll`,
       both of which are the department's and the same for everybody.
 
-      `progressAll` is the department's, for the Everyone and Overall
-      tabs, where counting PAIRS is the point: six people on one monthly
-      check are six pieces of work, and five of them having ticked is
-      five done.
+      `progressAll` is the department's, for the Everyone tab, where
+      counting PAIRS is the point: six people on one monthly check are six
+      pieces of work, and five of them having ticked is five done.
     */
     const progress =
       obj.objProgressAll(plan, visible, log, periods, want, now, autoAll);
@@ -1211,16 +1210,20 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
 
       Each person's month in the colours of their squares. Pressing one of
       them asks for their roles by name - see /api/objectives/person.
-      BY NAME, so that somebody saving a note changes a ring on this page
-      and does not move the faces about.
+
+      ONE MODULE'S PEOPLE SIDE BY SIDE, in the order of the team chart and
+      never of the figures: somebody saving a note changes a ring on this
+      page and does not move the faces about.
     */
-    const overall = me.admin
-      ? { rows: objAll.named(objAll.month(deptTasks, function (t) {
-            return objRead.rowOf(log, want, t.objectiveId, t.ownerId);
-          }, want, now), roster).sort(function (a, b) {
-            return (a.name || a.id).localeCompare(b.name || b.id);
-          }) }
-      : null;
+    let overall = null;
+    if (me.admin) {
+      const place = await teamDirectory.moduleOrder();
+      overall = { rows: objAll.named(objAll.month(deptTasks, function (t) {
+          return objRead.rowOf(log, want, t.objectiveId, t.ownerId);
+        }, want, now), roster).sort(function (a, b) {
+          return place.indexOf(a.id) - place.indexOf(b.id);
+        }) };
+    }
 
     /*
       THREE FIGURES THE READER DOES NOT RETURN, worked out here.
@@ -1383,7 +1386,7 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
         the squares rather than take it on trust.
       */
       progress: progress,
-      // The department's, for the cards above Everyone and Overall.
+      // The department's, for the cards above Everyone.
       progressAll: progressAll,
       // What the ninety are doing this month, which is also what the
       // UNIQUE_ROLES milestone is scored from.

@@ -3430,12 +3430,16 @@ chk('  a changed row is not also counted as unchanged',
         '2. Zed grp taking part', '', 'PERCENT', 100, 'MONTH', '', ''),
        ('ZZG-3', 'ZZG-RA', 'Zed grp', 10, '4. Zed grp, all of it.',
         '3. Zed grp policy kept', '', 'DONE', 1, 'PERIOD', '', '')`);
+  // A second apart. Two in one millisecond have no order to be read back in.
+  let novAt = Date.now() - 60000;
   const markNov = function (id, value) {
+    novAt += 1000;
     return db.query(
       `INSERT INTO obj_log (period, kind, ref_id, marks, marked_at, value,
                             by_id, at)
-       VALUES ($1, 'PLAN', $2, 'Y', $3, $4, $5, clock_timestamp())`,
-      [PERIOD, id, JSON.stringify({ 0: inNov }), value, BK[0]]);
+       VALUES ($1, 'PLAN', $2, 'Y', $3, $4, $5, $6)`,
+      [PERIOD, id, JSON.stringify({ 0: inNov }), value, BK[0],
+       new Date(novAt)]);
   };
 
   const entryOf = function (page, id) {
@@ -3551,6 +3555,7 @@ chk('  a changed row is not also counted as unchanged',
   const EV = ['20995301', '20995302', '20995303'];
   const EVN = ['Evaline', 'Evander', 'Everly'];
 
+  const EV_KEY = require('./roster').matchPerson('Evander Thorne');
   const wipeEv = async function () {
     await db.query("DELETE FROM obj_log        WHERE ref_id LIKE 'ZZE-%'");
     await db.query("DELETE FROM obj_task_owner WHERE objective_id LIKE 'ZZE-%'");
@@ -3558,6 +3563,7 @@ chk('  a changed row is not also counted as unchanged',
     await db.query('DELETE FROM obj_person     WHERE short_name = ANY($1)', [EVN]);
     await db.query('DELETE FROM obj_person     WHERE employee_id = ANY($1)', [EV]);
     await db.query('DELETE FROM team           WHERE employee_id = ANY($1)', [EV]);
+    await db.query('DELETE FROM roster         WHERE person_key  = $1', [EV_KEY]);
   };
   await wipeEv();
 
@@ -4035,13 +4041,53 @@ chk('  a changed row is not also counted as unchanged',
       ovPlain.overall === null && ovBoss.overall.rows.length > 1 &&
       JSON.stringify(ovPlain).indexOf('WRX-on-the-day') === -1,
       JSON.stringify(ovPlain.overall).slice(0, 120));
-  chk('  and everybody who holds one is on it, by name',
-      equal(ovBoss.overall.rows.map(function (p) { return p.id; }).sort(),
-            ovBoss.everyone.rows.map(function (p) { return p.id; }).sort()) &&
-      ovBoss.overall.rows.every(function (p, i, all) {
-        return !i || (all[i - 1].name || all[i - 1].id)
-          .localeCompare(p.name || p.id) <= 0; }),
-      ovBoss.overall.rows.length + ' and ' + ovBoss.everyone.rows.length);
+  const facesOf = function (page) {
+    return page.overall.rows.map(function (p) { return p.id; }); };
+  const faces = facesOf(ovBoss);
+  chk('  and everybody who holds one is on it',
+      equal(faces.slice().sort(),
+            ovBoss.everyone.rows.map(function (p) { return p.id; }).sort()),
+      faces.length + ' and ' + ovBoss.everyone.rows.length);
+
+  /*
+    BY MODULE, and by what the team says of somebody now. Evander is right
+    after Evaline while everything about them is the same. A module that is
+    before hers, a section that is, being the head of theirs or being on the
+    printed chart puts him before her - which by name he never is.
+  */
+  const chartHas = (await require('./team-directory').moduleOrder())
+    .filter(function (id) { return faces.indexOf(id) !== -1; });
+  const evAfter = [];
+  const evStands = async function () {
+    const at = facesOf(await screen(EV[0], 'MASTER'));
+    evAfter.push(at.length === faces.length &&
+                 at.indexOf(EV[1]) - at.indexOf(EV[0]));
+  };
+  const evSet = function (id, what) {
+    return db.query('UPDATE team SET ' + what + ' WHERE employee_id = $1',
+                    [id]); };
+  const asTheyWere = "module = 'FI', sub_department = NULL, " +
+                     "is_head = false, heads_section = ''";
+  for (const [hers, his] of [
+      [asTheyWere, asTheyWere], [asTheyWere, "module = 'PP'"],
+      [asTheyWere, 'is_head = true'],
+      [asTheyWere, "heads_section = 'Unassigned'"],
+      ["sub_department = 'Financial Applications'",
+       "sub_department = 'Supply Chain Applications'"]]) {
+    await evSet(EV[0], hers);
+    await evSet(EV[1], his);
+    await evStands();
+    await evSet(EV[0], asTheyWere);
+    await evSet(EV[1], asTheyWere);
+  }
+  await db.query('INSERT INTO roster (person_key, display_name, section) ' +
+                 "VALUES ($1, 'Evander Thorne', 'Unassigned')", [EV_KEY]);
+  await evStands();
+  await db.query('DELETE FROM roster WHERE person_key = $1', [EV_KEY]);
+  chk('ONE MODULE\'S PEOPLE ARE SIDE BY SIDE, in the order of the team chart',
+      equal(faces, chartHas) && evAfter[0] === 1 &&
+      evAfter.filter(function (n) { return n < 0; }).length === 5,
+      evAfter.join(' ') + ' ' + JSON.stringify([faces, chartHas]).slice(0, 200));
   chk('  AND THE FOUR FIGURES OF EVERY ONE ADD UP TO THEIR MONTH',
       ovBoss.overall.rows.every(function (p) {
         return p.onTime + p.late + p.notDone + p.upcoming === p.slots &&
@@ -4114,7 +4160,8 @@ chk('  a changed row is not also counted as unchanged',
     return list.filter(function (t) { return t.id === 'ZZE-002'; })[0].marked; };
   const oldOwn = isMarked(await ownTab(EV[0]));
   const oldCard = (await cardOf(EV[0])).body;
-  const oldRing = overallOf(await screen(EV[0], 'MASTER'), EV[0]);
+  const oldPage = await screen(EV[0], 'MASTER');
+  const oldRing = overallOf(oldPage, EV[0]);
   await tick(EV[0], 'ZZE-002', 0, undefined, '.');
   const newOwn = isMarked(await ownTab(EV[0]));
   const newCard = (await cardOf(EV[0])).body;
@@ -4127,6 +4174,10 @@ chk('  a changed row is not also counted as unchanged',
       newOwn === 0 && isMarked(newCard.roles) === 0 &&
       newCard.month.onTime === evCardNow.month.onTime,
       JSON.stringify([newOwn, newCard.month]));
+  chk('  AND NO FACE MOVES WHEN SOMEBODY\'S FIGURES DO',
+      oldRing.onTime !== overallOf(ovBoss, EV[0]).onTime &&
+      equal(facesOf(oldPage), faces),
+      JSON.stringify([faces, facesOf(oldPage)]).slice(0, 300));
 
   /* ---- who may ask ---- */
   const asPlain = await ask('/api/objectives/person/' + EV[0], EV[1]);
