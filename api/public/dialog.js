@@ -439,5 +439,88 @@
   watchForMustChange();
 
 
-  return { confirm: ask, tell: tell, form: form, mustChange: mustChange };
+  /*
+    A PAGE LEFT OPEN OVER AN UPDATE goes on being the old page, drawing what
+    the new server sends it. So each one asks which version is running, and
+    loads itself again when that changes.
+
+    NEVER UNDER SOMEBODY'S HANDS. It waits for a minute without a key or the
+    mouse, and for as long as something is being written, a question is on
+    the screen, or a document is open to read: the mouse over a document is
+    not seen from here.
+  */
+  const ASK_MS = 30 * 1000;
+  const QUIET_MS = 60 * 1000;
+  const FILE_MS = 30 * 60 * 1000;   /* a file was picked and may not be sent */
+
+  function watchForNewVersion() {
+    if (typeof window === 'undefined' || !window.fetch) return null;
+    let had = '', waiting = false;
+    let lastTouch = Date.now(), lastFile = -FILE_MS;
+    const was = new Map();          /* a box, and what was in it before */
+
+    const seen = function (n) {
+      return n.isConnected && n.getClientRects().length > 0; };
+    const any = function (sel) {
+      return Array.prototype.some.call(document.querySelectorAll(sel), seen); };
+
+    ['pointermove', 'pointerdown', 'keydown', 'wheel', 'input']
+      .forEach(function (kind) {
+        document.addEventListener(kind, function () {
+          lastTouch = Date.now(); }, { capture: true, passive: true });
+      });
+    document.addEventListener('focusin', function (e) {
+      const n = e.target;
+      if (n && n.tagName === 'INPUT' && n.type !== 'search' && !was.has(n)) {
+        was.set(n, n.value);
+      }
+    }, true);
+    document.addEventListener('change', function (e) {
+      if (e.target && e.target.type === 'file') lastFile = Date.now(); }, true);
+    document.addEventListener('drop', function () {
+      lastFile = Date.now(); }, true);
+
+    const busy = function (now) {
+      if (now - lastTouch < QUIET_MS || now - lastFile < FILE_MS) return true;
+      let writing = false;
+      was.forEach(function (before, n) {
+        if (!n.isConnected) was.delete(n);
+        else if (seen(n) && n.value !== before) writing = true;
+      });
+      return writing || any('.modal-backdrop, iframe') ||
+        Array.prototype.some.call(document.querySelectorAll('textarea'),
+          function (n) { return seen(n) && n.value.trim() !== ''; });
+    };
+
+    const look = function (at) {
+      const now = typeof at === 'number' ? at : Date.now();
+      if (document.hidden) return Promise.resolve(false);
+      const go = function () {
+        if (!waiting || busy(now)) return false;
+        waiting = false;
+        window.location.reload();
+        return true;
+      };
+      if (waiting) return Promise.resolve(go());
+      return window.fetch('/api/version', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : {}; })
+        .then(function (d) {
+          if (!d.version) return false;
+          if (!had) had = d.version;
+          waiting = d.version !== had;
+          return go();
+        }).catch(function () { return false; /* it is being restarted */ });
+    };
+
+    look();
+    setInterval(look, ASK_MS);
+    document.addEventListener('visibilitychange', look);
+    return look;
+  }
+
+  const lookForNewVersion = watchForNewVersion();
+
+
+  return { confirm: ask, tell: tell, form: form, mustChange: mustChange,
+           lookForNewVersion: lookForNewVersion };
 }));

@@ -455,7 +455,8 @@ app.get('/vendor/:file', function (req, res) {
 app.use(function (req, res, next) {
   // Asked every few seconds by every open Everyone tab. A line for each
   // would bury the ones that matter.
-  if (req.path === '/api/objectives/stamp') return next();
+  if (req.path === '/api/objectives/stamp' ||
+      req.path === '/api/version') return next();
 
   const started = Date.now();
   res.on('finish', function () {
@@ -463,6 +464,33 @@ app.use(function (req, res, next) {
                 'ms  ' + req.method + ' ' + req.originalUrl);
   });
   next();
+});
+
+
+// ---------------------------------------------------------------------------
+// GET /api/version - which pages these are. dialog.js asks, on every screen,
+// and loads the page again when the answer is no longer the one it had.
+// ---------------------------------------------------------------------------
+/*
+  WORKED OUT ONCE, WHEN THE SERVER STARTS. An update is saved one file at a
+  time and is only whole when the server has been started again, so that is
+  when open pages are told. It is made of what is in the files, so starting
+  the same version again tells nobody anything.
+*/
+const PAGES_VERSION = (function () {
+  const fs = require('fs');
+  const dir = require('path').join(__dirname, 'public');
+  const sum = require('crypto').createHash('sha256');
+  fs.readdirSync(dir).sort().forEach(function (name) {
+    if (!/\.(html|js|css)$/.test(name)) return;
+    sum.update(name).update(fs.readFileSync(require('path').join(dir, name)));
+  });
+  return sum.digest('hex').slice(0, 16);
+}());
+
+app.get('/api/version', function (req, res) {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, version: PAGES_VERSION });
 });
 
 

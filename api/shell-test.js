@@ -1379,6 +1379,105 @@ async function main() {
         unexpected.length === 0, unexpected.slice(0, 4).join(' | '));
 
   await context.close();
+  /*
+    ---- A PAGE THAT WAS OPEN WHEN AN UPDATE WAS PUT IN ----
+
+    The server's answer is changed on the way, and the page is asked to look
+    two minutes from now, so that nobody has to wait for either.
+  */
+  console.log('');
+  console.log('  An open page after an update');
+  const fresh = await b.newPage();
+  let version = 'one';
+  let asks = 0;
+  await fresh.route('**/api/version', function (route) {
+    asks++;
+    if (version === 'down') return route.abort();
+    return route.fulfill({ json: { ok: true, version: version } });
+  });
+  const look = function (ms) {
+    return fresh.evaluate(function (more) {
+      return window.easDialog.lookForNewVersion(Date.now() + more);
+    }, ms).catch(function () { return true; /* it went while answering */ });
+  };
+  const opened = async function (name) {
+    version = 'one';
+    asks = 0;
+    await fresh.goto(BASE + '/' + name);
+    await fresh.waitForFunction(function () { return window.easDialog; });
+    for (let i = 0; i < 50 && !asks; i++) await fresh.waitForTimeout(50);
+    await fresh.waitForTimeout(150);
+    await fresh.evaluate(function () { window.stillHere = true; });
+  };
+  const LATER = 120000;
+  const html = fs.readdirSync(path.join(__dirname, 'public'))
+    .filter(function (f) { return /\.html$/.test(f) && f !== 'demo.html'; });
+  const missed = [];
+  for (const name of html) {
+    await opened(name);
+    const same = await look(LATER);
+    version = 'two';
+    await Promise.all([
+      fresh.waitForNavigation({ timeout: 8000 }).catch(function () {}),
+      look(LATER)]);
+    const gone = await fresh.evaluate(function () { return !window.stillHere; });
+    if (same || !gone) missed.push(name);
+  }
+  check('EVERY PAGE LOADS ITSELF AGAIN AFTER AN UPDATE, and not otherwise',
+        html.length === 9 && !missed.length, html.length + ' ' + missed.join());
+
+  await opened('portal.html');
+  version = 'down';
+  const down = await look(LATER);
+  version = 'two';
+  await fresh.mouse.move(40, 40);
+  const moving = await look(0);
+  check('  not while the server is away, nor while somebody is using it',
+        down === false && moving === false);
+
+  await opened('portal.html');
+  version = 'two';
+  const holds = {};
+  const hold = async function (name, put) {
+    await fresh.evaluate(function (h) {
+      const d = document.createElement('div');
+      d.id = 'zedHold';
+      d.style.cssText = 'position:fixed;top:0;left:0;z-index:99999';
+      d.innerHTML = h;
+      document.body.appendChild(d);
+    }, put.html);
+    if (put.type) await fresh.fill('#zedHold ' + put.type, 'half written');
+    holds[name] = await look(LATER);
+    await fresh.evaluate(function () {
+      document.getElementById('zedHold').remove(); });
+  };
+  await hold('box', { html: '<input>', type: 'input' });
+  await hold('note', { html: '<textarea>zed</textarea>' });
+  await hold('question', { html: '<div class="modal-backdrop">?</div>' });
+  await hold('document', { html: '<iframe></iframe>' });
+  check('  NOR WHILE A NOTE IS HALF WRITTEN, a question is up or a file is read',
+        Object.keys(holds).length === 4 && Object.keys(holds)
+          .every(function (k) { return holds[k] === false; }),
+        JSON.stringify(holds));
+  await fresh.evaluate(function () {
+    const n = document.createElement('input');
+    n.type = 'file';
+    document.body.appendChild(n);
+    n.dispatchEvent(new Event('change', { bubbles: true }));
+    n.remove();
+  });
+  const picked = await look(LATER);
+  await Promise.all([
+    fresh.waitForNavigation({ timeout: 8000 }).catch(function () {}),
+    look(31 * 60000)]);
+  check('  a file that was picked is given its time, and then it does',
+        picked === false && await fresh.evaluate(function () {
+          return !window.stillHere; }));
+  const v1 = await (await fetch(BASE + '/api/version')).json();
+  check('  and the server says which version it is, without a sign-in',
+        v1.ok === true && /^[0-9a-f]{16}$/.test(v1.version), v1.version);
+  await fresh.close();
+
   await b.close();
 
   await sweep();
