@@ -103,6 +103,7 @@ const leaveStore = require('./leave-store');
 const attendance = require('./attendance');
 const kpiRead = require('./kpi-read');
 const backup = require('./backup');
+const work = require('./work');
 const uploads = require('./uploads');
 const kpi2Read = require('./kpi2-read');
 // For /api/uploads/boot, which hands the browser the column lists and the
@@ -338,6 +339,11 @@ app.use('/api/messages/reply',
   addKnowledgeChunk, where the answer is in the database.
 */
 app.use('/api/knowledge/chunk',
+        function (req, res, next) { requireAuth(req, res, next); },
+        express.json({ limit: '8mb' }));
+
+/* And a piece of what is attached to a project, which anybody may do. */
+app.use('/api/work/chunk',
         function (req, res, next) { requireAuth(req, res, next); },
         express.json({ limit: '8mb' }));
 
@@ -3604,6 +3610,57 @@ app.post('/api/learn/delete', requireAuth, requireAdmin,
       fail(res, err, 'could not remove that document');
     }
   });
+
+
+// ===========================================================================
+// PROJECTS, EVENTS AND ASSIGNMENTS
+// ===========================================================================
+/*
+  Who may do which of these is work.js's to say: it depends on whose project
+  it is. Every change answers with the project as it is after it, which is
+  what the page draws next.
+
+  The files are read through /api/learn/file and /api/learn/preview.
+*/
+app.get('/api/work', requireAuth, async function (req, res) {
+  try {
+    res.json(Object.assign({ ok: true }, await work.board(req.user)));
+  } catch (err) {
+    fail(res, err, 'could not read the projects');
+  }
+});
+
+app.get('/api/work/item', requireAuth, async function (req, res) {
+  try {
+    const out = await work.one(req.user, req.query.id);
+    res.status(out.ok ? 200 : 404).json(out);
+  } catch (err) {
+    fail(res, err, 'could not read that project');
+  }
+});
+
+app.post('/api/work/chunk', requireAuth, async function (req, res) {
+  try {
+    const out = await learnFile.addPiece(req.body, req.user.employeeId);
+    res.status(out.ok ? 200 : 400).json(out);
+  } catch (err) {
+    fail(res, err, 'could not store that file');
+  }
+});
+
+['save', 'post', 'step', 'remove'].forEach(function (what) {
+  app.post('/api/work/' + what, requireAuth, async function (req, res) {
+    try {
+      const f = req.body || {};
+      const out = await work[what](f, req.user);
+      if (!out.ok) return res.status(400).json(out);
+      if (what === 'remove' && f.note === undefined) return res.json(out);
+      res.json(await work.one(req.user, out.id));
+    } catch (err) {
+      fail(res, err, 'could not save that');
+    }
+  });
+});
 
 
 // ===========================================================================

@@ -607,12 +607,8 @@ async function main() {
     behind the top of the portal is a hero's worth of it on Home and a
     header band everywhere else."
 
-    THREE HEIGHTS, NOT TWO, and the first version of this check assumed
-    two - that anything which was not Home would be SHORTER. About is
-    taller: portal.css gives it height:100% so the written pages sit on
-    blue all the way down. Projects has no rule of its own and gets the
-    232px band the stylesheet defaults to. Asserted as the three distinct
-    cases they are.
+    About and the circles of Project & Development sit on blue all the way
+    down, which is taller than Home.
   */
   const skies = {};
   for (const view of ['home', 'projects', 'about']) {
@@ -628,19 +624,14 @@ async function main() {
   }
   check('HOME GETS A HERO\'S WORTH OF SKY',
         skies.home.sky === '672px', JSON.stringify(skies.home));
-  check('a page with no rule of its own gets the header band the stylesheet ' +
-        'defaults to',
-        skies.projects.sky === '232px', JSON.stringify(skies.projects));
+  check('THE PROJECT PAGE HAS blue all the way down, for its ' +
+        'circles',
+        skies.projects.sky === skies.projects.root, JSON.stringify(skies.projects));
   check('AND A WRITTEN PAGE SITS ON BLUE ALL THE WAY DOWN - height:100%, ' +
         'which is taller than Home and not shorter',
         skies.about.sky === skies.about.root &&
         parseInt(skies.about.sky, 10) > 672,
         JSON.stringify(skies.about));
-  check('so the three of them are three different heights, which could only ' +
-        'have come from data-page',
-        new Set([skies.home.sky, skies.projects.sky, skies.about.sky]).size === 3,
-        JSON.stringify([skies.home.sky, skies.projects.sky, skies.about.sky]));
-
   await p.goto(PAGE + '?view=links');
   await p.waitForSelector('#portalRoot:not([hidden])', { timeout: 20000 });
   await p.waitForTimeout(250);

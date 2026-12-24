@@ -426,7 +426,7 @@
       -->
       <button class="portal-tab" data-view="partners">Customers</button>
       <button class="portal-tab" data-view="learnings">Learnings</button>
-      <button class="portal-tab" data-view="projects">Projects</button>
+      <button class="portal-tab" data-view="projects">Project &amp; Development</button>
       <button class="portal-tab" data-view="objective">Objective</button>
       <button class="portal-tab" data-view="links">Links</button>
       <!--
@@ -1070,12 +1070,30 @@
     </section>
 
 
+    <!--
+      ---- PROJECT & DEVELOPMENT ----
+      Circles, and the list behind each. Drawn by renderWork().
+    -->
     <section class="view portal-page" id="view-projects" hidden>
-      <h1 class="portal-page-title">Projects</h1>
-      <div class="portal-empty">
-        <h2>This page is waiting for its words</h2>
-        <p>Phase 5, from the <b>PORTAL</b> tab.</p>
+      <div class="portal-page-head pw-head">
+        <div>
+          <button class="bw-back" id="pwBack" type="button" hidden>
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none"
+                 stroke="currentColor" stroke-width="1.8" stroke-linecap="round"
+                 stroke-linejoin="round" aria-hidden="true">
+              <path d="M9.5 3.5L5 8l4.5 4.5"/>
+            </svg>
+            <span id="pwBackTo"></span>
+          </button>
+          <h1 class="portal-page-title" id="pwTitle">Project &amp; Development</h1>
+        </div>
+        <button class="lrn-btn is-primary" id="pwNew" type="button" hidden></button>
       </div>
+      <div class="pw-tools" id="pwTools" hidden>
+        <div class="pw-picks" id="pwPicks"></div>
+        <input type="search" id="pwFind" placeholder="Search" aria-label="Search">
+      </div>
+      <div id="pwBody"></div>
     </section>
 
 
@@ -1627,6 +1645,81 @@
   </div>
 </div>
 
+<!--
+  ONE PROJECT, EVENT OR ASSIGNMENT, the form that adds or changes one, and a
+  file that is attached to it. Each opens over the one before.
+-->
+<div class="lvs-sheet ovs pw" id="pwSheet" hidden>
+  <div class="lvs-card" role="dialog" aria-modal="true"
+       aria-labelledby="pwSheetTitle">
+    <div class="lvs-head">
+      <span class="lvs-av" id="pwSheetIcon"></span>
+      <span class="lvs-who">
+        <b id="pwSheetTitle"></b>
+        <span id="pwSheetKind"></span>
+      </span>
+      <span class="lvs-right">
+        <button class="pw-hbtn" id="pwEdit" type="button" hidden>Edit</button>
+        <button class="pw-hbtn" id="pwRemove" type="button" hidden>Remove</button>
+        <button class="lvs-x" id="pwClose" type="button"
+                aria-label="Close">&times;</button>
+      </span>
+    </div>
+    <div class="lvs-body">
+      <div id="pwFacts"></div>
+      <div class="pw-sec" id="pwCompose" hidden>
+        <h3>Updates</h3>
+        <textarea id="pwPost" rows="3" maxlength="10000"
+                  aria-label="New update" placeholder="Write an update"></textarea>
+        <div class="pw-attach">
+          <label class="pw-btn">Attach files<input type="file" multiple
+                 id="pwPostPick" data-pw-pick="post"></label>
+          <span class="pw-chosen" id="pwPostFiles"></span>
+          <button class="pw-btn is-go" id="pwPostGo" type="button">Post update</button>
+        </div>
+        <ul class="pw-notes" id="pwNotes"></ul>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="lvs-sheet ovs pw pw-over" id="pwForm" hidden>
+  <div class="lvs-card" role="dialog" aria-modal="true"
+       aria-labelledby="pwFormTitle">
+    <div class="lvs-head">
+      <span class="lvs-who">
+        <b id="pwFormTitle"></b>
+        <span id="pwFormKind"></span>
+      </span>
+      <span class="lvs-right">
+        <button class="lvs-x" type="button" data-pw-shut
+                aria-label="Close">&times;</button>
+      </span>
+    </div>
+    <div class="lvs-body lrn-form" id="pwFormBody"></div>
+    <div class="pw-formfoot">
+      <span id="pwFormWhy" role="alert"></span>
+      <button class="pw-btn" type="button" data-pw-shut>Cancel</button>
+      <button class="pw-btn is-go" id="pwFormGo" type="button"></button>
+    </div>
+  </div>
+</div>
+
+<div class="lvs-sheet ovs pw pw-over pw-file" id="pwFile" hidden>
+  <div class="lvs-card" role="dialog" aria-modal="true"
+       aria-labelledby="pwFileName">
+    <div class="lvs-head">
+      <span class="lvs-who"><b id="pwFileName"></b></span>
+      <span class="lvs-right">
+        <button class="pw-hbtn" type="button" data-pw-save>Download</button>
+        <button class="lvs-x" id="pwFileClose" type="button"
+                aria-label="Close">&times;</button>
+      </span>
+    </div>
+    <div class="pw-view" id="pwFileView"></div>
+  </div>
+</div>
+
 <script>
 (function () {
   'use strict';
@@ -1736,6 +1829,7 @@
     // Somebody else may be the next to sign in here, and the objectives on
     // this page were read for whoever is leaving it.
     objForget();
+    pwForget();
     try { sessionStorage.removeItem(TOKEN_STORE); } catch (e) { /* fine */ }
     byId('portalRoot').hidden = true;
     byId('signinCard').hidden = false;
@@ -1979,6 +2073,7 @@
     if (name === 'knowledge') { openKnowledge(''); return; }
     if (name === 'rca') { openKnowledge('rca'); return; }
     if (name === 'byweekly') { loadByWeekly(); return; }
+    if (name === 'projects') { openWork(); return; }
 
     /*
       LEARNINGS FETCHES WHEN IT IS OPENED, not at boot. It is two reads of
@@ -8353,6 +8448,764 @@
   // =========================================================================
 
   // KNOWLEDGE SHARE
+  // =======================================================================
+  // PROJECTS & DEVELOPMENT
+  // =======================================================================
+  /*
+    Three circles, like the Bi-Weekly page: Project, Event and Assignment,
+    and two more behind Assignment. Each opens its list, and each card there
+    opens over the page with everything about that one.
+
+    `at` is where on the page somebody is: '' is the circles, 'assignment'
+    the two behind it, and anything else is the list of that kind.
+  */
+  const PW = { data: null, at: '', show: 'all', find: '', openId: 0, item: null,
+               asked: 0, files: { post: [], form: [] }, form: null, shown: '',
+               fileId: '', busy: false };
+
+  const PW_KIND = {
+    project: { name: 'Project', many: 'Projects', one: 'project',
+               accent: '#5bb4f8',
+               icon: '<path d="M3 8.5h18v10.5H3z"/><path d="M8.5 8.5V5h7v3.5"/>' +
+                     '<path d="M3 13h18M12 12v2.4"/>' },
+    event: { name: 'Event', many: 'Events', one: 'event', accent: '#fbbf4a',
+             icon: '<rect x="3.5" y="5" width="17" height="15" rx="2"/>' +
+                   '<path d="M3.5 10h17M8 3v4M16 3v4"/>' +
+                   '<path d="M9 15l2.2 2 4-4"/>' },
+    assignment: { name: 'Assignment', many: 'Assignments', accent: '#4ade80',
+                  icon: '<rect x="5" y="4.5" width="14" height="16" rx="2"/>' +
+                        '<path d="M9 4.5V3h6v3H9z"/>' +
+                        '<path d="M8.5 11.5l1.3 1.3 2.2-2.4M8.5 16.2l1.3 1.3 ' +
+                        '2.2-2.4M14 12h2M14 16.7h2"/>' },
+    departmental: { name: 'Departmental Assignment',
+                    many: 'Departmental Assignments', one: 'assignment',
+                    accent: '#b79bff',
+                    icon: '<rect x="9" y="3.5" width="6" height="5" rx="1"/>' +
+                          '<rect x="3" y="15.5" width="6" height="5" rx="1"/>' +
+                          '<rect x="15" y="15.5" width="6" height="5" rx="1"/>' +
+                          '<path d="M12 8.5V12M6 15.5V12h12v3.5"/>' },
+    cross: { name: 'Cross-Functional Assignment',
+             many: 'Cross-Functional Assignments', one: 'assignment',
+             accent: '#ff8fb8',
+             icon: '<circle cx="12" cy="8" r="4.6"/>' +
+                   '<circle cx="8" cy="15" r="4.6"/>' +
+                   '<circle cx="16" cy="15" r="4.6"/>' }
+  };
+  const PW_STATE = { planned: 'Planned', active: 'In progress', hold: 'On hold',
+                     done: 'Completed' };
+  const PW_EVENT = { planned: 'Upcoming', active: 'On now', done: 'Over' };
+
+  function pwSays(it) {
+    return (it.kind === 'event' ? PW_EVENT : PW_STATE)[it.state] || it.state;
+  }
+  function pwSvg(kind) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
+      'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" ' +
+      'aria-hidden="true">' + PW_KIND[kind].icon + '</svg>';
+  }
+  function pwPlural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+  /** 2026-12-24 as '24 Dec 2026'. */
+  function pwDate(s) {
+    if (!s) return '';
+    const d = new Date(s + 'T00:00:00');
+    return d.getDate() + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul',
+      'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()] + ' ' + d.getFullYear();
+  }
+  function pwWhen(at) {
+    return new Date(at).toLocaleString('en-GB', { day: 'numeric',
+      month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  /** The one date a card has room for. */
+  function pwDue(it) {
+    if (it.kind === 'event') {
+      return pwDate(it.starts) + (it.due && it.due !== it.starts
+        ? ' \u2013 ' + pwDate(it.due) : '');
+    }
+    return it.due ? 'Due ' + pwDate(it.due) : 'No due date';
+  }
+
+  function pwPerson(id) {
+    return PW.data.people.filter(function (p) { return p.id === id; })[0] ||
+           { id: id, name: id };
+  }
+  function pwFace(id) {
+    const name = pwPerson(id).name;
+    return '<span class="pw-face" title="' + escapeHtml(name) + '">' +
+      escapeHtml(leaveInitials(name)) + '<img src="/api/team/photo/' +
+      encodeURIComponent(id) + '" alt=""></span>';
+  }
+  /** Whoever leads it, and then everybody else on it. */
+  function pwOn(it) {
+    return (it.lead ? [it.lead] : []).concat(it.people.filter(function (p) {
+      return p !== it.lead; }));
+  }
+  /** No photograph is initials, which are under it already. */
+  function pwFaces(box) {
+    box.querySelectorAll('.pw-face img').forEach(function (img) {
+      img.addEventListener('error', function () { img.remove(); });
+    });
+  }
+  function pwChip(it) {
+    return '<span class="pw-chip is-' + it.state + '">' + pwSays(it) + '</span>' +
+      (it.overdue ? '<span class="pw-chip is-overdue">Overdue</span>' : '');
+  }
+  function pwDone(it) {
+    return it.steps.filter(function (s) { return s.doneAt; }).length;
+  }
+  function pwBar(it) {
+    if (!it.steps.length) return '';
+    const n = pwDone(it), all = it.steps.length;
+    return '<span class="pw-prog"><span class="pw-bar"><i style="width:' +
+      Math.round(n / all * 100) + '%"></i></span><span>' + n + ' of ' +
+      pwPlural(all, 'milestone') + '</span></span>';
+  }
+
+
+  // ---- the page ----
+
+  /** `keep` is staying where one is; the tab itself starts at the circles. */
+  function openWork(keep) {
+    if (!keep) { PW.at = ''; PW.show = 'all'; PW.find = ''; }
+    if (PW.data) renderWork();
+    else byId('pwBody').innerHTML = '<p class="bw-wait">Loading&#x2026;</p>';
+    return loadWork();
+  }
+
+  function loadWork() {
+    const mine = ++PW.asked;
+    return get('/api/work').then(function (data) {
+      if (mine !== PW.asked) return;
+      const same = PW.data && JSON.stringify(PW.data) === JSON.stringify(data);
+      PW.data = data;
+      if (!same) renderWork();
+    }).catch(function (err) {
+      if (mine !== PW.asked || PW.data) return;
+      byId('pwBody').innerHTML = '<p class="bw-wait">' +
+        escapeHtml(err && err.message || err) + '</p>';
+    });
+  }
+
+  function pwOf(kind) {
+    return PW.data.items.filter(function (it) {
+      return it.kind === kind ||
+        (kind === 'assignment' && /departmental|cross/.test(it.kind)); });
+  }
+
+  function pwCircle(kind) {
+    const k = PW_KIND[kind], all = pwOf(kind);
+    const open = all.filter(function (it) { return it.state !== 'done'; }).length;
+    const late = all.filter(function (it) { return it.overdue; }).length;
+    return '<button type="button" class="bw-pick pw-pick" data-pw-go="' + kind +
+        '" style="--bw: ' + k.accent + '">' +
+      '<span class="bw-disc">' + pwSvg(kind) + '</span>' +
+      '<span class="bw-name">' + k.name + '</span>' +
+      '<span class="bw-note">' + (!all.length ? 'None yet'
+        : open + (kind === 'event' ? ' coming' : ' open') + ' of ' + all.length) +
+        (late ? ' <b>' + late + ' overdue</b>' : '') + '</span></button>';
+  }
+
+  function renderWork() {
+    if (!PW.data) return;
+    const list = PW_KIND[PW.at] && PW.at !== 'assignment';
+    byId('pwTitle').textContent = PW.at ? PW_KIND[PW.at].many
+                                        : 'Project & Development';
+    byId('pwBack').hidden = !PW.at;
+    byId('pwBackTo').textContent = /departmental|cross/.test(PW.at)
+      ? 'Assignment' : 'Project & Development';
+    byId('pwNew').hidden = !list;
+    if (list) byId('pwNew').textContent = 'New ' + PW_KIND[PW.at].one;
+    byId('pwTools').hidden = !list || !pwOf(PW.at).length;
+    const body = byId('pwBody');
+    if (list) { pwList(); return; }
+    body.innerHTML = '<div class="bw-ring pw-ring">' +
+      (PW.at ? ['departmental', 'cross'] : ['project', 'event', 'assignment'])
+        .map(pwCircle).join('') + '</div>';
+  }
+
+  function pwList() {
+    const all = pwOf(PW.at);
+    const event = PW.at === 'event';
+    const picks = [['all', 'All']].concat(Object.keys(event ? PW_EVENT : PW_STATE)
+      .map(function (s) { return [s, (event ? PW_EVENT : PW_STATE)[s]]; }));
+    if (!event) picks.push(['overdue', 'Overdue']);
+    const fits = function (it, show) {
+      return show === 'all' || (show === 'overdue' ? it.overdue
+                                                   : it.state === show); };
+    byId('pwPicks').innerHTML = picks.map(function (p) {
+      const n = all.filter(function (it) { return fits(it, p[0]); }).length;
+      return '<button type="button" data-pw-show="' + p[0] + '" aria-pressed="' +
+        (PW.show === p[0]) + '">' + p[1] + ' <b>' + n + '</b></button>';
+    }).join('');
+
+    const words = PW.find.toLowerCase().split(/\s+/).filter(Boolean);
+    const rank = { active: 0, planned: 1, hold: 2, done: 3 };
+    const shown = all.filter(function (it) {
+      const hay = [it.title, it.about, it.place, it.departments]
+        .concat(pwOn(it).map(function (id) { return pwPerson(id).name; }))
+        .join(' ').toLowerCase();
+      return fits(it, PW.show) && words.every(function (w) {
+        return hay.indexOf(w) !== -1; });
+    }).sort(function (a, b) {
+      // What is late, then what is next. What is finished, latest first.
+      const by = function (it) { return (it.kind === 'event' && it.starts) ||
+                                        it.due || '9999'; };
+      return b.overdue - a.overdue || rank[a.state] - rank[b.state] ||
+        (a.state === 'done' ? by(b).localeCompare(by(a))
+                            : by(a).localeCompare(by(b))) || b.id - a.id;
+    });
+
+    const body = byId('pwBody');
+    body.innerHTML = shown.length
+      ? '<div class="pw-grid" style="--bw: ' + PW_KIND[PW.at].accent + '">' +
+        shown.map(pwCard).join('') + '</div>'
+      : '<p class="bw-wait">' + (all.length ? 'Nothing matches that.'
+          : 'No ' + PW_KIND[PW.at].many.toLowerCase() + ' yet.') + '</p>';
+    pwFaces(body);
+  }
+
+  function pwCard(it) {
+    const on = pwOn(it);
+    return '<button type="button" class="pw-card' +
+        (it.overdue ? ' is-overdue' : '') + '" data-pw-open="' + it.id + '">' +
+      '<span class="pw-top">' + pwChip(it) + '</span>' +
+      '<span class="pw-title">' + escapeHtml(it.title) + '</span>' +
+      '<span class="pw-meta">' + escapeHtml([pwDue(it), it.place,
+        it.departments].filter(Boolean).join(' \u00B7 ')) + '</span>' +
+      pwBar(it) +
+      '<span class="pw-foot"><span class="pw-stack">' +
+        on.slice(0, 5).map(pwFace).join('') +
+        (on.length > 5 ? '<span class="pw-face">+' + (on.length - 5) +
+                         '</span>' : '') + '</span>' +
+      '<span>' + pwPlural(it.updates, 'update') + (it.files
+        ? ' \u00B7 ' + pwPlural(it.files, 'file') : '') + '</span></span>' +
+    '</button>';
+  }
+
+
+  // ---- one of them, over the page ----
+
+  function openWorkItem(id) {
+    PW.openId = Number(id);
+    PW.item = null;
+    PW.files.post = [];
+    byId('pwPost').value = '';
+    byId('pwPostPick').accept = PW.data.accept.join(',');
+    pwChosen('post');
+    const it = PW.data.items.filter(function (i) { return i.id === PW.openId; })[0];
+    byId('pwSheetTitle').textContent = it ? it.title : '';
+    byId('pwSheetKind').textContent = '';
+    byId('pwFacts').innerHTML = '<div class="lvs-big"><span class="lvs-lab">' +
+      'Opening</span></div>';
+    byId('pwNotes').innerHTML = '';
+    byId('pwCompose').hidden = true;
+    byId('pwSheet').hidden = false;
+    byId('pwSheet').querySelector('.lvs-body').scrollTop = 0;
+    byId('pwClose').focus();
+    return loadWorkItem();
+  }
+
+  function loadWorkItem(quiet) {
+    const id = PW.openId;
+    return get('/api/work/item?id=' + id).then(function (out) {
+      if (PW.openId === id) pwDraw(out.item);
+    }).catch(function (err) {
+      if (PW.openId !== id || quiet) return;
+      byId('pwFacts').innerHTML = '<div class="lvs-big"><div class="ovs-said">' +
+        escapeHtml(err && err.message || err) + '</div></div>';
+    });
+  }
+
+  function closeWorkItem() {
+    const card = document.querySelector('[data-pw-open="' + PW.openId + '"]');
+    PW.openId = 0;
+    PW.item = null;
+    byId('pwSheet').hidden = true;
+    if (card) card.focus({ preventScroll: true });
+  }
+
+  /** Something half written is asked about before it is thrown away. */
+  async function pwLeave() {
+    if (byId('pwPost').value.trim() || PW.files.post.length) {
+      const yes = await easDialog.confirm({ title: 'Leave without posting?',
+        body: '<p>Your update has not been posted.</p>',
+        confirmLabel: 'Leave' });
+      if (!yes) return;
+    }
+    closeWorkItem();
+  }
+
+  function pwFact(name, html) {
+    return html ? '<div><span class="lvs-lab">' + name + '</span><b>' + html +
+                  '</b></div>' : '';
+  }
+
+  function pwDraw(it) {
+    if (PW.item && JSON.stringify(PW.item) === JSON.stringify(it)) return;
+    // A milestone being typed is not wiped by somebody else's change.
+    const typed = byId('pwStepTitle') ? [byId('pwStepTitle').value,
+                                         byId('pwStepDue').value] : ['', ''];
+    PW.item = it;
+    const k = PW_KIND[it.kind];
+    byId('pwSheetTitle').textContent = it.title;
+    byId('pwSheetKind').textContent = k.name;
+    byId('pwSheetIcon').innerHTML = pwSvg(it.kind);
+    byId('pwSheetIcon').style.color = k.accent;
+    byId('pwEdit').hidden = byId('pwRemove').hidden = !it.can.edit;
+
+    const steps = it.steps.map(function (s) {
+      return '<li class="' + (s.doneAt ? 'is-done' : s.overdue ? 'is-late' : '') +
+          '"><button type="button" class="pw-tick" data-pw-step="' + s.id +
+          '" aria-pressed="' + Boolean(s.doneAt) + '" aria-label="' +
+          escapeHtml(s.title) + '"' + (it.can.work ? '' : ' disabled') + '>' +
+          '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 ' +
+          '6-7"/></svg></button><span><b>' + escapeHtml(s.title) + '</b>' +
+        '<small>' + escapeHtml([s.due && 'Due ' + pwDate(s.due),
+          s.doneAt && 'Done ' + pwWhen(s.doneAt) + ' by ' + pwPerson(s.by).name]
+          .filter(Boolean).join(' \u00B7 ')) + '</small></span>' +
+        (it.can.work ? '<button type="button" class="pw-x" data-pw-unstep="' +
+          s.id + '" aria-label="Remove milestone">&times;</button>' : '') +
+        '</li>';
+    }).join('');
+
+    const box = byId('pwFacts');
+    box.innerHTML =
+      '<div class="pw-state">' + (it.can.edit && it.kind !== 'event'
+          ? '<select id="pwStatus" aria-label="Status" class="is-' + it.state +
+            '">' + Object.keys(PW_STATE).map(function (s) {
+              return '<option value="' + s + '"' + (s === it.state
+                ? ' selected' : '') + '>' + PW_STATE[s] + '</option>';
+            }).join('') + '</select>' + (it.overdue
+              ? '<span class="pw-chip is-overdue">Overdue</span>' : '')
+          : pwChip(it)) + pwBar(it) + '</div>' +
+      '<div class="pw-facts">' +
+        (it.kind === 'event' ? pwFact('Date', escapeHtml(pwDue(it)))
+          : pwFact('Starts', pwDate(it.starts)) + pwFact('Due', pwDate(it.due))) +
+        pwFact('Completed', it.doneAt && it.kind !== 'event'
+          ? pwWhen(it.doneAt) : '') +
+        pwFact('Place', escapeHtml(it.place)) +
+        pwFact('Departments', escapeHtml(it.departments)) +
+        pwFact('Added by', escapeHtml(pwPerson(it.by).name)) + '</div>' +
+      (it.about ? '<p class="pw-about">' + escapeHtml(it.about) + '</p>' : '') +
+      (pwOn(it).length ? '<div class="pw-sec"><h3>People</h3>' +
+        '<div class="pw-people">' + pwOn(it).map(function (id) {
+          return '<span>' + pwFace(id) + '<span>' + escapeHtml(pwPerson(id).name) +
+            (id === it.lead ? '<small>Lead</small>' : '') + '</span></span>';
+        }).join('') + '</div></div>' : '') +
+      (steps || it.can.work ? '<div class="pw-sec"><h3>Milestones</h3>' +
+        (steps ? '<ul class="pw-steps">' + steps + '</ul>' : '') +
+        (it.can.work ? '<form class="pw-addstep" id="pwStepForm">' +
+          '<input id="pwStepTitle" maxlength="300" aria-label="New milestone" ' +
+            'placeholder="New milestone">' +
+          '<input id="pwStepDue" type="date" aria-label="Due date">' +
+          '<button class="pw-btn" type="submit">Add</button></form>' : '') +
+        '</div>' : '');
+    if (byId('pwStepTitle')) {
+      byId('pwStepTitle').value = typed[0];
+      byId('pwStepDue').value = typed[1];
+    }
+    byId('pwCompose').hidden = false;
+    byId('pwNotes').innerHTML = it.notes.map(function (n) {
+      return '<li class="' + (n.log ? 'is-log' : '') + '">' +
+        (n.log ? '<i></i>' : pwFace(n.by)) + '<div>' +
+        '<div class="pw-by"><b>' + escapeHtml(pwPerson(n.by).name) + '</b> ' +
+          pwWhen(n.at) + (n.mine ? '<button type="button" class="pw-x" ' +
+            'data-pw-unpost="' + n.id + '" aria-label="Remove update">&times;' +
+            '</button>' : '') + '</div>' +
+        (n.body ? '<p>' + escapeHtml(n.body) + '</p>' : '') +
+        (n.files.length ? '<div class="pw-files">' + n.files.map(function (f) {
+          return '<button type="button" data-pw-file="' + escapeHtml(f.id) + '">' +
+            '<b>' + escapeHtml(f.name) + '</b><small>' + escapeHtml(f.size) +
+            '</small></button>'; }).join('') + '</div>' : '') +
+        '</div></li>';
+    }).join('');
+    pwFaces(byId('pwSheet'));
+  }
+
+  /** Sends one change, and draws what the server answers with. */
+  async function pwSend(what, body) {
+    if (PW.busy) return null;
+    PW.busy = true;
+    try {
+      const out = await post('/api/work/' + what, body);
+      if (out.item && PW.openId === out.item.id) pwDraw(out.item);
+      loadWork();
+      return out;
+    } catch (err) {
+      await easDialog.tell({ title: 'It was not saved',
+        body: '<p>' + escapeHtml(err && err.message || err) + '</p>' });
+      return null;
+    } finally {
+      PW.busy = false;
+    }
+  }
+
+
+  // ---- files ----
+
+  /** The files that were picked for `where`, each with its own way out. */
+  function pwChosen(where) {
+    byId(where === 'post' ? 'pwPostFiles' : 'pwFormFiles').innerHTML =
+      PW.files[where].map(function (f, i) {
+        return '<span>' + escapeHtml(f.name) + '<button type="button" ' +
+          'class="pw-x" data-pw-drop="' + where + ':' + i +
+          '" aria-label="Leave it out">&times;</button></span>';
+      }).join('');
+  }
+
+  /** Uploads what was picked. One that is already up is not sent again. */
+  async function pwUpload(where) {
+    const ids = [];
+    for (const f of PW.files[where]) {
+      if (!f.pwId) {
+        const bar = learnBusy(f.name);
+        try {
+          f.pwId = (await sendFile('/api/work/chunk', {}, f, PW.data.chunk,
+                                   bar.step)).id;
+        } finally {
+          bar.done();
+        }
+      }
+      ids.push(f.pwId);
+    }
+    return ids;
+  }
+
+  async function pwPostIt() {
+    const body = byId('pwPost').value.trim(), id = PW.openId;
+    if (PW.busy || (!body && !PW.files.post.length)) return;
+    let ids;
+    PW.busy = true;
+    try {
+      ids = await pwUpload('post');
+    } catch (err) {
+      await easDialog.tell({ title: 'It was not uploaded',
+        body: '<p>' + escapeHtml(err && err.message || err) + '</p>' });
+      return;
+    } finally {
+      PW.busy = false;
+    }
+    if (await pwSend('post', { id: id, body: body, files: ids })) {
+      byId('pwPost').value = '';
+      PW.files.post = [];
+      pwChosen('post');
+    }
+  }
+
+  function pwFileOf(id) {
+    let got = null;
+    (PW.item ? PW.item.notes : []).forEach(function (n) {
+      n.files.forEach(function (f) { if (f.id === id) got = f; }); });
+    return got;
+  }
+
+  async function pwOpenFile(id) {
+    const f = pwFileOf(id);
+    if (!f) return;
+    PW.fileId = id;
+    byId('pwFileName').textContent = f.name;
+    const view = byId('pwFileView');
+    const card = function (why) {
+      view.innerHTML = knCardFor({ id: f.id, name: f.name, kind: f.kind,
+                                   sizeText: f.size }, why)
+        .replace('data-kn-save', 'data-pw-save'); };
+    byId('pwFile').hidden = false;
+    byId('pwFileClose').focus();
+    if (f.show === 'card') { card(''); return; }
+    view.innerHTML = '<div class="lrn-view-wait"><span class="lrn-view-mark" ' +
+      'aria-hidden="true"></span><strong>Opening the document</strong></div>';
+    let url = '', why = '';
+    try {
+      url = await learnBlob(f.show === 'pdf' ? 'preview' : 'file', id);
+    } catch (err) {
+      why = err.message;
+    }
+    // Shut, or another one opened, in the meantime.
+    if (PW.fileId !== id || PW.shown) {
+      if (url) URL.revokeObjectURL(url);
+      return;
+    }
+    if (!url) { card(why); return; }
+    PW.shown = url;
+    view.innerHTML = '<iframe class="lrn-frame" title="' + escapeHtml(f.name) +
+      '" src="' + url + '"></iframe>';
+  }
+
+  function pwCloseFile() {
+    byId('pwFile').hidden = true;
+    byId('pwFileView').innerHTML = '';
+    if (PW.shown) URL.revokeObjectURL(PW.shown);
+    PW.shown = '';
+    PW.fileId = '';
+  }
+
+  async function pwSaveFile() {
+    const f = pwFileOf(PW.fileId);
+    if (!f) return;
+    let url;
+    try {
+      url = await learnBlob('file', f.id);
+    } catch (err) {
+      await easDialog.tell({ title: 'It was not downloaded',
+                             body: '<p>' + escapeHtml(err.message) + '</p>' });
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = f.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+
+
+  // ---- adding one, and changing it ----
+
+  /** `it` is the one to change, or nothing for a new one. */
+  function pwOpenForm(it) {
+    const kind = it ? it.kind : PW.at;
+    const k = PW_KIND[kind], event = kind === 'event';
+    const me = PW.data.me;
+    const v = it || { title: '', about: '', status: '', starts: '', due: '',
+      place: '', departments: '', people: [],
+      lead: pwPerson(me).module === undefined ? '' : me };
+    PW.form = { id: it ? it.id : 0, kind: kind };
+    PW.files.form = [];
+    byId('pwFormTitle').textContent = it ? 'Edit ' + k.one : 'New ' + k.one;
+    byId('pwFormKind').textContent = k.name;
+    byId('pwFormGo').textContent = it ? 'Save' : 'Add ' + k.one;
+    byId('pwFormWhy').textContent = '';
+
+    // Somebody who has left stays on what they were on, and is not offered.
+    const staff = PW.data.people.filter(function (p) {
+      return p.is_active || p.id === v.lead || v.people.indexOf(p.id) !== -1; });
+    const box = function (label, html) {
+      return '<label>' + label + html + '</label>'; };
+    const input = function (name, extra) {
+      return '<input name="' + name + '" value="' + escapeHtml(v[name] || '') +
+        '" ' + (extra || '') + '>'; };
+    byId('pwFormBody').innerHTML =
+      box('Title', input('title', 'maxlength="200"')) +
+      box('Details', '<textarea name="about" rows="4" maxlength="10000">' +
+        escapeHtml(v.about) + '</textarea>') +
+      '<div class="lrn-form-two">' +
+        box(event ? 'Date' : 'Start date', input('starts', 'type="date"')) +
+        box(event ? 'Last day (if longer)' : 'Due date',
+            input('due', 'type="date"')) + '</div>' +
+      (event ? box('Place', input('place', 'maxlength="300"')) : '') +
+      (kind === 'cross' ? box('Other departments',
+                              input('departments', 'maxlength="300"')) : '') +
+      '<div class="lrn-form-two">' +
+        box(event ? 'Organizer' : 'Lead', '<select name="lead"><option value="">' +
+          '</option>' + staff.map(function (p) {
+            return '<option value="' + escapeHtml(p.id) + '"' + (p.id === v.lead
+              ? ' selected' : '') + '>' + escapeHtml(p.name) + '</option>';
+          }).join('') + '</select>') +
+        (event || it ? '' : box('Status', '<select name="status">' +
+          Object.keys(PW_STATE).map(function (s) {
+            return '<option value="' + s + '">' + PW_STATE[s] + '</option>';
+          }).join('') + '</select>')) + '</div>' +
+      '<div class="pw-pickers"><span class="pw-l">People on it</span>' +
+        '<input type="search" id="pwPeopleFind" placeholder="Find a name" ' +
+          'aria-label="Find a name"><div class="pw-names">' +
+        staff.map(function (p) {
+          return '<label><input type="checkbox" name="people" value="' +
+            escapeHtml(p.id) + '"' + (v.people.indexOf(p.id) !== -1
+              ? ' checked' : '') + '><span>' + pwFace(p.id) +
+            escapeHtml(p.name) + '</span></label>';
+        }).join('') + '</div></div>' +
+      '<div class="pw-attach"><label class="pw-btn">Attach files' +
+        '<input type="file" multiple data-pw-pick="form" accept="' +
+        PW.data.accept.join(',') + '"></label>' +
+        '<span class="pw-chosen" id="pwFormFiles"></span></div>';
+    pwFaces(byId('pwFormBody'));
+    byId('pwForm').hidden = false;
+    byId('pwFormBody').querySelector('[name=title]').focus();
+  }
+
+  function pwCloseForm() {
+    byId('pwForm').hidden = true;
+    byId('pwFormBody').innerHTML = '';
+    PW.form = null;
+    PW.files.form = [];
+  }
+
+  async function pwSaveForm() {
+    if (PW.busy) return;
+    const form = byId('pwFormBody'), f = Object.assign({ people: [] }, PW.form);
+    form.querySelectorAll('[name]').forEach(function (el) {
+      if (el.name !== 'people') f[el.name] = el.value;
+      else if (el.checked) f.people.push(el.value);
+    });
+    const why = byId('pwFormWhy');
+    // What was typed stays on the screen when it is refused.
+    if (!f.title.trim()) { why.textContent = 'Give it a title.'; return; }
+    why.textContent = '';
+    PW.busy = true;
+    byId('pwFormGo').disabled = true;
+    try {
+      f.files = await pwUpload('form');
+      const out = await post('/api/work/save', f);
+      pwCloseForm();
+      await loadWork();
+      if (PW.openId === out.item.id) pwDraw(out.item);
+      else openWorkItem(out.item.id);
+    } catch (err) {
+      why.textContent = String(err && err.message || err);
+    } finally {
+      PW.busy = false;
+      byId('pwFormGo').disabled = false;
+    }
+  }
+
+
+  // ---- what is pressed ----
+
+  function wireWork() {
+    const on = function (id, kind, fn) { byId(id).addEventListener(kind, fn); };
+    const hit = function (e, name) {
+      const el = e.target.closest('[data-pw-' + name + ']');
+      return el && el.getAttribute('data-pw-' + name); };
+
+    on('view-projects', 'click', function (e) {
+      const go = hit(e, 'go'), show = hit(e, 'show'), open = hit(e, 'open');
+      if (go) {
+        PW.at = go; PW.show = 'all'; PW.find = '';
+        byId('pwFind').value = '';
+        renderWork();
+        window.scrollTo(0, 0);
+      } else if (show) { PW.show = show; pwList(); }
+      else if (open) openWorkItem(open);
+    });
+    on('pwBack', 'click', function () {
+      PW.at = /departmental|cross/.test(PW.at) ? 'assignment' : '';
+      renderWork();
+    });
+    on('pwFind', 'input', function () {
+      PW.find = byId('pwFind').value; pwList(); });
+    on('pwNew', 'click', function () { pwOpenForm(null); });
+
+    on('pwSheet', 'click', async function (e) {
+      if (e.target === byId('pwSheet') || e.target.closest('#pwClose')) {
+        pwLeave(); return; }
+      const id = PW.openId;
+      const step = hit(e, 'step'), unstep = hit(e, 'unstep');
+      const unpost = hit(e, 'unpost'), file = hit(e, 'file');
+      if (file) pwOpenFile(file);
+      else if (step) {
+        const s = PW.item.steps.filter(function (x) { return x.id === +step; })[0];
+        pwSend('step', { id: id, step: s.id, done: !s.doneAt });
+      } else if (unstep) {
+        if (await easDialog.confirm({ title: 'Remove this milestone?',
+                                      confirmLabel: 'Remove' })) {
+          pwSend('step', { id: id, step: +unstep, remove: true });
+        }
+      } else if (unpost) {
+        if (await easDialog.confirm({ title: 'Remove this update?',
+              body: '<p>Its files are deleted with it.</p>',
+              confirmLabel: 'Remove' })) {
+          pwSend('remove', { id: id, note: +unpost });
+        }
+      }
+    });
+    on('pwEdit', 'click', function () { if (PW.item) pwOpenForm(PW.item); });
+    on('pwRemove', 'click', async function () {
+      const it = PW.item;
+      if (!it) return;
+      const yes = await easDialog.confirm({
+        title: 'Remove this ' + PW_KIND[it.kind].one + '?', subtitle: it.title,
+        body: '<p>Its milestones, updates and files are deleted with it and ' +
+              'cannot be brought back.</p>', confirmLabel: 'Remove' });
+      if (yes && await pwSend('remove', { id: it.id })) closeWorkItem();
+    });
+    on('pwSheet', 'change', function (e) {
+      if (e.target.id === 'pwStatus') {
+        pwSend('save', { id: PW.openId, status: e.target.value })
+          .then(function (ok) {
+            if (!ok && PW.item) byId('pwStatus').value = PW.item.state; });
+      }
+    });
+    on('pwSheet', 'submit', async function (e) {
+      e.preventDefault();
+      if (e.target.id !== 'pwStepForm') return;
+      const title = byId('pwStepTitle').value.trim(), due = byId('pwStepDue').value;
+      if (!title) return;
+      byId('pwStepTitle').value = byId('pwStepDue').value = '';
+      if (!(await pwSend('step', { id: PW.openId, title: title, due: due }))) {
+        byId('pwStepTitle').value = title;
+        byId('pwStepDue').value = due;
+      } else byId('pwStepTitle').focus();
+    });
+    on('pwPostGo', 'click', pwPostIt);
+
+    on('pwForm', 'click', function (e) {
+      if (e.target.closest('[data-pw-shut]')) pwCloseForm(); });
+    on('pwFormGo', 'click', pwSaveForm);
+    on('pwForm', 'input', function (e) {
+      byId('pwFormWhy').textContent = '';
+      if (e.target.id !== 'pwPeopleFind') return;
+      const want = e.target.value.trim().toLowerCase();
+      byId('pwForm').querySelectorAll('.pw-names label').forEach(function (l) {
+        l.hidden = l.textContent.toLowerCase().indexOf(want) === -1; });
+    });
+
+    on('pwFile', 'click', function (e) {
+      if (e.target.closest('[data-pw-save]')) pwSaveFile();
+      else if (e.target === byId('pwFile') || e.target.closest('#pwFileClose')) {
+        pwCloseFile(); }
+    });
+
+    ['pwSheet', 'pwForm'].forEach(function (id) {
+      on(id, 'change', function (e) {
+        const where = e.target.getAttribute('data-pw-pick');
+        if (!where) return;
+        PW.files[where] = PW.files[where].concat(Array.from(e.target.files));
+        e.target.value = '';
+        pwChosen(where);
+      });
+      on(id, 'click', function (e) {
+        const drop = hit(e, 'drop');
+        if (!drop) return;
+        const p = drop.split(':');
+        PW.files[p[0]].splice(+p[1], 1);
+        pwChosen(p[0]);
+      });
+    });
+
+    // The top one only, and not from under a question about it.
+    document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || document.querySelector('.modal-backdrop:not([hidden])')) {
+        return; }
+      if (!byId('pwFile').hidden) pwCloseFile();
+      else if (!byId('pwForm').hidden) pwCloseForm();
+      else if (!byId('pwSheet').hidden) {
+        /* The question it may ask listens for this same key. */
+        setTimeout(pwLeave, 0); }
+    });
+
+    // What somebody else adds or updates arrives while the page is open.
+    setInterval(function () {
+      if (state.token && state.view === 'projects' && PW.data && !PW.busy &&
+          !document.hidden) {
+        loadWork();
+        if (PW.openId && PW.item) loadWorkItem(true);
+      }
+    }, 15000);
+  }
+
+  /** Nothing of one person's is left for the next to sign in. */
+  function pwForget() {
+    pwCloseFile();
+    pwCloseForm();
+    closeWorkItem();
+    PW.asked++;
+    PW.data = null;
+    PW.at = '';
+    byId('pwBody').innerHTML = '';
+  }
+
+
   // =========================================================================
   //
   // The other half of Learnings. Same three panes, nothing else alike: the
@@ -9928,6 +10781,7 @@
   document.addEventListener('DOMContentLoaded', function () {
     wireNavigation();
     wireLearnings();
+    wireWork();
 
     bind('signinGo', 'click', function () { signIn(); });
     bind('password', 'keydown', function (e) { if (e.key === 'Enter') signIn(); });
@@ -10289,6 +11143,8 @@
     loadByWeekly: loadByWeekly,
     renderByWeekly: renderByWeekly,
     BW: BW,
+    PW: PW,
+    openWork: openWork,
 
     loadObjective: loadObjective,
     renderObj: renderObj,

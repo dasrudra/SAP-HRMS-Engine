@@ -607,7 +607,8 @@ async function checkDatabase() {
   */
   const writable = [];
   for (const t of ['knowledge_file', 'leave_file', 'learn_file',
-                   'learn_file_part']) {
+                   'learn_file_part', 'work_item', 'work_person',
+                   'work_step', 'work_note', 'work_file']) {
     if (have.indexOf(t) === -1) continue;
     const may = await db.query(
       `SELECT has_table_privilege($1, $2, 'INSERT') AS ins,

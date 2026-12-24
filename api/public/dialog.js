@@ -487,7 +487,7 @@
         if (!n.isConnected) was.delete(n);
         else if (seen(n) && n.value !== before) writing = true;
       });
-      return writing || any('.modal-backdrop, iframe') ||
+      return writing || any('.modal-backdrop, iframe, #pwForm') ||
         Array.prototype.some.call(document.querySelectorAll('textarea'),
           function (n) { return seen(n) && n.value.trim() !== ''; });
     };

@@ -42,6 +42,11 @@ const needed = {
   'leave_file': 'db\\27-leave-file.sql',
   'learn_file': 'db\\33-learn-file.sql',
   'learn_file_part': 'db\\33-learn-file.sql',
+  'work_item': 'db\\34-project.sql',
+  'work_person': 'db\\34-project.sql',
+  'work_step': 'db\\34-project.sql',
+  'work_note': 'db\\34-project.sql',
+  'work_file': 'db\\34-project.sql',
   'obj_person': 'db\\31-objective-roles.sql',
   'obj_task_owner': 'db\\31-objective-roles.sql'
 };

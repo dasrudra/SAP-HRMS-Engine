@@ -8,6 +8,8 @@
  * It arrives in pieces, is checked, and then waits: learn-write.js takes it
  * when the document is saved. One that no document takes is cleared a day
  * later.
+ *
+ * What is attached on the Projects page is kept here too: see work.js.
  */
 
 const db = require('./db');
@@ -72,7 +74,7 @@ async function addPiece(d, by) {
     return no('That piece is not part of a file.');
   }
   if (!takes(name) || name.length > 260) {
-    return no('"' + name.slice(0, 260) + '" cannot go in the library. It ' +
+    return no('"' + name.slice(0, 260) + '" cannot be kept here. It ' +
               'takes PDF, Word, Excel, PowerPoint, pictures and videos.');
   }
   if (!(size > 0)) return no('"' + name + '" is empty.');
