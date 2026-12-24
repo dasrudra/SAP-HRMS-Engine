@@ -1186,7 +1186,10 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
     const deptTasks = objRead.expandByOwner(tasks.tasks, log.owners);
     const deptLog = { byKey: log.pairByKey, count: log.count };
     const autoAll = obj.objAutoAll(deptTasks, deptLog, periods, now);
-    periods.forEach(function (p) { Object.assign(autoAll[p], counted[p]); });
+    const closing = objConnect.closing(deptTasks, log, periods, now);
+    periods.forEach(function (p) {
+      Object.assign(autoAll[p], counted[p], { CLOSING: closing[p] });
+    });
 
     /*
       THE TWO SUMMARY CARDS DESCRIBE WHAT THE READER CAN SEE.

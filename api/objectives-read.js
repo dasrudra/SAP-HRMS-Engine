@@ -106,7 +106,8 @@ async function readObjPlan() {
 async function readObjTasks() {
   const rows = await db.query(`
     SELECT objective_id, category, objective_name, grp, area, kpi,
-           description, target, method, frequency, owner, remarks
+           description, target, method, frequency, owner, remarks,
+           closing_objective
       FROM obj_task
      ORDER BY objective_id`);
 
@@ -125,7 +126,9 @@ async function readObjTasks() {
       method: r.method || '',
       frequency: r.frequency,
       owner: r.owner || '',
-      remarks: r.remarks || ''
+      remarks: r.remarks || '',
+      // Which SMART objective it is part of, as the workbook says it.
+      closing: r.closing_objective || ''
     };
   });
 

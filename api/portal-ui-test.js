@@ -6594,7 +6594,7 @@ async function main() {
     const rows = [
       made(1, counted('UNIQUE_ROLES', 0.996, 'part', '99 of 100')),
       made(2, counted('RCA', 0.5, 'part', '1 of 2', 'NUMBER')),
-      made(3, { countType: 'NUMBER', target: 5, settled: false }),
+      made(3, counted('CLOSING', 0.75, 'part', 'MM 100% \u00b7 FI 50%')),
       made(4, counted('KPI', 1, 'done', '99.80%, the target is 99.50%')),
       made(5, { countType: 'NUMBER', target: 5, settled: false }),
       made(6, { every: 6 }),
@@ -6651,17 +6651,19 @@ async function main() {
   const goes = function (no) { return dn(no).button + ' > ' + dn(no).goes; };
   check('EACH COUNTED ONE HAS THE WAY TO WHERE IT IS COUNTED, and no Record',
         goes(1) === 'View roles > task' && goes(2) === 'View RCAs > rca' &&
-        goes(4) === 'View KPI > kpi1' &&
+        goes(3) === 'View roles > task' && goes(4) === 'View KPI > kpi1' &&
         goes(7) === 'View library > learnings',
         [goes(1), goes(2), goes(4), goes(7)].join(', '));
   check('  the others are recorded here, or updated once they have been',
-        [3, 5, 6, 8, 10, 13].every(function (n) {
+        [5, 6, 8, 10, 13].every(function (n) {
           return goes(n) === 'Record > opens'; }) &&
         goes(9) === 'Update > opens',
-        [goes(3), goes(6), goes(9)].join(', '));
+        [goes(5), goes(6), goes(9)].join(', '));
   check('  and each says where its figure is from',
         dn(2).note === 'counted automatically from the RCA portal \u00b7 ' +
                        '1 of 2 this month' &&
+        dn(3).note === 'counted automatically from Unique Roles \u00b7 ' +
+                       'MM 100% \u00b7 FI 50%' && dn(3).pct === '75%' &&
         dn(4).note === 'counted automatically from the KPI Engine \u00b7 ' +
                        '99.80%, the target is 99.50%' &&
         /from the KPI Engine \u00b7 no figure for \w+ \d+ yet$/

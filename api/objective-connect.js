@@ -6,8 +6,9 @@
  * department reads them in, which of them the portal can count for itself, or
  * how many months one entry covers. That is the table below.
  *
- *   counted   from Unique Roles, the RCA portal, the KPI Engine and the
- *             Learnings library. Nobody types these.
+ *   counted   from Unique Roles, the roles of the monthly closing among
+ *             them, the RCA portal, the KPI Engine and the Learnings library.
+ *             Nobody types these.
  *   written   by hand, with a note: once a month, or once in three or six.
  *
  * NOTHING OF IT IS STORED. It is laid over the plan each time the plan is
@@ -27,6 +28,7 @@ const kpi = require('./kpi');
 const kpiRead = require('./kpi-read');
 const content = require('./content');
 const learnWrite = require('./learn-write');
+const objRead = require('./objectives-read');
 const group = require('./objective-group');
 const book = require('./objective-book');
 
@@ -49,7 +51,7 @@ const book = require('./objective-book');
 const SMART = [
   { is: /^monitor .*sap process/, from: 'UNIQUE_ROLES' },
   { is: /\d rca\b|preventive action/, from: 'RCA' },
-  { is: /monthly closing/ },
+  { is: /monthly closing/, from: 'CLOSING' },
   { is: /service performance review/, from: 'KPI' },
   { is: /project milestone/ },
   { is: /knowledge[- ]sharing session/, every: 6 },
@@ -138,7 +140,7 @@ function lay(m, s) {
     Object.assign(m, { every: s.every, countType: 'DONE', target: 1 });
     return;
   }
-  const percent = s.from === 'UNIQUE_ROLES' || s.from === 'KPI';
+  const percent = s.from !== 'RCA' && s.from !== 'LEARN';
   m.countType = percent ? 'PERCENT' : 'NUMBER';
   m.target = s.from === 'KPI'
     ? kpi.resolutionStandard(KPI_STANDARD).target : asked(m, percent);
@@ -181,7 +183,8 @@ function connect(plan) {
 
 /** Whether there is anything behind the name of a source. */
 function isRead(from) {
-  return from === 'UNIQUE_ROLES' || Object.keys(READ).indexOf(from) !== -1;
+  return from === 'UNIQUE_ROLES' || from === 'CLOSING' ||
+         Object.keys(READ).indexOf(from) !== -1;
 }
 
 
@@ -314,6 +317,64 @@ async function counts(plan, periods, now) {
 }
 
 
+/*
+  WHICH UNIQUE ROLES ARE THE MONTHLY CLOSING. The workbook says it, in the
+  Closing Objectives column: "Smart objective 3".
+*/
+const CLOSING = /smart objective\s*3\b/i;
+
+/**
+ * The monthly closing, out of the marks on those roles:
+ *
+ *   { '2026-11': { fraction: 0.75, late: 0, says: 'MM 100% ... FI 50%' } }
+ *
+ * EVERY PERSON'S ROLE WEIGHS THE SAME, and is as far on as the share of its
+ * marks for the month that are there. Counted by the mark, the one daily role
+ * among them would be worth more than all the monthly ones together.
+ *
+ * THE WHOLE MONTH IS WHAT IT IS OUT OF, from its first day. Most of these
+ * close with the month, and one marked today is on the card today.
+ *
+ * `late` is when the last mark was made that was made after its time.
+ */
+function closing(tasks, log, periods, now) {
+  const out = {};
+  const roles = tasks.filter(function (t) { return CLOSING.test(t.closing); });
+
+  periods.forEach(function (p) {
+    if (p > obj.objPeriodOf(now)) return;
+    const all = { sum: 0, n: 0 }, by = {};
+    let late = 0;
+    roles.forEach(function (t) {
+      const row = objRead.rowOf(log, p, t.objectiveId || t.id, t.ownerId || '');
+      const st = obj.objTaskState(t, row ? row.marks : '', p, now,
+                                  row ? row.markedAt : null);
+      if (!st.slots) return;
+      const mod = by[t.group] = by[t.group] || { sum: 0, n: 0 };
+      [all, mod].forEach(function (x) {
+        x.sum += st.marked / st.slots;
+        x.n++;
+      });
+      st.cells.forEach(function (c) {
+        if (c.state === 'late') late = Math.max(late, c.at);
+      });
+    });
+    if (!all.n) return;
+    // Rounded down, so that nothing reads 100% with a mark missing. The
+    // hair is for thirds, which do not add up to one.
+    const share = function (x) {
+      return x.sum && Math.min(1, x.sum / x.n + 1e-9); };
+    out[p] = {
+      fraction: share(all) > 1 - 1e-6 ? 1 : share(all), late: late,
+      says: Object.keys(by).map(function (g) {
+        return g + ' ' + Math.floor(100 * share(by[g])) + '%';
+      }).join(' \u00b7 ')
+    };
+  });
+  return out;
+}
+
+
 /**
  * One month of an objective the portal counts: its figure and its colour.
  *
@@ -342,6 +403,9 @@ function counted(m, period, now, auto) {
     // As a number, which is how one that is not among the thirteen can be
     // asked for, it is its own share of whatever the target is.
     value = got.fraction * target;
+  } else if (m.auto === 'CLOSING') {
+    value = Math.floor(1000 * got.fraction) / 10;
+    fraction = 100 * got.fraction / target;
   } else if (fraction === undefined) {
     fraction = value / target;
   }
@@ -352,13 +416,15 @@ function counted(m, period, now, auto) {
     says: roles ? obj.objCountedSays(m, auto)
       : m.auto === 'KPI' ? value.toFixed(2) + '%, the target is ' +
                            target.toFixed(2) + '%'
+      : m.auto === 'CLOSING' ? got.says
       : value + ' of ' + target
   };
 
   if (fraction >= 1) {
     // In time when the last one that was needed is.
-    out.at = (got.times || [])[target - 1] || 0;
-    out.state = out.at > obj.objSlotEnd(period, 'Monthly', 0) ? 'late' : 'done';
+    out.at = got.late || (got.times || [])[target - 1] || 0;
+    out.state = got.late || out.at > obj.objSlotEnd(period, 'Monthly', 0)
+      ? 'late' : 'done';
     return out;
   }
 
@@ -430,4 +496,4 @@ function progress(rows, want, now) {
 
 
 module.exports = { SMART, KPI_STANDARD, connect, places, isCounted, spans,
-                   spanAt, monthsOf, counts, counted, entriesOf, progress };
+                   spanAt, monthsOf, counts, closing, counted, entriesOf, progress };

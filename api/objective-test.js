@@ -4725,7 +4725,7 @@ chk('  a changed row is not also counted as unchanged',
       equal(cHow, [
         'UNIQUE_ROLES PERCENT 98.5 MONTH 1 settled',
         'RCA NUMBER 3 MONTH 1 settled',
-        'typed NUMBER 7 QUARTER 1 open',
+        'CLOSING PERCENT 100 MONTH 1 settled',
         'KPI PERCENT 99.5 MONTH 1 settled',
         'typed NUMBER 7 QUARTER 1 open',
         'typed DONE 1 MONTH 6 settled',
@@ -4783,7 +4783,7 @@ chk('  a changed row is not also counted as unchanged',
                auto: 'UNIQUE_ROLES' }])[0].auto === 'UNIQUE_ROLES');
   chk('  IT KNOWS WHICH OF THE SHEET\'S LINES THE PORTAL COUNTS',
       equal(SAID.filter(function (w) { return con.isCounted({ milestone: w }); }),
-            [SAID[0], SAID[1], SAID[3], SAID[6]]) &&
+            [SAID[0], SAID[1], SAID[2], SAID[3], SAID[6]]) &&
       !con.isCounted({ milestone: 'Zed of its own', objective: 'Zed' }));
   const cHanded = cPlan(SAID);
   const cHandedWas = JSON.stringify(cHanded);
@@ -4914,6 +4914,65 @@ chk('  a changed row is not also counted as unchanged',
       rolesSay(0, 0).says === '', JSON.stringify(rolesSay(0, 0)));
   chk('  one that asks for a number of them is its share of that number',
       rolesSay(48, 96, '', { countType: 'NUMBER', target: 96 }).value === 48);
+
+  /*
+    THE MONTHLY CLOSING: two people in MM on one role, one in FI on another
+    and a third that is not part of it. Marked by whoever the role is on, in
+    the middle of December.
+  */
+  const oct15 = new Date(2026, 9, 15, 12).getTime();
+  const zRole = function (id, who, grp, closing, frequency) {
+    return { id: id + '#' + who, objectiveId: id, ownerId: who, group: grp,
+             frequency: frequency || 'Monthly', closing: closing, kpi: false }; };
+  const ZC = [zRole('Z-1', 'a', 'MM', 'Smart objective 3'),
+              zRole('Z-1', 'b', 'MM', 'smart objective 3'),
+              zRole('Z-2', 'a', 'FI', 'Smart objective 3'),
+              zRole('Z-3', 'a', 'CO', 'Smart objective 13'),
+              zRole('Z-4', 'a', 'CO', '')];
+  const closed = function (marked, period, roles) {
+    const kept = {};
+    marked.forEach(function (x) {
+      kept[obj.objLogKey(period, 'TASK', x[0], x[1])] =
+        { marks: x[2] || 'Y', markedAt: x[4] || { 0: x[3] || oct15 } }; });
+    const got = con.closing(roles || ZC, { kept: kept }, P6, cNow)[period];
+    return cMonth('CLOSING', period, got, { target: 100 });
+  };
+  const zAll = [['Z-1', 'a'], ['Z-1', 'b'], ['Z-2', 'a']];
+  const c100 = closed(zAll, '2026-10');
+  chk('ALL OF THE CLOSING ROLES MARKED IN TIME IS 100% AND GREEN',
+      c100.state === 'done' && c100.value === 100 && c100.fraction === 1 &&
+      c100.says === 'MM 100% \u00b7 FI 100%', JSON.stringify(c100));
+  const c66 = closed(zAll.slice(0, 2), '2026-10');
+  chk('  ONE MODULE THAT DID NOT CHECK TAKES IT DOWN, and is named',
+      c66.state === 'part' && c66.value === 66.6 &&
+      c66.says === 'MM 100% \u00b7 FI 0%' &&
+      closed(zAll.slice(1), '2026-10').says === 'MM 50% \u00b7 FI 100%',
+      JSON.stringify(c66));
+  const cL = closed([zAll[0], zAll[1], ['Z-2', 'a', 'Y', inDec]], '2026-10');
+  chk('  MARKED AFTER THE MONTH CLOSED IT IS 100% AND YELLOW',
+      cL.state === 'late' && cL.at === inDec && cL.value === 100,
+      JSON.stringify(cL));
+  chk('  a role that is not the closing\'s does nothing to it',
+      closed([['Z-3', 'a'], ['Z-4', 'a']], '2026-10').state === 'missed');
+  chk('  THIS MONTH IT FILLS AS THEY ARE MARKED, and is not red before it ends',
+      closed([], '2026-12').state === 'pending' &&
+      closed([['Z-1', 'a', 'Y', inDec]], '2026-12').value === 33.3 &&
+      closed([['Z-1', 'a', 'Y', inDec]], '2026-12').state === 'part' &&
+      closed(zAll.map(function (x) { return x.concat(['Y', inDec]); }),
+             '2026-12').state === 'done' &&
+      closed([], '2026-11').state === 'missed' &&
+      closed(zAll, '2027-01').state === 'pending');
+  const zWeek = [zRole('Z-5', 'a', 'PP', 'Smart objective 3', 'Weekly'), ZC[0]];
+  const nWeek = obj.objSlotCount('2026-10', 'Weekly');
+  chk('  A WEEKLY ONE IS ITS SHARE OF THE WEEKS, and weighs what a monthly does',
+      closed([['Z-5', 'a', 'Y'], ['Z-1', 'a']], '2026-10', zWeek).says ===
+        'PP ' + Math.floor(100 / nWeek) + '% \u00b7 MM 100%' &&
+      closed([['Z-5', 'a', 'Y']], '2026-10', zWeek).value ===
+        Math.floor(1000 / nWeek / 2 + 1e-6) / 10,
+      JSON.stringify(closed([['Z-5', 'a', 'Y']], '2026-10', zWeek)));
+  chk('  and with no role named for it there is no figure',
+      closed([], '2026-10', ZC.slice(3)).says === '' &&
+      closed([], '2026-10', ZC.slice(3)).state === 'pending');
 
   /*
     WHAT WAS TYPED FOR A MONTH BEFORE THE PORTAL COUNTED IT IS NOT A COUNT.
@@ -5103,6 +5162,8 @@ chk('  a changed row is not also counted as unchanged',
   const wipeCn = async function () {
     await db.query("DELETE FROM obj_log  WHERE ref_id LIKE 'AAN-%'");
     await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'AAN-%'");
+    await db.query("DELETE FROM obj_task_owner WHERE objective_id LIKE 'AAN-%'");
+    await db.query("DELETE FROM obj_task WHERE objective_id LIKE 'AAN-%'");
     await db.query("DELETE FROM upload_run WHERE upload_id = 'TEST-CN-UPLOAD'");
     await db.query('DELETE FROM knowledge WHERE author_id = $1', [CN]);
     for (const t of ['learn', 'learn_file']) {
@@ -5123,7 +5184,9 @@ chk('  a changed row is not also counted as unchanged',
             ('AAN-2', 'AAN-S', 'Zed', 1, 'Zed at least 2 RCA a month.',
              'Zed at least 2 RCA a month.', 'NUMBER', 5, 'MONTH', '', ''),
             ('AAN-3', 'AAN-T', 'Zed', 1, 'Zed 2 documents per month.',
-             'Zed 2 documents per month.', 'NUMBER', 5, 'MONTH', '', '')`);
+             'Zed 2 documents per month.', 'NUMBER', 5, 'MONTH', '', ''),
+            ('AAN-4', 'AAN-U', 'Zed', 1, 'Zed 100% monthly closing.',
+             'Zed 100% monthly closing.', 'NUMBER', 5, 'MONTH', '', '')`);
   const openNow = openMonth <= KM[5];
   await db.query(
     `INSERT INTO obj_log (period, kind, ref_id, marks, marked_at, notes,
@@ -5184,7 +5247,7 @@ chk('  a changed row is not also counted as unchanged',
       cSet[0].status === 400 && /by its note/.test(cSet[0].body.error) &&
       cSet[1].status === 400 && /portal counts/.test(cSet[1].body.error) &&
       (await db.query("SELECT sum(target)::int AS n FROM obj_plan " +
-                      "WHERE milestone_id LIKE 'AAN-%'"))[0].n === 15,
+                      "WHERE milestone_id LIKE 'AAN-%'"))[0].n === 20,
       cSet.map(function (r) { return r.status + ' ' + r.body.error; }).join(' | '));
 
   /* ---- and what was typed for a counted one is not on the sheet at all ---- */
@@ -5238,6 +5301,34 @@ chk('  a changed row is not also counted as unchanged',
   chk('  and a page that is open is told to look again, both times',
       rcaIs.stamp !== rcaWas.stamp && rcaGone.stamp !== rcaIs.stamp,
       [rcaWas.stamp, rcaIs.stamp].join('  '));
+
+  /*
+    ---- and the closing, as soon as somebody marks their role of it ----
+
+    A role in a module of its own, so that its share is known whatever the
+    real ones on this machine stand at.
+  */
+  await db.query(
+    `INSERT INTO obj_task (objective_id, objective_name, grp, kpi, frequency,
+                           closing_objective)
+     VALUES ('AAN-T1', 'Zed close it', 'ZED', false, 'Monthly',
+             'Smart objective 3')`);
+  await db.query('INSERT INTO obj_task_owner VALUES ' +
+                 "('AAN-T1', $1, true, false)", [CN]);
+  const closeSee = async function () {
+    const m = entryOf(await screen(CN, 'USER'), 'AAN-4');
+    const mo = m.months.filter(function (x) { return x.period === openMonth; })[0];
+    return { auto: m.auto, target: m.target, fraction: mo.fraction,
+             zed: (/ZED (\d+)%/.exec(mo.says) || [])[1], says: mo.says }; };
+  const closeWas = await closeSee();
+  const closeMark = await keepNote({ kind: 'TASK', ref_id: 'AAN-T1',
+    period: openMonth, slot: 0, note: 'Zed closed it', seen: 0 }, CN);
+  const closeIs = await closeSee();
+  chk('A CLOSING ROLE SOMEBODY MARKS IS ON OBJECTIVE 3 AT ONCE',
+      closeMark.status === 200 && closeWas.auto === 'CLOSING' &&
+      closeWas.target === 100 && closeWas.zed === '0' &&
+      closeIs.zed === '100',
+      closeMark.status + ' ' + JSON.stringify([closeWas, closeIs]));
 
   const docWas = await cValue('AAN-3');
   await cPost('/api/learn/chunk', { uploadId: '2099ZEDCONNECTDOCUMENT',
