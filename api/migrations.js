@@ -40,6 +40,8 @@ const needed = {
   'leave_tx': 'db\\25-leave.sql',
   'knowledge_file': 'db\\26-knowledge-file.sql',
   'leave_file': 'db\\27-leave-file.sql',
+  'learn_file': 'db\\33-learn-file.sql',
+  'learn_file_part': 'db\\33-learn-file.sql',
   'obj_person': 'db\\31-objective-roles.sql',
   'obj_task_owner': 'db\\31-objective-roles.sql'
 };

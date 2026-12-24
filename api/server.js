@@ -97,6 +97,7 @@ const content = require('./content');
 const portalContent = require('./portal-content');
 const teamDirectory = require('./team-directory');
 const learnWrite = require('./learn-write');
+const learnFile = require('./learn-file');
 const leave = require('./leave');
 const leaveStore = require('./leave-store');
 const attendance = require('./attendance');
@@ -338,6 +339,12 @@ app.use('/api/messages/reply',
 */
 app.use('/api/knowledge/chunk',
         function (req, res, next) { requireAuth(req, res, next); },
+        express.json({ limit: '8mb' }));
+
+/* A piece of a library document, for the same reason. Admins only. */
+app.use('/api/learn/chunk',
+        function (req, res, next) { requireAuth(req, res, next); },
+        function (req, res, next) { requireAdmin(req, res, next); },
         express.json({ limit: '8mb' }));
 
 /*
@@ -3215,7 +3222,7 @@ app.get('/api/knowledge/file', requireAuth, async function (req, res) {
     */
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Disposition',
-      'inline; filename="' + String(got.name).replace(/["\\\r\n]/g, '_') + '"');
+      'inline; filename="' + String(got.name).replace(/[^\x20-\x7E]|["\\]/g, '_') + '"');
     res.send(Buffer.from(got.bytes));
   } catch (err) {
     fail(res, err, 'could not open that attachment');
@@ -3269,7 +3276,7 @@ app.get('/api/knowledge/preview', requireAuth, async function (req, res) {
     res.setHeader('Content-Disposition',
       'inline; filename="' +
       String(got.name).replace(/\.[A-Za-z0-9]{1,8}$/, '')
-        .replace(/["\\\r\n]/g, '_') + '.pdf"');
+        .replace(/[^\x20-\x7E]|["\\]/g, '_') + '.pdf"');
     res.send(Buffer.from(got.bytes));
   } catch (err) {
     fail(res, err, 'could not open that preview');
@@ -3414,7 +3421,7 @@ app.post('/api/learn/archive', requireAuth, requireAdmin,
         return res.status(400).json({
           ok: false,
           error: 'That document is no longer in the library. It may have ' +
-                 'been removed from Drive since this page was opened.'
+                 'been removed since this page was opened.'
         });
       }
 
@@ -3436,14 +3443,69 @@ app.post('/api/learn/archive', requireAuth, requireAdmin,
 
 
 // ---------------------------------------------------------------------------
+// The file of a document: a piece of it coming in, and the whole going out.
+// ---------------------------------------------------------------------------
+/*
+  Reading is for anybody signed in, as the library is. The page fetches both
+  with its token and frames what comes back: see /api/knowledge/file.
+*/
+app.post('/api/learn/chunk', requireAuth, requireAdmin,
+  async function (req, res) {
+    try {
+      const out = await learnFile.addPiece(req.body, req.user.employeeId);
+      res.status(out.ok ? 200 : 400).json(out);
+    } catch (err) {
+      fail(res, err, 'could not store that file');
+    }
+  });
+
+app.get('/api/learn/file', requireAuth, async function (req, res) {
+  try {
+    const id = String(req.query.id || '');
+    const file = await learnFile.find(id);
+    if (!file) {
+      return res.status(404).json({ ok: false,
+                                    error: 'That document is not here.' });
+    }
+    res.setHeader('Content-Type', learnFile.typeOf(file.name));
+    res.setHeader('Content-Length', String(file.size));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    await learnFile.eachPiece(id, function (bytes) {
+      return new Promise(function (resolve, reject) {
+        if (res.destroyed) return reject(new Error('the reader went away'));
+        res.write(bytes, function (e) { if (e) reject(e); else resolve(); });
+      });
+    });
+    res.end();
+  } catch (err) {
+    // Half of a file must not look like the whole of one.
+    if (res.headersSent) return res.destroy();
+    fail(res, err, 'could not open that document');
+  }
+});
+
+app.get('/api/learn/preview', requireAuth, async function (req, res) {
+  try {
+    const got = await learnFile.pdfOf(String(req.query.id || ''));
+    if (got.none) {
+      return res.status(204).set('X-Preview-Why', String(got.message || '')
+        .replace(/[^\x20-\x7E]/g, ' ').slice(0, 200)).end();
+    }
+    if (!got.ok) return res.status(404).json({ ok: false, error: got.message });
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.type('application/pdf').send(got.bytes);
+  } catch (err) {
+    fail(res, err, 'could not open that document');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
 // POST /api/learn/add - put one document into the library. ADMINS.
 // ---------------------------------------------------------------------------
 /*
-  THE LIBRARY HAS NEVER BEEN TYPED INTO, and db/24-learn-added.sql carries
-  the argument for why this exists anyway: `learn` is a cache of a Drive
-  folder kept current by an hourly Apps Script scan, and that scan is not
-  ported. Until it is, a new SOP cannot reach this system from the screen
-  at all.
+  Its file has been uploaded by now, through /api/learn/chunk, and `file` is
+  the id that answered with.
 
   ADMIN, the same as archiving, because it is the same kind of decision
   about the same library - and a viewer who could add documents could put
@@ -3455,7 +3517,7 @@ app.post('/api/learn/add', requireAuth, requireAdmin,
       const body = req.body || {};
       const done = await learnWrite.add({
         title: body.title,
-        link: body.link,
+        file: body.file,
         type: body.type,
         module: body.module,
         business: body.business
@@ -3486,8 +3548,8 @@ app.post('/api/learn/add', requireAuth, requireAdmin,
 // ---------------------------------------------------------------------------
 /*
   "Complete/update at least 2 documents per month" is counted from this
-  library, and it could only be added to. An SOP corrected in Drive, or put
-  there again as a new file, had no way of saying so before the next import.
+  library, and it could only be added to. `file` is the new file, where there
+  is one, as it is for adding.
 */
 app.post('/api/learn/update', requireAuth, requireAdmin,
   async function (req, res) {
@@ -3495,7 +3557,7 @@ app.post('/api/learn/update', requireAuth, requireAdmin,
       const body = req.body || {};
       const done = await learnWrite.update(body.id, {
         title: body.title,
-        link: body.link,
+        file: body.file,
         type: body.type,
         module: body.module,
         business: body.business
@@ -3517,13 +3579,8 @@ app.post('/api/learn/update', requireAuth, requireAdmin,
 // POST /api/learn/delete - take one out of the library. ADMINS.
 // ---------------------------------------------------------------------------
 /*
-  THE DRIVE FILE IS NOT TOUCHED. This removes the row; the document stays
-  where it is and anybody with the link still has it.
-
-  Which means a document that came from the SCAN comes back on the next
-  import, because the folder still holds it. The screen says so before
-  asking, and learn-write.js's remove() explains why that is told rather
-  than quietly prevented.
+  With its file, when that is here. One that is still in Drive stays there,
+  and comes back with the next import: learn-write.js, remove().
 */
 app.post('/api/learn/delete', requireAuth, requireAdmin,
   async function (req, res) {
@@ -4130,7 +4187,7 @@ app.get('/api/leave/file/:id', requireAuth, async function (req, res) {
     res.setHeader('Content-Security-Policy', "default-src 'none'; " +
       "img-src 'self' data:; style-src 'unsafe-inline'; sandbox");
     res.setHeader('Content-Disposition',
-      'inline; filename="' + String(got.name).replace(/["\\\r\n]/g, '_') + '"');
+      'inline; filename="' + String(got.name).replace(/[^\x20-\x7E]|["\\]/g, '_') + '"');
     res.send(Buffer.from(got.bytes));
   } catch (err) {
     fail(res, err, 'could not open that attachment');

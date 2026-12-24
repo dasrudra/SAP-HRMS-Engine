@@ -2369,6 +2369,8 @@
     module: '',
     biz: '',
     canArchive: false,
+    /* The blob address of the document that is open, when it is held here. */
+    shown: '',
 
     /*
       THE READER'S OWN PICKS, separate from the library's chips above.
@@ -2755,11 +2757,8 @@
     Ported from App.html: learnInFolder, renderLearnTree, renderLearnFiles,
     renderLearnDoc, showLearnLibrary, showLearnReader and learnDocById.
 
-    The three Drive addresses are built here rather than carried in the
-    payload. readLearn in content.js sends each document's Drive id and
-    nothing else, and knowledgeFiles already shows the three forms an id
-    turns into - so there is no reason to widen the API for it, and one
-    fewer thing that can disagree with itself.
+    A document whose file is here is fetched from this server. One that has
+    not been moved yet is shown from Drive, by its id.
   */
   function learnPreviewUrl(id) {
     return 'https://drive.google.com/file/d/' + encodeURIComponent(id) +
@@ -2944,15 +2943,21 @@
     const open = byId('lrnOpen');
 
     LEARN.docId = doc ? doc.id : '';
+    const here = Boolean(doc) && doc.show !== 'drive';
+    if (LEARN.shown) URL.revokeObjectURL(LEARN.shown);
+    LEARN.shown = '';
 
+    // For one that is here, learnPress() answers the press.
     if (down) {
       down.classList.toggle('is-off', !doc);
-      if (doc) down.href = learnDownloadUrl(doc.id);
+      if (doc) down.href = here ? '#' : learnDownloadUrl(doc.id);
       else down.removeAttribute('href');
     }
     if (open) {
-      open.classList.toggle('is-off', !doc);
-      if (doc) open.href = driveUrl(doc.id); else open.removeAttribute('href');
+      const can = doc && doc.show !== 'card';
+      open.classList.toggle('is-off', !can);
+      if (can) open.href = here ? '#' : driveUrl(doc.id);
+      else open.removeAttribute('href');
     }
 
     if (!doc) {
@@ -2985,6 +2990,7 @@
       ].filter(Boolean).join(' · ');
     }
 
+    if (here) { learnShow(doc); return; }
     if (view) {
       /*
         THE /preview FORM, not /view. Drive refuses to be framed from the
@@ -3002,6 +3008,79 @@
         escapeHtml(learnPreviewUrl(doc.id)) + '" ' +
         'allow="autoplay" referrerpolicy="no-referrer"></iframe>';
     }
+  }
+
+
+  /** A document's own bytes, or the PDF it is shown as: a blob address. */
+  async function learnBlob(path, id) {
+    const res = await fetch('/api/learn/' + path + '?id=' +
+                            encodeURIComponent(id),
+      { headers: { Authorization: 'Bearer ' + state.token } });
+    if (res.status === 204) {
+      throw new Error(res.headers.get('X-Preview-Why') || 'no preview');
+    }
+    if (!res.ok) throw new Error('the document could not be opened');
+    return URL.createObjectURL(await res.blob());
+  }
+
+  /**
+   * Shows a document that is held here.
+   *
+   * It is fetched and then framed: a frame cannot say who is signed in. When
+   * there is nothing to frame, the pane says why and has the button to save it.
+   */
+  async function learnShow(doc) {
+    const view = byId('lrnView');
+    const card = function (why) {
+      view.innerHTML = knCardFor({ id: doc.id, name: doc.name, kind: doc.kind,
+                                   sizeText: doc.size }, why)
+        .replace('data-kn-save', 'data-lrn-save'); };
+    if (doc.show === 'card') { card(''); return; }
+
+    view.innerHTML = '<div class="lrn-view-wait">' +
+      '<span class="lrn-view-mark" aria-hidden="true"></span>' +
+      '<strong>Opening the document</strong></div>';
+    let url = '', why = '';
+    try {
+      url = await learnBlob(doc.show === 'pdf' ? 'preview' : 'file', doc.id);
+    } catch (err) {
+      why = err.message;
+    }
+    // Another one was chosen in the meantime.
+    if (LEARN.docId !== doc.id || LEARN.shown) {
+      if (url) URL.revokeObjectURL(url);
+      return;
+    }
+    if (!url) { card(why); return; }
+    LEARN.shown = url;
+    view.innerHTML = '<iframe class="lrn-frame" title="' +
+      escapeHtml(doc.title) + '" src="' + url + '"></iframe>';
+  }
+
+  /** Download and Open full document, for one that is held here. */
+  async function learnPress(e) {
+    const doc = learnDocById(LEARN.docId);
+    if (!doc || doc.show === 'drive') return;
+    e.preventDefault();
+    if (e.currentTarget.id === 'lrnOpen') {
+      if (LEARN.shown) window.open(LEARN.shown, '_blank', 'noopener');
+      return;
+    }
+    let url;
+    try {
+      url = await learnBlob('file', doc.id);
+    } catch (err) {
+      await easDialog.tell({ title: 'It was not downloaded',
+                             body: '<p>' + escapeHtml(err.message) + '</p>' });
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = doc.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
 
 
@@ -3215,14 +3294,15 @@
     };
 
     return '<div class="lrn-form">' +
+      '<label>File' +
+        (d.now ? '<span class="lrn-form-now">' + escapeHtml(d.now) + '</span>'
+               : '') +
+        '<input id="lrnFile" type="file" accept="' +
+          escapeHtml((lib.accept || []).join()) + '"></label>' +
       '<label>Title' +
         '<input name="title" type="text" autocomplete="off" ' +
           'placeholder="SAP S4HANA MM Manual" ' +
           'value="' + escapeHtml(d.title || '') + '"></label>' +
-      '<label>Drive link' +
-        '<input name="link" type="text" autocomplete="off" ' +
-          'placeholder="https://drive.google.com/file/d/.../view" ' +
-          'value="' + escapeHtml(d.link || '') + '"></label>' +
       '<div class="lrn-form-two">' +
         '<label>Type<select name="type">' +
           options(lib.types, d.type, '') + '</select></label>' +
@@ -3231,9 +3311,6 @@
       '</div>' +
       '<label>Business<select name="business">' +
         options(lib.businesses, d.business, 'None') + '</select></label>' +
-      '<p class="lrn-form-note">The file stays in Drive and is not copied ' +
-        'here. Press <b>Share</b> on it first and make sure the team can ' +
-        'open it, or the card will be there and the document will not.</p>' +
     '</div>';
   }
 
@@ -3254,19 +3331,18 @@
   /**
    * Says that a document has been updated.
    *
-   * THE SAME FORM, FILLED IN, because either half can be true. A manual
-   * corrected in place in Drive keeps its address, and pressing the button is
-   * the whole of it; one that was put there again as a new file has a new
-   * link, which goes in the box over the old one.
+   * THE SAME FORM, FILLED IN. A new file takes the place of the one it has,
+   * which moves to Previous Version; without one, what is written here is
+   * what changed.
    */
   function updateDoc(button) {
     const d = learnDocById(button.getAttribute('data-update'));
     if (!d) return Promise.resolve();
-    return saveDoc({ id: d.id, title: d.title, link: driveUrl(d.id),
+    return saveDoc({ id: d.id, title: d.title, now: d.name || d.title,
                      type: d.type, module: d.module, business: d.business },
       '/api/learn/update', {
         title: 'Update this document',
-        subtitle: 'It counts as updated today',
+        subtitle: 'A new file moves the old one to Previous Version',
         confirmLabel: 'Update it',
         refused: 'It was not updated',
         done: 'Updated',
@@ -3288,23 +3364,44 @@
    */
   async function saveDoc(d, path, say) {
     let draft = d;
+    let file = null;        /* what was chosen, which the dialog forgets */
+    let sent = '';          /* and its id, once the server has it */
     for (;;) {
-      const got = await easDialog.form({
+      const asked = easDialog.form({
         title: say.title,
         subtitle: say.subtitle,
-        body: learnFormHtml(draft),
+        body: learnFormHtml(Object.assign({}, draft,
+                                          { now: file ? file.name : d.now })),
         confirmLabel: say.confirmLabel
       });
+      byId('lrnFile').addEventListener('change', function (e) {
+        if (!e.target.files[0]) return;
+        file = e.target.files[0];
+        sent = '';
+        const box = document.querySelector('#modalBody [name="title"]');
+        if (!box.value.trim()) {
+          box.value = file.name.replace(/\.[^.]*$/, '').replace(/_+/g, ' ');
+        }
+      });
+      const got = await asked;
       if (!got) return;
       draft = got;
 
       let answer;
+      const busy = learnBusy(file && !sent ? file.name : '');
       try {
+        if (file && !sent) {
+          sent = (await sendFile('/api/learn/chunk', {}, file, shelf().chunk,
+                                 busy.step)).id;
+        }
         answer = await post(path, {
-          id: d.id, title: got.title, link: got.link, type: got.type,
+          id: d.id, title: got.title, file: sent, type: got.type,
           module: got.module, business: got.business
         });
+        busy.done();
       } catch (err) {
+        busy.done();
+        if (String(err && err.message) === 'signed out') return;
         await easDialog.tell({
           title: say.refused,
           body: '<p>' + escapeHtml(err.message) + '</p>'
@@ -3325,26 +3422,45 @@
   }
 
 
+  /** The bar while a file is on its way. Nothing for a save without one. */
+  function learnBusy(name) {
+    if (!name) return { step: function () {}, done: function () {} };
+    const box = document.createElement('div');
+    box.className = 'modal-backdrop';
+    box.innerHTML = '<div class="modal is-info lrn-sending" role="status">' +
+      '<strong>Uploading ' + escapeHtml(name) + '</strong>' +
+      '<div class="lrn-sending-bar"><span></span></div></div>';
+    document.body.appendChild(box);
+    return {
+      step: function (part) {
+        box.querySelector('.lrn-sending-bar span').style.width =
+          Math.round(part * 100) + '%'; },
+      done: function () { box.remove(); }
+    };
+  }
+
+
   /**
    * Takes a document out of the library.
    *
-   * THE TWO CASES ARE DIFFERENT AND THE DIALOG SAYS WHICH. A document
-   * added from this screen is only a row, so removing it is the end of
-   * it. One that came from the Drive scan is still in the folder, so the
-   * next import puts it straight back - and somebody who deletes the same
-   * document three times and watches it return deserves to have been told
-   * the first time.
+   * THE CASES ARE DIFFERENT AND THE DIALOG SAYS WHICH. A file that is held
+   * here goes with its card, for good. One still in Drive stays there, and
+   * unless it was added from this screen the next import puts it back.
    */
   async function removeDoc(button) {
     const id = button.getAttribute('data-remove');
     const byHand = button.getAttribute('data-hand') === '1';
+    const doc = learnDocById(id);
     const title = (button.parentElement.querySelector('.lrn-card-title') || {})
       .textContent || 'this document';
 
     const yes = await easDialog.confirm({
       title: 'Take this out of the library?',
       subtitle: String(title).trim(),
-      body: '<p>The file in Drive is <b>not</b> deleted. This removes the ' +
+      body: doc && doc.show !== 'drive'
+        ? '<p>Its file is <b>deleted</b> and cannot be brought back. ' +
+          '<b>Archive</b> keeps it readable under Previous Version.</p>'
+        : '<p>The file in Drive is <b>not</b> deleted. This removes the ' +
             'card and nothing else.</p>' +
             (byHand
               ? '<p>It was added from this screen, so removing it is the ' +
@@ -3387,8 +3503,7 @@
         subtitle: String(title).trim(),
         body: '<p>It leaves the library and appears under <b>Previous ' +
               'Version</b>, where anybody can still read it.</p>' +
-              '<p>The file in Drive is not moved, renamed or deleted. You ' +
-              'can put it back from that tab.</p>',
+              '<p>You can put it back from that tab.</p>',
         confirmLabel: 'Yes, archive it',
         tone: 'info'
       });
@@ -3511,6 +3626,12 @@
 
     const back = byId('lrnBack');
     if (back) back.addEventListener('click', showLearnLibrary);
+
+    byId('lrnDownload').addEventListener('click', learnPress);
+    byId('lrnOpen').addEventListener('click', learnPress);
+    byId('lrnView').addEventListener('click', function (e) {
+      if (e.target.closest('[data-lrn-save]')) byId('lrnDownload').click();
+    });
 
     const tree = byId('lrnTree');
     if (tree) {
@@ -9200,54 +9321,44 @@
   }
 
 
-  function knReadFile(file) {
-    return new Promise(function (resolve, reject) {
-      const reader = new FileReader();
-      reader.onload = function () { resolve(new Uint8Array(reader.result)); };
-      reader.onerror = function () { reject(new Error('Could not read ' + file.name)); };
-      reader.readAsArrayBuffer(file);
-    });
-  }
-
-
   /**
-   * One attachment, in pieces, in order.
+   * One file, in pieces, in order, and the answer to the last of them.
    *
-   * Strictly sequential - await inside the loop - and not Promise.all.
-   * Apps Script serialises calls from one session anyway, so firing five
-   * chunks at once buys nothing, and it would mean five four-megabyte
-   * payloads alive in memory at the same moment on a machine that may be
-   * a eight-year-old office desktop.
+   * ONE AT A TIME, and read from the disk one at a time: five pieces at once
+   * would be five of them alive in memory together, on what may be an
+   * eight-year-old office desktop. `extra` is what the server is told with
+   * every piece.
    */
-  async function knUpload(shareId, file, onStep) {
-    const size = KN.data.chunk || (4 * 1024 * 1024);
-    const bytes = await knReadFile(file);
-    const total = Math.max(1, Math.ceil(bytes.length / size));
+  async function sendFile(path, extra, file, size, onStep) {
+    const total = Math.max(1, Math.ceil(file.size / size));
     const uploadId = 'U' + Date.now().toString(36) +
       Math.random().toString(36).slice(2, 7);
 
     let made = null;
     for (let i = 0; i < total; i++) {
-      const slice = bytes.subarray(i * size, Math.min((i + 1) * size, bytes.length));
-      /*
-        One piece at a time, in order, and the server appends each to the
-        row rather than holding the file in memory. The last one comes
-        back with the finished attachment; the ones before it answer
-        partial.
-      */
-      made = await post('/api/knowledge/chunk', {
-        share_id: shareId,
+      let piece;
+      try {
+        piece = await file.slice(i * size, (i + 1) * size).arrayBuffer();
+      } catch (e) {
+        throw new Error('Could not read ' + file.name);
+      }
+      made = await post(path, Object.assign({
         uploadId: uploadId,
         name: file.name,
         mime: file.type || 'application/octet-stream',
-        size: bytes.length,
+        size: file.size,
         index: i,
         total: total,
-        data: knBase64(slice)
-      });
+        data: knBase64(new Uint8Array(piece))
+      }, extra));
       if (onStep) onStep((i + 1) / total);
     }
     return made;
+  }
+
+  function knUpload(shareId, file, onStep) {
+    return sendFile('/api/knowledge/chunk', { share_id: shareId }, file,
+                    KN.data.chunk || (4 * 1024 * 1024), onStep);
   }
 
 

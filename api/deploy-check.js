@@ -603,10 +603,11 @@ async function checkDatabase() {
     in pgAdmin, and that the API cannot write a byte to. The failure
     then arrives as a 500 from somewhere else entirely.
 
-    Asked rather than assumed, of the two stores that take uploads.
+    Asked rather than assumed, of the stores that take uploads.
   */
   const writable = [];
-  for (const t of ['knowledge_file', 'leave_file']) {
+  for (const t of ['knowledge_file', 'leave_file', 'learn_file',
+                   'learn_file_part']) {
     if (have.indexOf(t) === -1) continue;
     const may = await db.query(
       `SELECT has_table_privilege($1, $2, 'INSERT') AS ins,

@@ -19,8 +19,8 @@
  * failure this system has been told it cannot have.
  *
  * So the last section runs a real import over a real hand-added row, twice:
- * once without the document in the scan, where it must survive, and once
- * with it, where the scan must win because the folder is the authority.
+ * once without the document in the scan and once with it. Its file is held
+ * here, so it must come through both exactly as it was.
  *
  * BOTH TIMES WITH THE REAL LIBRARY IN THE SCAN AS WELL, because this runs on
  * the machine that library is on, and what is not in the scan is deleted.
@@ -32,6 +32,8 @@ const db = require('./db');
 const obj = require('./objectives');
 const scan = require('./learn-scan');
 const write = require('./learn-write');
+const files = require('./learn-file');
+const mover = require('./move-learn');
 const { signToken } = require('./auth');
 
 const BASE = process.env.TEST_BASE_URL || 'http://localhost:3000';
@@ -39,11 +41,12 @@ const BASE = process.env.TEST_BASE_URL || 'http://localhost:3000';
 /* 2099 ids, as every other suite uses, so nothing here can collide with a
    real Drive file id. */
 const RUN = String(Math.floor(Math.random() * 90) + 10);
-const HAND = '2099LEARNHAND' + RUN;
+/* a file that is uploaded is LF and the id its upload had */
+const HAND = 'LF2099LEARNHAND' + RUN;
 const SCAN_A = '2099LEARNSCAN' + RUN + 'A';
 const SCAN_B = '2099LEARNSCAN' + RUN + 'B';
 const OLD = '2099LEARNOLDFILE' + RUN;
-const NEW = '2099LEARNNEWFILE' + RUN;
+const NEW = 'LF2099LEARNNEWFILE' + RUN;
 const MINE = [HAND, SCAN_A, SCAN_B, OLD, NEW];
 
 let pass = 0, fail = 0;
@@ -63,12 +66,32 @@ async function call(path, body, token) {
   return { code: r.status, body: await r.json() };
 }
 
+/** Uploads a file the way the page does, and answers what the last piece did. */
+async function upload(id, name, bytes, token, size) {
+  const step = files.CHUNK;
+  const total = Math.max(1, Math.ceil(bytes.length / step));
+  let r = null;
+  for (let i = 0; i < total; i++) {
+    r = await call('/api/learn/chunk', {
+      uploadId: id.slice(2), name: name, size: size || bytes.length,
+      index: i, total: total,
+      data: bytes.subarray(i * step, (i + 1) * step).toString('base64')
+    }, token);
+    if (r.code !== 200) return r;
+  }
+  return r;
+}
+const get = function (path, id, token) {
+  return fetch(BASE + '/api/learn/' + path + '?id=' + encodeURIComponent(id),
+    { headers: token ? { Authorization: 'Bearer ' + token } : {} }); };
+
 /* The months the library was counted in before this ran: an import writes
    them down for every document there is, and the real ones are not ours. */
 let monthsWere = null;
 
 async function sweep() {
   await db.query('DELETE FROM learn WHERE file_id = ANY($1::text[])', [MINE]);
+  await db.query('DELETE FROM learn_file WHERE file_id = ANY($1::text[])', [MINE]);
   await db.query("DELETE FROM obj_log WHERE kind = 'LEARN' AND (ref_id = " +
                  "ANY($1) OR NOT period || ref_id = ANY($2))",
                  [MINE, monthsWere || (await db.query(
@@ -83,7 +106,6 @@ async function main() {
 
   const admin = signToken('20990001', 'ADMIN');
   const viewer = signToken('20990002', 'USER');
-  const link = 'https://drive.google.com/file/d/' + HAND + '/view';
 
   await sweep();
   monthsWere = (await db.query(
@@ -96,37 +118,6 @@ async function main() {
       "date_trunc('milliseconds', l.archived_at)))::text AS row FROM learn l " +
       'WHERE file_id <> ALL($1) ORDER BY file_id', [MINE]); };
   const libraryWas = await libraryNow();
-
-  // =======================================================================
-  console.log('');
-  console.log('  Finding the file id in whatever was pasted');
-  // =======================================================================
-  /*
-    NOBODY TYPES A FILE ID. They copy an address out of the browser or
-    press Share and copy the link, and those are four different shapes
-    carrying the same id. Asking a person to pick it out themselves is
-    asking for a document that will not open, found three weeks later.
-  */
-  const SHAPES = [
-    ['the Share link', 'https://drive.google.com/file/d/' + HAND +
-                       '/view?usp=sharing'],
-    ['the old open?id form', 'https://drive.google.com/open?id=' + HAND],
-    ['a Docs address', 'https://docs.google.com/document/d/' + HAND + '/edit'],
-    ['the download form',
-     'https://drive.google.com/uc?export=download&id=' + HAND],
-    ['a bare id', HAND]
-  ];
-  SHAPES.forEach(function (row) {
-    check('  ' + row[0] + ' gives the id',
-          write.driveIdFrom(row[1]) === HAND, write.driveIdFrom(row[1]));
-  });
-  check('something that is not an address gives nothing',
-        write.driveIdFrom('see the shared folder') === '');
-  check('AND A SHORT STRING IS NOT MISTAKEN FOR AN ID - a Drive id is long, ' +
-        'so "report" is somebody pasting the wrong thing',
-        write.driveIdFrom('report') === '');
-  check('nothing at all is handled',
-        write.driveIdFrom('') === '' && write.driveIdFrom(null) === '');
 
   // =======================================================================
   console.log('');
@@ -145,7 +136,7 @@ async function main() {
   console.log('');
   console.log('  What it refuses, and why');
   // =======================================================================
-  const good = { title: 'Trial SOP ' + RUN + '.pdf', link: link,
+  const good = { title: 'Trial SOP ' + RUN, file: HAND,
                  type: 'SOP', module: 'MM', business: 'RMG' };
 
   check('a document with everything filled in is accepted',
@@ -153,9 +144,6 @@ async function main() {
   check('no title is refused',
         /needs a title/.test(write.problemWith(
           Object.assign({}, good, { title: '  ' }))));
-  check('an address that is not Drive is refused',
-        /not a Drive address/.test(write.problemWith(
-          Object.assign({}, good, { link: 'the shared folder' }))));
   check('A TYPE THE LIBRARY DOES NOT USE IS REFUSED - a document filed ' +
         'under a type no chip matches is one nobody finds again',
         /what sort of document/.test(write.problemWith(
@@ -183,10 +171,49 @@ async function main() {
         'hidden button',
         r.code === 403, String(r.code));
 
+  /* two pieces and a bit, so the order and the joins are looked at */
+  const big = Buffer.alloc(2 * files.CHUNK + 77);
+  for (let i = 0; i < big.length; i += 4) big.writeUInt32LE((i * 2654435761) % 4294967296, Math.min(i, big.length - 4));
+  big.write('%PDF-1.4');
+  const NAME = 'Trial \u2013 SOP ' + RUN + '.pdf';
+  r = await upload(HAND, NAME, big, viewer);
+  check('  nor send a file for one', r.code === 403, String(r.code));
+  r = await call('/api/learn/add', good, admin);
+  check('A DOCUMENT WITHOUT ITS FILE IS NOT ADDED',
+        r.code === 400 && /did not arrive/.test(r.body.error) &&
+        (await call('/api/learn/add', Object.assign({}, good, { file: '' }),
+                    admin)).body.error === 'Choose the file.', r.body.error);
+
+  const bad = [
+    [await upload(HAND, 'page.html', Buffer.from('<b>x</b>'), admin),
+     /takes PDF, Word/],
+    [await upload(HAND, 'a.pdf', big.subarray(0, 9), admin, 101 * 1048576),
+     /bigger than 100 MB/],
+    [await upload(HAND, 'a.pdf', big.subarray(0, 9), admin, 10),
+     /arrived incomplete/],
+    [await call('/api/learn/chunk', { uploadId: HAND.slice(2), name: 'a.pdf',
+       size: 9, index: 1, total: 2, data: 'AAAA' }, admin),
+     /earlier pieces/]];
+  check('a page, one too big, one cut short and one with a piece missing ' +
+        'are refused, and nothing is kept',
+        bad.every(function (b) {
+          return b[0].code === 400 && b[1].test(b[0].body.message); }) &&
+        !(await db.query('SELECT 1 FROM learn_file WHERE file_id = $1',
+                         [HAND])).length,
+        bad.map(function (b) { return b[0].body.message; }).join(' | '));
+
+  r = await upload(HAND, NAME, big, admin);
+  check('THE FILE GOES UP IN PIECES', r.code === 200 && r.body.id === HAND,
+        JSON.stringify(r));
+  check('  and is nobody\'s to read until a document has it',
+        (await get('file', HAND, admin)).status === 404);
+  r = await call('/api/learn/add', good, signToken('20990003', 'ADMIN'));
+  check('  nor for another admin to use', r.code === 400, String(r.code));
+
   r = await call('/api/learn/add', good, admin);
   check('an admin can', r.code === 200 && r.body.ok === true,
         String(r.code) + ' ' + (r.body.error || ''));
-  check('  and it comes back with the id it took from the link',
+  check('  and it comes back with the id of its file',
         r.body.id === HAND, r.body.id);
 
   const row = (await db.query(
@@ -195,7 +222,7 @@ async function main() {
   check('it is stored with what was chosen',
         Boolean(row) && row.type === 'SOP' && row.module === 'MM' &&
         row.business === 'RMG', JSON.stringify(row || {}));
-  check('  the glyph is worked out from the title, not asked for',
+  check('  the glyph is worked out from the file, not asked for',
         row.kind === 'pdf', row.kind);
   check('  it is in the library, not on the archived shelf',
         row.archived === false);
@@ -204,9 +231,21 @@ async function main() {
         String(row.added_by || '') === '20990001', row.added_by);
 
   r = await call('/api/learn/add', good, admin);
-  check('THE SAME FILE TWICE IS REFUSED BY NAME, not by a constraint',
-        r.code === 400 && /already in the library/.test(r.body.error),
-        r.body.error);
+  check('ONE FILE IS NOT TWO DOCUMENTS', r.code === 400, r.body.error);
+
+  r = await get('file', HAND, viewer);
+  check('ANYBODY SIGNED IN READS IT, byte for byte what was sent',
+        r.status === 200 && r.headers.get('content-type') === 'application/pdf' &&
+        r.headers.get('x-content-type-options') === 'nosniff' &&
+        Buffer.from(await r.arrayBuffer()).equals(big), String(r.status));
+  check('  and nobody who is not', (await get('file', HAND)).status === 401 &&
+        (await get('preview', HAND)).status === 401);
+  const card = (await (await fetch(BASE + '/api/learn',
+    { headers: { Authorization: 'Bearer ' + viewer } })).json()).docs
+    .filter(function (d) { return d.id === HAND; })[0];
+  check('  the library says what it is and how to show it',
+        card.name === NAME && card.show === 'file' && card.size === '8 MB',
+        JSON.stringify(card));
 
   // =======================================================================
   console.log('');
@@ -241,25 +280,22 @@ async function main() {
         after.length === 3, String(after.length) + ' of 3');
 
   /*
-    AND THE SCAN WINS WHEN THEY DISAGREE. The usual case is a document
-    added from the screen and ALSO put in the Drive folder: it arrives
-    under the same file id, because it is the same file, and the folder is
-    the authority.
+    A DOCUMENT WHOSE FILE IS HERE IS NOT THE FOLDER'S ANY MORE. One that was
+    moved out of Drive has the id it had there, so the next import brings it
+    again: with the title and the date it had before.
   */
+  const heldWas = JSON.stringify(await db.query(
+    'SELECT * FROM learn WHERE file_id = $1', [HAND]));
   await scan.loadRows(library.concat(scanned, [{
     file_id: HAND, title: 'Trial SOP from the folder ' + RUN, type: 'SOP',
     module: 'PP', business: 'MG', kind: 'pdf', size: '9 MB',
     updated: new Date(), path: 'c'
   }]));
 
-  const won = (await db.query(
-    'SELECT title, module, added_by FROM learn WHERE file_id = $1',
-    [HAND]))[0];
-  check('WHEN THE SCAN HOLDS IT TOO, THE SCAN WINS - the folder is the ' +
-        'authority and this is a way in, not a second source of truth',
-        Boolean(won) && won.module === 'PP' &&
-        String(won.added_by || '') === '',
-        JSON.stringify(won || {}));
+  check('AN IMPORT LEAVES ONE WHOSE FILE IS HERE EXACTLY AS IT IS',
+        JSON.stringify(await db.query(
+          'SELECT * FROM learn WHERE file_id = $1', [HAND])) === heldWas &&
+        (await get('file', HAND, viewer)).status === 200);
 
   // =======================================================================
   console.log('');
@@ -296,29 +332,11 @@ async function main() {
         r.code === 400 && /No document named/.test(r.body.error),
         r.body.error);
 
-  /*
-    ---- AND A HAND-ADDED ONE REPORTS THE OTHER WAY ----
-
-    HAND has to be taken out before it can be put back, and that is not
-    test housekeeping - it is the previous section's result. The scan won
-    the collision, so the row under that id is the SCANNED one now, with
-    added_by cleared. Adding it again on top would be refused as a
-    duplicate, and the first version of this check did exactly that:
-    the add failed quietly, the delete removed the scanned row, and the
-    answer was false.
-  */
-  await call('/api/learn/delete', { id: HAND }, admin);
-  r = await call('/api/learn/add',
-                 Object.assign({}, good,
-                               { title: 'Second trial ' + RUN + '.pdf' }),
-                 admin);
-  check('  (added again by hand, after the scan had taken that id over)',
-        r.code === 200, String(r.code) + ' ' + (r.body.error || ''));
-
   r = await call('/api/learn/delete', { id: HAND }, admin);
-  check('a hand-added document reports that removing it is the end of it',
-        r.code === 200 && r.body.wasAddedByHand === true,
-        JSON.stringify(r.body.wasAddedByHand));
+  check('REMOVED, ITS FILE GOES WITH IT',
+        r.code === 200 && r.body.wasAddedByHand === true &&
+        !(await db.query('SELECT 1 FROM learn_file_part WHERE file_id = $1',
+                         [HAND])).length, JSON.stringify(r.body));
 
   // =======================================================================
   console.log('');
@@ -381,7 +399,7 @@ async function main() {
 
   const refused = [
     [await send({ title: '' }), /needs a title/],
-    [await send({ link: 'the shared folder' }), /not a Drive address/],
+    [await send({ file: 'LFNOSUCHFILE' }), /did not arrive/],
     [await send({ id: 'NOSUCHDOCUMENT' + RUN }), /not in the library any more/]];
   await db.query('UPDATE learn SET archived = true WHERE file_id = $1', [OLD]);
   refused.push([await send({}), /not in the library any more/]);
@@ -391,51 +409,71 @@ async function main() {
           return x[0].code === 400 && x[1].test(x[0].body.error); }),
         refused.map(function (x) { return x[0].body.error; }).join(' | '));
 
-  r = await send({ link: 'https://drive.google.com/file/d/' + SCAN_B + '/view' });
-  check('a file that is another document already is refused by its name',
-        r.code === 400 && /already in the library as "Scan B/.test(r.body.error),
-        r.body.error);
-  r = await send({ link: 'https://drive.google.com/file/d/' + NEW + '/view',
-                   title: 'Trial manual v2 ' + RUN + '.docx', module: 'SD' });
+  const soffice = require('./preview').converterInstalled();
+  const docx = Buffer.from('{\\rtf1 Trial manual, second version.}' + ' '.repeat(2000));
+  await upload(NEW, 'Trial manual v2.rtf', docx, admin);
+  r = await send({ file: NEW, title: 'Trial manual v2 ' + RUN, module: 'SD' });
   doc = await docAt(NEW);
-  check('WITH A NEW FILE IT IS THE SAME DOCUMENT, POINTING AT THAT ONE',
+  check('WITH A NEW FILE IT IS THE SAME DOCUMENT, WITH THAT FILE',
         r.code === 200 && r.body.id === NEW && Boolean(doc) &&
-        !(await docAt(OLD)) && doc.kind === 'doc' && doc.module === 'SD' &&
-        doc.size === '' && doc.added_by === '20990001',
-        r.code + ' ' + JSON.stringify(doc));
+        doc.kind === 'doc' && doc.module === 'SD' && /KB$/.test(doc.size) &&
+        doc.archived === false && doc.today === true &&
+        doc.added_by === '20990001', r.code + ' ' + JSON.stringify(doc));
+  const past = (await db.query('SELECT archived, archived_by, updated, title ' +
+                               'FROM learn WHERE file_id = $1', [OLD]))[0];
+  check('  AND THE ONE IT HAD IS ON PREVIOUS VERSION, as it was',
+        past.archived === true && past.archived_by === '20990001' &&
+        past.updated === null && past.title === 'Trial manual, again ' + RUN,
+        JSON.stringify(past));
   check('  in every month it was counted in, and still once in each',
         await inMonth(thisMonth) === freshWas + 1 &&
         (!closed || await inMonth(closed) === closedWas + 1),
         [await inMonth(closed), await inMonth(thisMonth)].join(' and '));
 
   /*
-    THE FOLDER IS SCANNED AGAIN, and says this one last changed years ago:
-    that is Drive's date for the file, and it knows nothing of the rest.
+    A WORD FILE IS SHOWN AS A PDF, made once. Two people opening it together
+    are both answered, from one conversion.
   */
-  await db.query("UPDATE learn SET added_by = '' WHERE file_id = $1", [NEW]);
-  await scan.loadRows(library.concat(scanned.slice(1), [{
-    file_id: NEW, title: 'Trial manual v2 ' + RUN, type: 'SOP', module: 'SD',
-    business: '', kind: 'doc', size: '4 MB', updated: '2020-01-10', path: 'd'
-  }]));
-  check('AN IMPORT WITH OTHER DATES TAKES NOTHING OUT OF ANY MONTH',
+  const two = await Promise.all([get('preview', NEW, viewer),
+                                 get('preview', NEW, admin)]);
+  const pdfs = await Promise.all(two.map(function (x) {
+    return x.arrayBuffer(); }));
+  const kept = (await db.query('SELECT preview_state FROM learn_file ' +
+                               'WHERE file_id = $1', [NEW]))[0].preview_state;
+  check(soffice ? 'A WORD FILE OPENS AS A PDF'
+                : 'with no LibreOffice it says why, and is asked again later',
+        soffice
+          ? two.every(function (x) { return x.status === 200; }) &&
+            pdfs.every(function (b) {
+              return Buffer.from(b).subarray(0, 5).toString() === '%PDF-'; }) &&
+            kept === 'ready'
+          : two.every(function (x) { return x.status === 204 &&
+              /LibreOffice/.test(x.headers.get('x-preview-why')); }) &&
+            kept === 'off',
+        two.map(function (x) { return x.status; }).join() + ' ' + kept);
+
+  /*
+    THE FOLDER IS SCANNED AGAIN, and still has the one that was replaced: it
+    stays on its shelf, and in no month.
+  */
+  const again = { file_id: OLD, title: 'Trial manual ' + RUN, type: 'SOP',
+    module: 'SD', business: '', kind: 'pdf', size: '4 MB', path: 'd',
+    updated: (closed || '2020-01') + '-20' };
+  await scan.loadRows(library.concat(scanned.slice(1), [again]));
+  const back = await docAt(OLD);
+  check('AN IMPORT DOES NOT BRING BACK ONE THAT WAS REPLACED',
+        back.archived === true && back.today === null &&
+        (await docAt(NEW)).title === 'Trial manual v2 ' + RUN &&
         await inMonth(thisMonth) >= freshWas + 1 &&
         (!closed || await inMonth(closed) === closedWas + 1),
-        [await inMonth(closed), await inMonth(thisMonth)].join(' and '));
-
-  if (closed) {
-    await scan.loadRows(library.concat(scanned.slice(1), [{
-      file_id: NEW, title: 'Trial manual v2 ' + RUN, type: 'SOP', module: 'SD',
-      business: '', kind: 'doc', size: '4 MB', updated: closed + '-20',
-      path: 'd' }]));
-  }
-  check('  nor twice into one where the new file is from that month as well',
-        !closed || await inMonth(closed) === closedWas + 1,
-        String(await inMonth(closed)));
+        JSON.stringify(back) + [await inMonth(closed),
+                                await inMonth(thisMonth)].join(' and '));
+  await call('/api/learn/delete', { id: OLD }, admin);
 
   const withIt = await inMonth(thisMonth);
   await db.query("DELETE FROM obj_log WHERE kind = 'LEARN' AND ref_id = $1 " +
                  'AND period = $2', [NEW, thisMonth]);
-  await send({ id: NEW, link: NEW });
+  await send({ id: NEW });
   await call('/api/learn/delete', { id: NEW }, admin);
   check('REMOVED, IT IS OUT OF THIS MONTH AND NOT OUT OF ONE THAT CLOSED',
         await inMonth(thisMonth) === withIt - 1 &&
@@ -456,9 +494,57 @@ async function main() {
         onArrival + ' then ' + await inMonth(closed));
 
   // =======================================================================
+  console.log('');
+  console.log('  Moving the ones that are in Drive');
+  // =======================================================================
+  /*
+    DRIVE IS A SERVER OF OUR OWN HERE, answering what it answers: a file with
+    its name, and a page - with a 200 on it - for one that is not shared.
+  */
+  const drive = require('http').createServer(function (req, res) {
+    const id = new URL(req.url, 'http://x').searchParams.get('id');
+    if (id === SCAN_B) {
+      res.setHeader('Content-Type', 'text/html');
+      return res.end('<html>Sign in</html>');
+    }
+    res.setHeader('Content-Disposition', 'attachment; filename="x.pdf"; ' +
+                  "filename*=UTF-8''%5BSOP%5D%20Zed%20%E2%80%93%20one.pdf");
+    res.end(big);
+  });
+  await new Promise(function (go) { drive.listen(0, '127.0.0.1', go); });
+  const from = 'http://127.0.0.1:' + drive.address().port + '/download';
+  await db.query(
+    `INSERT INTO learn (file_id, title, type, module, kind, size, updated)
+     VALUES ($1, 'Zed one', 'SOP', 'MM', 'pdf', '9 MB', '2020-01-10'),
+            ($2, 'Zed two', 'SOP', 'MM', 'pdf', '9 MB', '2020-01-10')
+     ON CONFLICT (file_id) DO NOTHING`, [SCAN_A, SCAN_B]);
+  const was = (await db.query('SELECT updated FROM learn WHERE file_id = $1',
+                              [SCAN_A]))[0].updated;
+  const job = { only: [SCAN_A, SCAN_B], from: from, say: function () {} };
+  const one = await mover.moveAll(job);
+  const again2 = await mover.moveAll(job);
+  drive.close();
+  r = await get('file', SCAN_A, viewer);
+  const nowIs = (await db.query(
+    'SELECT l.updated, l.size, f.name FROM learn l JOIN learn_file f ' +
+    'USING (file_id) WHERE file_id = $1', [SCAN_A]))[0];
+  check('A DOCUMENT IN DRIVE IS MOVED HERE, under its own card and date',
+        one.moved === 1 && r.status === 200 &&
+        Buffer.from(await r.arrayBuffer()).equals(big) &&
+        nowIs.name === '[SOP] Zed \u2013 one.pdf' && nowIs.size === '8 MB' &&
+        String(nowIs.updated) === String(was), JSON.stringify([one, nowIs]));
+  check('  A PAGE FROM DRIVE IS NEVER STORED AS ONE, and it says which',
+        one.left.length === 1 && /Anyone with the link/.test(one.left[0].why) &&
+        (await get('file', SCAN_B, viewer)).status === 404,
+        JSON.stringify(one.left));
+  check('  and run again, it only asks for what is missing',
+        again2.moved === 0 && again2.left.length === 1);
+
+  // =======================================================================
   await sweep();
   const left = await db.query(
-    'SELECT file_id FROM learn WHERE file_id = ANY($1::text[])', [MINE]);
+    'SELECT file_id FROM learn WHERE file_id = ANY($1::text[]) UNION ALL ' +
+    'SELECT file_id FROM learn_file WHERE file_id = ANY($1::text[])', [MINE]);
   check('nothing this file invented is left behind', left.length === 0,
         left.map(function (x) { return x.file_id; }).join(', '));
   const libraryIs = await libraryNow();

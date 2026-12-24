@@ -33,6 +33,7 @@
 const crypto = require('crypto');
 const db = require('./db');
 const obj = require('./objectives');
+const learnFile = require('./learn-file');
 const preview = require('./preview');
 
 const TZ = 'Asia/Dhaka';                      // appsscript.json
@@ -1153,9 +1154,10 @@ async function readLearn(options) {
   const archived = Boolean(options && options.archived);
 
   const rows = await db.query(
-    `SELECT file_id, title, type, module, business, kind, size, updated,
-            path, archived, archived_at, archived_by, added_by
-       FROM learn
+    `SELECT l.file_id, title, type, module, business, kind, l.size, updated,
+            path, archived, archived_at, archived_by, added_by, f.name
+       FROM learn l
+       LEFT JOIN learn_file f ON f.file_id = l.file_id AND f.used
       WHERE btrim(title) <> '' AND archived = $1`, [archived]);
 
   // Ninety days, not a calendar quarter. The tile says "this quarter" and
@@ -1181,6 +1183,9 @@ async function readLearn(options) {
       stamp: updated ? updated.getTime() : 0,
       path: String(r.path || '').trim(),
       id: r.file_id,
+      // The file, when it is here. A document without one is still in Drive.
+      name: r.name || '',
+      show: r.name ? learnFile.shownAs(r.name) : 'drive',
       /*
         ONLY ON AN ARCHIVED DOCUMENT, and only when it is known. A library
         card carrying "archived: false" invites a reader to wonder what the
@@ -1211,6 +1216,8 @@ async function readLearn(options) {
     count: docs.length,
     quarter: quarter,
     archived: archived,
+    chunk: learnFile.CHUNK,
+    accept: Object.keys(learnFile.TYPES).map(function (e) { return '.' + e; }),
     // The original answers filled:false for an empty tab, and the page
     // draws "nothing here yet, run a scan" rather than an empty library
     // that looks broken.

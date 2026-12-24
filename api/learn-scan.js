@@ -250,7 +250,7 @@ async function loadRows(rows) {
 
     const kept = {};
     const was = await client.query(
-      'SELECT file_id, archived, archived_at, archived_by FROM learn');
+      'SELECT file_id, archived, archived_at, archived_by, updated FROM learn');
     was.rows.forEach(function (r) { kept[r.file_id] = r; });
     // The dates are about to be replaced, and the months were counted by them.
     await learnWrite.keepMonths(client, null);
@@ -277,6 +277,20 @@ async function loadRows(rows) {
     const byHand = await client.query(
       'SELECT file_id FROM learn WHERE added_by <> \'\'');
     const handIds = byHand.rows.map(function (r) { return r.file_id; });
+
+    /*
+      BUT NOT OVER ONE WHOSE FILE IS HERE. Drive holds a copy of that one and
+      is no longer the authority on it, so it stays exactly as it is.
+    */
+    const held = {};
+    (await client.query('SELECT l.file_id FROM learn l JOIN learn_file f ' +
+                        'ON f.file_id = l.file_id AND f.used')).rows
+      .forEach(function (r) {
+        held[r.file_id] = true;
+        if (handIds.indexOf(r.file_id) === -1) handIds.push(r.file_id);
+      });
+    rows = rows.filter(function (r) { return !held[r.file_id]; });
+
     const incoming = {};
     rows.forEach(function (r) { incoming[r.file_id] = true; });
 
@@ -303,7 +317,9 @@ async function loadRows(rows) {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [row.file_id, row.title, row.type || '', row.module || '',
          row.business || '', row.kind || 'file', row.size || '',
-         row.updated || null, row.path || '',
+         // one that was replaced here has no date: learn-write.js, update()
+         archived && !before.updated ? null : row.updated || null,
+         row.path || '',
          archived, before.archived_at || null, before.archived_by || '']);
       loaded++;
     }
@@ -320,6 +336,7 @@ async function loadRows(rows) {
     */
     const here = {};
     rows.forEach(function (r) { here[r.file_id] = true; });
+    survivors.forEach(function (id) { here[id] = true; });
     const lostArchived = Object.keys(kept).filter(function (id) {
       return kept[id].archived && !here[id];
     });

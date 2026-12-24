@@ -77,7 +77,11 @@ async function sweepPlaces() {
 }
 
 async function sweepDocs() {
-  await db.query("DELETE FROM learn WHERE file_id LIKE 'TEST-PRT-%'");
+  await db.query("DELETE FROM learn_file WHERE file_id LIKE 'LFTEST-PRT-%' " +
+                 "OR name LIKE 'TEST-PRT-%' OR file_id IN (SELECT file_id " +
+                 "FROM learn WHERE title LIKE 'TEST-PRT zed%')");
+  await db.query("DELETE FROM learn WHERE file_id LIKE 'TEST-PRT-%' OR " +
+                 "file_id LIKE 'LFTEST-PRT-%' OR title LIKE 'TEST-PRT zed%'");
 }
 
 /*
@@ -1083,14 +1087,21 @@ async function main() {
     read back. The scanned fixtures beside it must say the opposite, or
     the attribute is just decoration.
   */
-  const HAND_ID = 'TEST-PRT-HANDADDED';
+  const HAND_ID = 'LFTEST-PRT-HANDADDED';
+  await fetch(BASE + '/api/learn/chunk', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json',
+               Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') },
+    body: JSON.stringify({ uploadId: HAND_ID.slice(2), name: 'TEST-PRT-h.pdf',
+                           size: 3, index: 0, total: 1, data: 'WmVk' })
+  });
   await fetch(BASE + '/api/learn/add', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json',
                Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') },
     body: JSON.stringify({
       title: 'TEST-PRT Added By Hand.pdf',
-      link: 'https://drive.google.com/file/d/' + HAND_ID + '/view',
+      file: HAND_ID,
       type: 'SOP', module: 'MM', business: 'RMG'
     })
   });
@@ -1146,10 +1157,8 @@ async function main() {
   /*
     ---- TWO PORTALS BESIDE IT, AND SAYING THAT A DOCUMENT HAS CHANGED ----
 
-    "At least 2 documents per month" is counted from this library, and Drive
-    does not say here that a manual was corrected. So a card has a button for
-    it: the same form as adding one, filled in, and saving it as it stands is
-    all there is to do when the file kept its address.
+    "At least 2 documents per month" is counted from this library. A card has
+    a button for it: the same form as adding one, filled in.
   */
   const portals = await p.evaluate(function () {
     return Array.prototype.slice.call(document.querySelectorAll('.kn-portal'))
@@ -1192,12 +1201,13 @@ async function main() {
   const updForm = await p.evaluate(function () {
     const v = function (n) {
       return document.querySelector('#modalBody [name="' + n + '"]').value; };
-    return [v('title'), v('link'), v('type'), v('module'), v('business'),
+    return [document.querySelector('#modalBody .lrn-form-now').textContent,
+            document.getElementById('lrnFile').value,
+            v('title'), v('type'), v('module'), v('business'),
             document.getElementById('modalConfirm').textContent].join(' | ');
   });
   check('  it opens the form with what is there already',
-        updForm === [OLD_DOC.title, 'https://drive.google.com/file/d/' +
-                     OLD_DOC.file_id + '/view', OLD_DOC.type, OLD_DOC.module,
+        updForm === [OLD_DOC.title, '', OLD_DOC.title, OLD_DOC.type, OLD_DOC.module,
                      OLD_DOC.business, 'Update it'].join(' | '), updForm);
   await p.click('#modalConfirm');
   await p.waitForFunction(function () {
@@ -1223,6 +1233,129 @@ async function main() {
         await p.evaluate(function () {
           return document.querySelectorAll('[data-update]').length; }) === 0);
   await open(p, 'ADMIN');
+  await p.goto(PAGE + '?view=learnings');
+  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForTimeout(400);
+
+  /*
+    ---- A DOCUMENT FROM SOMEBODY'S PC, WITH NO DRIVE ANYWHERE ----
+
+    Added, read, replaced and removed through the screen. The first file is
+    two pieces long, so that the bar has something to show.
+  */
+  const lrnSettled = function () {
+    return p.waitForFunction(function () {
+      return document.querySelector('#lrnView iframe, #lrnView .kn-noshow');
+    }, null, { timeout: 75000 }).then(function () {
+      return p.evaluate(async function () {
+        const f = document.querySelector('#lrnView iframe');
+        if (!f) return document.querySelector('#lrnView').textContent;
+        const b = await (await fetch(f.src)).blob();
+        return b.type + ' ' + b.size + ' ' + (await b.slice(0, 5).text());
+      });
+    }); };
+  const lrnCardOf = function (title) {
+    return p.evaluate(function (t) {
+      const c = Array.prototype.filter.call(
+        document.querySelectorAll('.lrn-cardwrap'), function (w) {
+          return w.querySelector('.lrn-card-title').textContent === t; });
+      return c.length === 1 ? c[0].querySelector('.lrn-card').dataset.id
+                            : String(c.length);
+    }, title); };
+  const lrnSaid = function (word) {
+    return p.waitForFunction(function (w) {
+      return document.getElementById('modalTitle').textContent === w;
+    }, word, { timeout: 20000 }).then(function () { return true; })
+      .catch(function () { return false; }); };
+  const pdfBytes = Buffer.concat([Buffer.from('%PDF-1.4\n'),
+                                  Buffer.alloc(5 * 1024 * 1024, 32)]);
+
+  await p.click('#lrnAdd');
+  const lrnNoDrive = await p.evaluate(function () {
+    const f = document.getElementById('modalBody');
+    return !/drive/i.test(f.innerHTML) && !f.querySelector('[name="link"]') &&
+      /\.pdf,.*\.docx,/.test(document.getElementById('lrnFile').accept); });
+  check('NEW DOCUMENT ASKS FOR A FILE AND NOT FOR A DRIVE LINK', lrnNoDrive);
+  await p.fill('#modalBody [name="title"]', 'TEST-PRT zed manual');
+  await p.click('#modalConfirm');
+  check('  without one it says so', await lrnSaid('It was not added') &&
+        /Choose the file/.test(await p.textContent('#modalBody')));
+  await p.click('#modalConfirm');
+  await p.waitForSelector('#lrnFile');
+  const lrnKept = await p.inputValue('#modalBody [name="title"]');
+  await p.fill('#modalBody [name="title"]', '');
+  await p.setInputFiles('#lrnFile', { name: 'TEST-PRT_zed_manual.pdf',
+    mimeType: 'application/pdf', buffer: pdfBytes });
+  check('  what was typed is still there, and an empty title is the name of ' +
+        'the file', lrnKept === 'TEST-PRT zed manual' &&
+        await p.inputValue('#modalBody [name="title"]') ===
+          'TEST-PRT zed manual', lrnKept);
+  await p.selectOption('#modalBody [name="module"]', 'MM');
+  let lrnBar = '';
+  await p.route('**/api/learn/chunk', async function (route) {
+    lrnBar = await p.textContent('.lrn-sending').catch(function () { return ''; });
+    await route.continue();
+  });
+  await p.click('#modalConfirm');
+  check('A FILE FROM THE PC GOES INTO THE LIBRARY', await lrnSaid('Added'),
+        await p.textContent('#modalBody'));
+  check('  with a bar while it is on its way, that goes',
+        /Uploading TEST-PRT_zed_manual\.pdf/.test(lrnBar) &&
+        !(await p.$('.lrn-sending')), lrnBar);
+  await p.click('#modalConfirm');
+  await p.unroute('**/api/learn/chunk');
+
+  const zedId = await lrnCardOf('TEST-PRT zed manual');
+  await p.click('.lrn-card[data-id="' + zedId + '"]');
+  let lrnShows = await lrnSettled();
+  check('AND OPENS THERE, FROM THIS SERVER',
+        lrnShows === 'application/pdf ' + pdfBytes.length + ' %PDF-', lrnShows);
+  const lrnSaved = await Promise.all([p.waitForEvent('download'),
+                                   p.click('#lrnDownload')]);
+  check('  Download saves the file under its own name',
+        lrnSaved[0].suggestedFilename() === 'TEST-PRT_zed_manual.pdf' &&
+        require('fs').statSync(await lrnSaved[0].path()).size === pdfBytes.length,
+        lrnSaved[0].suggestedFilename());
+  await p.click('#lrnBack');
+
+  await p.click('[data-update="' + zedId + '"]');
+  await p.setInputFiles('#lrnFile', { name: 'TEST-PRT-zed v2.rtf',
+    mimeType: 'text/html', buffer: Buffer.from('{\\rtf1 Zed, again.}') });
+  await p.click('#modalConfirm');
+  check('A NEW FILE IS PUT ON THE SAME CARD', await lrnSaid('Updated'));
+  await p.click('#modalConfirm');
+  const zedNew = await lrnCardOf('TEST-PRT zed manual');
+  await p.click('.lrn-card[data-id="' + zedNew + '"]');
+  lrnShows = await lrnSettled();
+  check('  A WORD FILE OPENS AS PAGES, or says why this server cannot',
+        zedNew !== zedId && zedNew !== '0' &&
+        (require('./preview').converterInstalled()
+          ? /^application\/pdf \d+ %PDF-$/ : /Download it|%PDF-/).test(lrnShows),
+        lrnShows);
+  await p.click('#lrnBack');
+  await p.click('.lrn-shelf[data-shelf="archived"]');
+  await p.waitForTimeout(300);
+  const lrnPast = await lrnCardOf('TEST-PRT zed manual');
+  await p.click('.lrn-card[data-id="' + zedId + '"]');
+  lrnShows = await lrnSettled();
+  check('  AND THE OLD ONE IS READ UNDER PREVIOUS VERSION',
+        lrnPast === zedId && /^application\/pdf \d+ %PDF-$/.test(lrnShows),
+        lrnPast + ' ' + lrnShows);
+  await p.click('#lrnBack');
+  await p.click('.lrn-shelf[data-shelf="library"]');
+  await p.waitForTimeout(300);
+  await p.click('[data-remove="' + zedNew + '"]');
+  const lrnWarned = await p.textContent('#modalBody');
+  await p.click('#modalConfirm');
+  await p.waitForTimeout(900);
+  check('REMOVING IT SAYS THAT THE FILE IS DELETED, and it is',
+        /cannot be brought back/.test(lrnWarned) && !/Drive/.test(lrnWarned) &&
+        !(await db.query('SELECT 1 FROM learn_file WHERE file_id = $1',
+                         [zedNew])).length, lrnWarned);
+  await db.query('DELETE FROM learn WHERE file_id = $1', [zedId]);
+  await db.query('DELETE FROM learn_file WHERE file_id = $1', [zedId]);
+  await db.query("DELETE FROM obj_log WHERE kind = 'LEARN' AND ref_id = ANY($1)",
+                 [[zedId, zedNew]]);
   await p.goto(PAGE + '?view=learnings');
   await p.waitForSelector('.lrn-card', { timeout: 20000 });
   await p.waitForTimeout(400);
@@ -1489,10 +1622,10 @@ async function main() {
       focused: document.activeElement && document.activeElement.id
     };
   });
-  check('IT ASKS FIRST, names the document, and says the file is not moved',
+  check('IT ASKS FIRST, names the document, and says it can be put back',
         /Move this to Previous Version\?/.test(ask.title) &&
         /TEST-PRT ITSM Request Management/.test(ask.sub) &&
-        /not moved, renamed or deleted/.test(ask.body),
+        /put it back from that tab/.test(ask.body),
         JSON.stringify([ask.title, ask.sub]));
   check('with Cancel holding the focus',
         ask.focused === 'modalCancel', JSON.stringify(ask.focused));
@@ -1626,8 +1759,7 @@ async function main() {
                  Authorization: 'Bearer ' +
                    (sessionStorage.getItem('easToken') || '') },
       body: JSON.stringify({ title: 'Sneaked in.pdf',
-                             link: 'https://drive.google.com/file/d/' +
-                                   'TEST-PRT-SNEAK/view',
+                             file: 'LFTEST-PRT-SNEAK',
                              type: 'SOP', module: 'MM' })
     });
     return r.status;

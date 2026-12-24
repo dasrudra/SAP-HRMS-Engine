@@ -5105,7 +5105,10 @@ chk('  a changed row is not also counted as unchanged',
     await db.query("DELETE FROM obj_plan WHERE milestone_id LIKE 'AAN-%'");
     await db.query("DELETE FROM upload_run WHERE upload_id = 'TEST-CN-UPLOAD'");
     await db.query('DELETE FROM knowledge WHERE author_id = $1', [CN]);
-    await db.query("DELETE FROM learn WHERE file_id = '2099ZEDCONNECTDOCUMENT'");
+    for (const t of ['learn', 'learn_file']) {
+      await db.query('DELETE FROM ' + t +
+                     " WHERE file_id = 'LF2099ZEDCONNECTDOCUMENT'");
+    }
     await db.query('DELETE FROM team WHERE employee_id = $1', [CN]);
   };
   await wipeCn();
@@ -5237,10 +5240,12 @@ chk('  a changed row is not also counted as unchanged',
       [rcaWas.stamp, rcaIs.stamp].join('  '));
 
   const docWas = await cValue('AAN-3');
-  await cPost('/api/learn/add', { title: 'Zed manual.pdf',
-    link: '2099ZEDCONNECTDOCUMENT', type: 'SOP', module: 'MM' }, 'ADMIN');
+  await cPost('/api/learn/chunk', { uploadId: '2099ZEDCONNECTDOCUMENT',
+    name: 'Zed manual.pdf', size: 3, index: 0, total: 1, data: 'WmVk' }, 'ADMIN');
+  await cPost('/api/learn/add', { title: 'Zed manual',
+    file: 'LF2099ZEDCONNECTDOCUMENT', type: 'SOP', module: 'MM' }, 'ADMIN');
   const docIs = await cValue('AAN-3');
-  await cPost('/api/learn/delete', { id: '2099ZEDCONNECTDOCUMENT' }, 'ADMIN');
+  await cPost('/api/learn/delete', { id: 'LF2099ZEDCONNECTDOCUMENT' }, 'ADMIN');
   const docGone = await cValue('AAN-3');
   chk('AND SO IS A DOCUMENT ADDED TO THE LIBRARY',
       docWas.auto === 'LEARN' && docIs.n === docWas.n + 1 &&
