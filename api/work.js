@@ -7,10 +7,11 @@
  *
  * WHO MAY DO WHAT
  *
- *   anybody signed in    see all of it, add one, post an update
- *   the people on it     also add milestones and mark them
- *   its lead, whoever
- *   added it, an admin   also change it, and remove it
+ *   anybody signed in    all of it but one thing: see, add, change, mark a
+ *                        milestone, post an update
+ *   an admin             also remove: the whole of one, a milestone, an update
+ *
+ * Every change is written down on it with the name of whoever made it.
  */
 
 const db = require('./db');
@@ -26,9 +27,8 @@ const STATUS = { planned: 'Planned', active: 'In progress',
 const no = function (error) { return { ok: false, error: error }; };
 const text = function (v) { return String(v == null ? '' : v).trim(); };
 
-/** Today as 2026-12-24, on this machine's calendar. */
-function today() {
-  const d = new Date();
+/** A day as 2026-12-24, on this machine's calendar. */
+function dayIs(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
          '-' + String(d.getDate()).padStart(2, '0');
 }
@@ -71,11 +71,17 @@ function standing(r, now) {
 const isAdmin = function (user) {
   return rankOf(user.role) >= ROLE_RANK.ADMIN; };
 
-/** What the reader may do with it. */
-function rights(r, people, user) {
-  const edit = isAdmin(user) || r.created_by === user.employeeId ||
-               r.lead_id === user.employeeId;
-  return { edit: edit, work: edit || people.indexOf(user.employeeId) !== -1 };
+const ADMINS = 'Only an admin can remove it.';
+
+/** The day something happened, on this machine's calendar. */
+function dayOf(at) {
+  return dayIs(new Date(at));
+}
+
+/** Whether it was finished, and after the day it was due. */
+function finishedLate(r) {
+  return r.status === 'done' && Boolean(r.due) && Boolean(r.done_at) &&
+         dayOf(r.done_at) > r.due;
 }
 
 
@@ -102,7 +108,7 @@ async function read(user, id) {
                WHERE $1::int IS NULL OR n.item_id = $1
                GROUP BY n.item_id`, [only])
   ]);
-  const now = today();
+  const now = dayIs(new Date());
   return items.map(function (r) {
     const of = function (x) { return x.item_id === r.item_id; };
     const on = people.filter(of).map(function (p) { return p.employee_id; });
@@ -117,7 +123,8 @@ async function read(user, id) {
                  doneAt: s.done_at, by: s.done_by,
                  overdue: !s.done_at && Boolean(s.due) && s.due < now };
       }),
-      can: rights(r, on, user)
+      late: r.kind !== 'event' && finishedLate(r),
+      canRemove: isAdmin(user)
     }, standing(r, now));
   });
 }
@@ -151,7 +158,7 @@ async function one(user, id) {
   item.notes = notes.map(function (n) {
     return {
       id: n.note_id, log: n.is_log, body: n.body, by: n.by_id, at: n.at,
-      mine: !n.is_log && (isAdmin(user) || n.by_id === user.employeeId),
+      canRemove: !n.is_log && isAdmin(user),
       files: held.filter(function (f) { return f.note_id === n.note_id; })
         .map(function (f) {
           return { id: f.file_id, name: f.name, size: learnSize(Number(f.size)),
@@ -197,15 +204,15 @@ async function write(client, id, by, body, log, uploaded) {
   return { ok: true, id: id };
 }
 
-/** It, locked, with what `user` may do; or null. */
-async function hold(client, id, user) {
+/** It, locked; or null. */
+async function hold(client, id) {
   const r = (await client.query(ITEM + ' WHERE item_id = $1 FOR UPDATE',
                                 [Number(id) || 0])).rows[0];
   if (!r) return null;
   const on = (await client.query(
     'SELECT employee_id FROM work_person WHERE item_id = $1',
     [r.item_id])).rows.map(function (p) { return p.employee_id; });
-  return Object.assign(r, { people: on, can: rights(r, on, user) });
+  return Object.assign(r, { people: on });
 }
 
 const GONE = 'That one is not here any more.';
@@ -218,11 +225,8 @@ const list = function (v) { return Array.isArray(v) ? v.slice(0, 200) : []; };
  */
 async function save(f, user) {
   return together(async function (client) {
-    const was = f.id ? await hold(client, f.id, user) : null;
+    const was = f.id ? await hold(client, f.id) : null;
     if (f.id && !was) return no(GONE);
-    if (was && !was.can.edit) {
-      return no('Only its lead, whoever added it or an admin can change it.');
-    }
     const pick = function (key, old) {
       return f[key] === undefined ? old : f[key]; };
     const w = was || {};
@@ -313,7 +317,7 @@ async function post(f, user) {
   if (!body && !uploaded.length) return no('Write the update first.');
   if (body.length > 10000) return no('That is too long to keep.');
   return together(async function (client) {
-    if (!(await hold(client, f.id, user))) return no(GONE);
+    if (!(await hold(client, f.id))) return no(GONE);
     return write(client, Number(f.id), user.employeeId, body, false, uploaded);
   });
 }
@@ -321,12 +325,10 @@ async function post(f, user) {
 
 /** Adds a milestone, marks one done or not done, or removes one. */
 async function step(f, user) {
+  if (f.remove && !isAdmin(user)) return no(ADMINS);
   return together(async function (client) {
-    const it = await hold(client, f.id, user);
+    const it = await hold(client, f.id);
     if (!it) return no(GONE);
-    if (!it.can.work) {
-      return no('Only the people on it can change its milestones.');
-    }
     const by = user.employeeId;
     if (!f.step) {
       const title = text(f.title), due = dateOf(f.due);
@@ -360,21 +362,17 @@ async function step(f, user) {
 
 /** Removes an update, or the whole of it, and the files that were on it. */
 async function remove(f, user) {
+  if (!isAdmin(user)) return no(ADMINS);
   return together(async function (client) {
-    const it = await hold(client, f.id, user);
+    const it = await hold(client, f.id);
     if (!it) return no(GONE);
     const note = f.note === undefined ? null : Number(f.note) || 0;
-    if (note === null && !it.can.edit) {
-      return no('Only its lead, whoever added it or an admin can remove it.');
-    }
     if (note !== null) {
       const n = (await client.query(
-        'SELECT by_id, is_log FROM work_note WHERE note_id = $1 AND item_id = $2',
+        'SELECT is_log FROM work_note WHERE note_id = $1 AND item_id = $2',
         [note, it.item_id])).rows[0];
       if (!n) return no('That update is not here any more.');
-      if (n.is_log || !(isAdmin(user) || n.by_id === user.employeeId)) {
-        return no('Only whoever wrote it or an admin can remove it.');
-      }
+      if (n.is_log) return no('What the system noted stays.');
     }
     // The files first: which they are is written on what is about to go.
     await client.query(
@@ -392,5 +390,21 @@ async function remove(f, user) {
 }
 
 
-module.exports = { KINDS, STATUS, standing, dateOf, board, one, save, post,
+/**
+ * How each one that is to be finished stands, for the SMART objectives:
+ * { kind, at, done, late }, where `at` is when it was entered and `late` is
+ * when it was finished, if that was after the day it was due.
+ */
+async function finished() {
+  return (await db.query(
+    `SELECT kind, status, due::text AS due, created_at, done_at FROM work_item
+      WHERE kind <> 'event'`)).map(function (r) {
+    return { kind: r.kind, at: r.created_at.getTime(),
+             done: r.status === 'done',
+             late: finishedLate(r) ? r.done_at.getTime() : 0 };
+  });
+}
+
+
+module.exports = { finishedLate, finished, KINDS, STATUS, standing, dateOf, board, one, save, post,
                    step, remove };

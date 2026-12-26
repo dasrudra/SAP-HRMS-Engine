@@ -5262,6 +5262,9 @@
       ? 'objectives'
       : 'ticks on the ' + side.base + ' EAS objectives';
     const months = dept.months + ' month' + (dept.months === 1 ? '' : 's');
+    // Those with no project or assignment to finish are not in the figure.
+    const none = OBJ.sheet === 'plan' ? side.base - month.total : 0;
+    const idle = none > 0 ? ' &middot; ' + none + ' with nothing entered' : '';
 
     box.innerHTML =
       objTile({
@@ -5304,7 +5307,7 @@
         */
         foot: month.total
           ? month.ticked + ' of ' + month.total + ' ' + unit + ' &middot; ' +
-            month.onTimeN + ' on time, ' + month.lateN + ' delayed'
+            month.onTimeN + ' on time, ' + month.lateN + ' delayed' + idle
           : 'nothing to record this month, across ' + what
       }) +
       '<div class="tile t-blue obj-ring">' +
@@ -6198,7 +6201,11 @@
     RCA: { name: 'the RCA portal', go: 'View RCAs', to: 'data-obj-view="rca"' },
     KPI: { name: 'the KPI Engine', go: 'View KPI', to: 'data-obj-view="kpi1"' },
     LEARN: { name: 'Learnings', go: 'View library',
-             to: 'data-obj-view="learnings"' }
+             to: 'data-obj-view="learnings"' },
+    PROJECT: { name: 'Projects', go: 'View projects',
+               to: 'data-obj-view="projects" data-obj-work="project"' },
+    ASSIGNMENT: { name: 'Assignments', go: 'View assignments',
+                  to: 'data-obj-view="projects" data-obj-work="assignment"' }
   };
 
 
@@ -7502,6 +7509,8 @@
       const away = e.target.closest('[data-obj-view]');
       if (away) {
         goTo(away.getAttribute('data-obj-view'), OBJ.period);
+        const kind = away.getAttribute('data-obj-work');
+        if (kind) { PW.at = kind; renderWork(); }
         return;
       }
 
@@ -8547,7 +8556,8 @@
     });
   }
   function pwChip(it) {
-    return '<span class="pw-chip is-' + it.state + '">' + pwSays(it) + '</span>' +
+    return '<span class="pw-chip is-' + (it.late ? 'late' : it.state) + '">' +
+      pwSays(it) + (it.late ? ' late' : '') + '</span>' +
       (it.overdue ? '<span class="pw-chip is-overdue">Overdue</span>' : '');
   }
   function pwDone(it) {
@@ -8751,32 +8761,35 @@
     byId('pwSheetKind').textContent = k.name;
     byId('pwSheetIcon').innerHTML = pwSvg(it.kind);
     byId('pwSheetIcon').style.color = k.accent;
-    byId('pwEdit').hidden = byId('pwRemove').hidden = !it.can.edit;
+    byId('pwEdit').hidden = false;
+    byId('pwRemove').hidden = !it.canRemove;
 
     const steps = it.steps.map(function (s) {
       return '<li class="' + (s.doneAt ? 'is-done' : s.overdue ? 'is-late' : '') +
           '"><button type="button" class="pw-tick" data-pw-step="' + s.id +
           '" aria-pressed="' + Boolean(s.doneAt) + '" aria-label="' +
-          escapeHtml(s.title) + '"' + (it.can.work ? '' : ' disabled') + '>' +
+          escapeHtml(s.title) + '">' +
           '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 ' +
           '6-7"/></svg></button><span><b>' + escapeHtml(s.title) + '</b>' +
         '<small>' + escapeHtml([s.due && 'Due ' + pwDate(s.due),
           s.doneAt && 'Done ' + pwWhen(s.doneAt) + ' by ' + pwPerson(s.by).name]
           .filter(Boolean).join(' \u00B7 ')) + '</small></span>' +
-        (it.can.work ? '<button type="button" class="pw-x" data-pw-unstep="' +
+        (it.canRemove ? '<button type="button" class="pw-x" data-pw-unstep="' +
           s.id + '" aria-label="Remove milestone">&times;</button>' : '') +
         '</li>';
     }).join('');
 
     const box = byId('pwFacts');
     box.innerHTML =
-      '<div class="pw-state">' + (it.can.edit && it.kind !== 'event'
-          ? '<select id="pwStatus" aria-label="Status" class="is-' + it.state +
+      '<div class="pw-state">' + (it.kind !== 'event'
+          ? '<select id="pwStatus" aria-label="Status" class="is-' +
+            (it.late ? 'late' : it.state) +
             '">' + Object.keys(PW_STATE).map(function (s) {
               return '<option value="' + s + '"' + (s === it.state
                 ? ' selected' : '') + '>' + PW_STATE[s] + '</option>';
-            }).join('') + '</select>' + (it.overdue
-              ? '<span class="pw-chip is-overdue">Overdue</span>' : '')
+            }).join('') + '</select>' + (it.overdue || it.late
+              ? '<span class="pw-chip is-' + (it.late ? 'late">Finished late'
+                : 'overdue">Overdue') + '</span>' : '')
           : pwChip(it)) + pwBar(it) + '</div>' +
       '<div class="pw-facts">' +
         (it.kind === 'event' ? pwFact('Date', escapeHtml(pwDue(it)))
@@ -8792,14 +8805,13 @@
           return '<span>' + pwFace(id) + '<span>' + escapeHtml(pwPerson(id).name) +
             (id === it.lead ? '<small>Lead</small>' : '') + '</span></span>';
         }).join('') + '</div></div>' : '') +
-      (steps || it.can.work ? '<div class="pw-sec"><h3>Milestones</h3>' +
+      '<div class="pw-sec"><h3>Milestones</h3>' +
         (steps ? '<ul class="pw-steps">' + steps + '</ul>' : '') +
-        (it.can.work ? '<form class="pw-addstep" id="pwStepForm">' +
+        '<form class="pw-addstep" id="pwStepForm">' +
           '<input id="pwStepTitle" maxlength="300" aria-label="New milestone" ' +
             'placeholder="New milestone">' +
           '<input id="pwStepDue" type="date" aria-label="Due date">' +
-          '<button class="pw-btn" type="submit">Add</button></form>' : '') +
-        '</div>' : '');
+          '<button class="pw-btn" type="submit">Add</button></form></div>';
     if (byId('pwStepTitle')) {
       byId('pwStepTitle').value = typed[0];
       byId('pwStepDue').value = typed[1];
@@ -8809,7 +8821,7 @@
       return '<li class="' + (n.log ? 'is-log' : '') + '">' +
         (n.log ? '<i></i>' : pwFace(n.by)) + '<div>' +
         '<div class="pw-by"><b>' + escapeHtml(pwPerson(n.by).name) + '</b> ' +
-          pwWhen(n.at) + (n.mine ? '<button type="button" class="pw-x" ' +
+          pwWhen(n.at) + (n.canRemove ? '<button type="button" class="pw-x" ' +
             'data-pw-unpost="' + n.id + '" aria-label="Remove update">&times;' +
             '</button>' : '') + '</div>' +
         (n.body ? '<p>' + escapeHtml(n.body) + '</p>' : '') +
@@ -8970,7 +8982,7 @@
     const v = it || { title: '', about: '', status: '', starts: '', due: '',
       place: '', departments: '', people: [],
       lead: pwPerson(me).module === undefined ? '' : me };
-    PW.form = { id: it ? it.id : 0, kind: kind };
+    PW.form = { id: it ? it.id : 0, kind: kind, was: it ? v : null };
     PW.files.form = [];
     byId('pwFormTitle').textContent = it ? 'Edit ' + k.one : 'New ' + k.one;
     byId('pwFormKind').textContent = k.name;
@@ -9033,7 +9045,8 @@
 
   async function pwSaveForm() {
     if (PW.busy) return;
-    const form = byId('pwFormBody'), f = Object.assign({ people: [] }, PW.form);
+    const form = byId('pwFormBody'), was = PW.form.was;
+    const f = { id: PW.form.id, kind: PW.form.kind, people: [] };
     form.querySelectorAll('[name]').forEach(function (el) {
       if (el.name !== 'people') f[el.name] = el.value;
       else if (el.checked) f.people.push(el.value);
@@ -9042,6 +9055,14 @@
     // What was typed stays on the screen when it is refused.
     if (!f.title.trim()) { why.textContent = 'Give it a title.'; return; }
     why.textContent = '';
+    // Only what was changed here. Somebody else may have it open as well, and
+    // what they changed in the meantime is not put back.
+    const said = function (x) {
+      return Array.isArray(x) ? x.slice().sort().join() : String(x || ''); };
+    Object.keys(was ? f : {}).forEach(function (key) {
+      if (key !== 'id' && key !== 'kind' && said(f[key]) === said(was[key])) {
+        delete f[key]; }
+    });
     PW.busy = true;
     byId('pwFormGo').disabled = true;
     try {

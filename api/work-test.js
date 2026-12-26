@@ -4,7 +4,7 @@
  *
  *     node work-test.js        with the server running
  *
- * Everything it adds is titled ZZWORK and is taken away again, with the three
+ * Everything it adds is titled ZZWORK and is taken away again, with the four
  * people it makes up.
  */
 require('dotenv').config({ quiet: true });
@@ -14,8 +14,9 @@ const work = require('./work');
 
 const BASE = process.env.TEST_BASE_URL ||
              'http://127.0.0.1:' + (process.env.PORT || 3000);
-const LEAD = '20996001', MATE = '20996002', OTHER = '20996003';
-const ALL = [LEAD, MATE, OTHER];
+const LEAD = '20996001', MATE = '20996002', OTHER = '20996003',
+      BOSS = '20996004';
+const ALL = [LEAD, MATE, OTHER, BOSS];
 
 let passed = 0, failed = 0;
 function check(what, ok, detail) {
@@ -23,10 +24,10 @@ function check(what, ok, detail) {
   else { failed++; console.log('  FAIL  ' + what + '   ' + (detail || '')); }
 }
 
-async function call(who, method, path, body, role) {
+async function call(who, method, path, body) {
   const r = await fetch(BASE + path, { method: method,
     headers: { 'Content-Type': 'application/json',
-               Authorization: 'Bearer ' + signToken(who, role || 'USER') },
+               Authorization: 'Bearer ' + signToken(who, 'USER') },
     body: body === undefined ? undefined : JSON.stringify(body) });
   const kind = r.headers.get('content-type') || '';
   return { status: r.status,
@@ -96,30 +97,36 @@ async function server() {
   check('one on hold is not', work.standing({ kind: 'project',
     status: 'hold', due: '2026-12-01' }, '2026-12-24').overdue === false);
   const ev = { kind: 'event', starts: '2026-12-10', due: '2026-12-12' };
+  const late = function (due, at) { return work.finishedLate({ status: 'done',
+    due: due, done_at: new Date(at) }); };
+  check('finished on the day it was due is in time, and the day after is late',
+        !late('2026-12-24', '2026-12-24T23:59:00') &&
+        late('2026-12-24', '2026-12-25T00:01:00') &&
+        !late(null, '2026-12-25T00:01:00'));
   check('an event goes by its days', ['2026-12-09', '2026-12-10', '2026-12-12',
     '2026-12-13'].map(function (d) { return work.standing(ev, d).state; })
     .join() === 'planned,active,active,done');
 
   const id = it.id;
-  const can = async function (who, role) {
-    return (await call(who, 'GET', '/api/work/item?id=' + id, undefined, role))
-      .body.item.can; };
-  check('its lead may change it', (await can(LEAD)).edit);
-  check('so may whoever added it', (await can(OTHER)).edit);
-  const mate = await can(MATE);
-  check('somebody on it may work on it and not change it',
-        mate.work && !mate.edit);
-
-  check('somebody on it cannot rename it',
-        (await save(MATE, { id: id, title: 'ZZWORK mine' })).status === 400);
-  check('nor remove it', (await drop(MATE, { id: id })).status === 400);
+  const can = async function (who) {
+    return (await call(who, 'GET', '/api/work/item?id=' + id))
+      .body.item.canRemove; };
+  check('an admin may remove, and nobody else, its lead among them',
+        await can(BOSS) && !(await can(LEAD)) && !(await can(OTHER)));
+  check('its lead cannot remove it', (await drop(LEAD, { id: id })).status === 400);
   check('they can add a milestone', (await step(MATE,
     { id: id, title: 'First', due: day(1) })).status === 200);
 
   const solo = (await save(LEAD, { kind: 'departmental',
                                    title: 'ZZWORK solo' })).body.item;
-  check('somebody who is not on it cannot add one', (await step(MATE,
-    { id: solo.id, title: 'x' })).status === 400);
+  const theirs = await save(MATE, { id: solo.id, title: 'ZZWORK solo changed' });
+  check('somebody who is not on it can change it, and their name is on that',
+        theirs.status === 200 && theirs.body.item.title === 'ZZWORK solo changed' &&
+        theirs.body.item.notes[0].by === MATE);
+  const more = await step(MATE, { id: solo.id, title: 'x' });
+  check('and add a milestone to it', more.status === 200);
+  check('and not take the milestone off', (await step(MATE, { id: solo.id,
+    step: more.body.item.steps[0].id, remove: true })).status === 400);
   const s = (await call(MATE, 'GET', '/api/work/item?id=' + id)).body.item.steps[0];
   check('nor mark another project\'s through their own', (await step(LEAD,
     { id: solo.id, step: s.id, done: true })).status === 400);
@@ -134,7 +141,8 @@ async function server() {
   const moved = (await save(LEAD, { id: id, status: 'done' })).body.item;
   check('a new status changes only the status', moved.state === 'done' &&
         moved.title === 'ZZWORK plan' && moved.due === day(-2) &&
-        moved.people.length === 1 && !moved.overdue, JSON.stringify(moved));
+        moved.people.length === 1 && !moved.overdue && moved.late,
+        JSON.stringify(moved));
   check('and is written down, with who did it', moved.notes[0].log &&
         moved.notes[0].by === LEAD &&
         /from In progress to Completed/.test(moved.notes[0].body));
@@ -156,20 +164,22 @@ async function server() {
   const got = await call(MATE, 'GET', '/api/learn/file?id=' + up.id);
   check('and the file opens for a colleague',
         Buffer.from(got.body).toString() === 'ZZWORK file');
-  check('nobody removes another\'s update', (await drop(MATE,
-        { id: id, note: said.notes[0].id })).status === 400);
-  check('nor what the system noted', (await drop(LEAD,
+  check('nobody but an admin removes an update, not even their own',
+        (await drop(OTHER, { id: id, note: said.notes[0].id })).status === 400);
+  const adminDrop = function (f) {
+    return drop(BOSS, f); };
+  check('and not an admin what the system noted', (await adminDrop(
         { id: id, note: moved.notes[0].id })).status === 400);
   const held = function () { return db.query(
     'SELECT 1 FROM learn_file WHERE file_id = $1', [up.id]); };
   check('it is not lost while the update is there', (await held()).length === 1);
-  await drop(OTHER, { id: id, note: said.notes[0].id });
+  await adminDrop({ id: id, note: said.notes[0].id });
   check('removing the update removes its file', (await held()).length === 0);
 
   const up2 = await upload(LEAD, 'b.txt', Buffer.from('b'));
   await say(LEAD, { id: id, files: [up2.id] });
-  check('removing it all is allowed to its lead',
-        (await drop(LEAD, { id: id })).status === 200);
+  check('an admin removes all of it',
+        (await adminDrop({ id: id })).status === 200);
   check('and leaves nothing of it', (await db.query(
     'SELECT (SELECT count(*) FROM work_step WHERE item_id = $1) + ' +
     '(SELECT count(*) FROM work_note WHERE item_id = $1) + ' +
@@ -210,7 +220,7 @@ async function page() {
       return p.$$eval(sel, function (all) {
         return all.map(function (e) { return e.textContent.trim(); }); }); };
 
-    const p = await open(LEAD);
+    const p = await open(BOSS);
     check('three circles', (await texts(p, '.pw-pick .bw-name')).join() ===
           'Project,Event,Assignment');
     await p.hover('[data-pw-go=event]');
@@ -350,9 +360,19 @@ async function page() {
     await q.click('[data-pw-go=project]');
     await q.click('[data-pw-open="' + id + '"]');
     await q.waitForSelector('#pwCompose:not([hidden])');
-    check('somebody on it has no Edit or Remove, and has the milestones',
-          !(await q.isVisible('#pwEdit')) && !(await q.isVisible('#pwRemove')) &&
-          await q.isEnabled('.pw-tick'));
+    check('everybody has Edit and the milestones, and no way to remove any of it',
+          await q.isVisible('#pwEdit') && !(await q.isVisible('#pwRemove')) &&
+          await q.isEnabled('.pw-tick') && !(await q.$('#pwSheet [data-pw-unstep]')) &&
+          !(await q.$('#pwSheet [data-pw-unpost]')));
+    // Two people have the form open, and each changes something else.
+    await q.click('#pwEdit');
+    await save(OTHER, { id: id, about: 'Changed by a colleague' });
+    await q.fill('[name=due]', day(30));
+    await q.click('#pwFormGo');
+    await q.waitForSelector('#pwForm', { state: 'hidden' });
+    const both = (await call(LEAD, 'GET', '/api/work/item?id=' + id)).body.item;
+    check('an edit does not put back what a colleague changed meanwhile',
+          both.about === 'Changed by a colleague' && both.due === day(30));
     check('the phone does not scroll sideways', await q.evaluate(function () {
       return document.documentElement.scrollWidth <= innerWidth &&
         document.querySelector('#pwSheet .lvs-body').scrollWidth <=
@@ -385,12 +405,14 @@ async function page() {
 (async function () {
   try {
     await clean();
-    const names = ['Zz Anika Example', 'Zz Babul Example', 'Zz Champa Example'];
+    const names = ['Zz Anika Example', 'Zz Babul Example', 'Zz Champa Example',
+                   'Zz Dipu Example'];
     for (let i = 0; i < ALL.length; i++) {
       await db.query('INSERT INTO team (employee_id, full_name) VALUES ($1, $2)',
                      [ALL[i], names[i]]);
-      await db.query('INSERT INTO account (employee_id, password_hash, must_change) ' +
-                     "VALUES ($1, 'x', false)", [ALL[i]]);
+      await db.query('INSERT INTO account (employee_id, password_hash, must_change, ' +
+                     "role) VALUES ($1, 'x', false, $2)",
+                     [ALL[i], ALL[i] === BOSS ? 'ADMIN' : 'USER']);
     }
     await server();
     await page();

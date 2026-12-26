@@ -7,8 +7,8 @@
  * how many months one entry covers. That is the table below.
  *
  *   counted   from Unique Roles, the roles of the monthly closing among
- *             them, the RCA portal, the KPI Engine and the Learnings library.
- *             Nobody types these.
+ *             them, the RCA portal, the KPI Engine, the Learnings library, and
+ *             the projects and assignments. Nobody types these.
  *   written   by hand, with a note: once a month, or once in three or six.
  *
  * NOTHING OF IT IS STORED. It is laid over the plan each time the plan is
@@ -31,6 +31,7 @@ const learnWrite = require('./learn-write');
 const objRead = require('./objectives-read');
 const group = require('./objective-group');
 const book = require('./objective-book');
+const work = require('./work');
 
 
 /*
@@ -42,8 +43,8 @@ const book = require('./objective-book');
   smartKey leaves them - lower case, no number in front, plain quotes.
 
     from    where the portal counts it
-    every   how many months one entry covers. These are done or not done, and
-            the note is the whole of the entry.
+    every   how many months one entry covers. One that is written is done or
+            not done, and the note is the whole of the entry.
     say     what it is called now, while the sheet still says it as in `was`
 
   An objective with none of them is recorded every month, as the sheet has it.
@@ -53,10 +54,10 @@ const SMART = [
   { is: /\d rca\b|preventive action/, from: 'RCA' },
   { is: /monthly closing/, from: 'CLOSING' },
   { is: /service performance review/, from: 'KPI' },
-  { is: /project milestone/ },
+  { is: /project milestone/, from: 'PROJECT', every: 3 },
   { is: /knowledge[- ]sharing session/, every: 6 },
   { is: /documents? per month/, from: 'LEARN' },
-  { is: /assignment milestone|team initiative/, every: 1,
+  { is: /assignment milestone|team initiative/, from: 'ASSIGNMENT', every: 3,
     was: /team initiative/,
     say: 'Complete 100% of Assignment milestones on time (If any).' },
   { is: /tvl culture/, every: 3 },
@@ -136,8 +137,9 @@ function lay(m, s) {
   m.settled = true;
   m.per = 'MONTH';
   m.auto = s.from || '';
-  if (s.every) {
-    Object.assign(m, { every: s.every, countType: 'DONE', target: 1 });
+  if (s.every) m.every = s.every;
+  if (!s.from) {
+    Object.assign(m, { countType: 'DONE', target: 1 });
     return;
   }
   const percent = s.from !== 'RCA' && s.from !== 'LEARN';
@@ -242,6 +244,37 @@ function monthsOf(plan, periods) {
 // What the portal counts
 // ---------------------------------------------------------------------------
 
+/**
+ * The projects or the assignments, by the quarter each was ENTERED in:
+ *
+ *   { '2026-12': { all: 3, done: 2, late: 0 } }
+ *
+ * One that is finished in the next quarter is still of the one it was entered
+ * in, and turns that one from red. The quarter that is running is there from
+ * its first day, under its last month like every entry of three. `late` is
+ * when the last one was finished that was finished after it was due.
+ */
+function byQuarter(kinds) {
+  return async function (months, periods) {
+    const all = (await work.finished()).filter(function (w) {
+      return kinds.indexOf(w.kind) !== -1; });
+    const out = {};
+    spans({ every: 3 }, periods).forEach(function (span) {
+      if (months.indexOf(span[0]) === -1) return;
+      const of = all.filter(function (w) {
+        return span.indexOf(obj.objPeriodOf(new Date(w.at))) !== -1; });
+      out[span[span.length - 1]] = {
+        all: of.length,
+        done: of.filter(function (w) { return w.done; }).length,
+        lateN: of.filter(function (w) { return w.late; }).length,
+        late: Math.max.apply(null, [0].concat(of.map(function (w) {
+          return w.late; })))
+      };
+    });
+    return out;
+  };
+}
+
 /*
   Each answers with the months it was asked for: { '2026-11': { value: 2 } }.
   A month left out is one it knows nothing about, which is not the same as
@@ -249,6 +282,9 @@ function monthsOf(plan, periods) {
   that has its own way of deciding it.
 */
 const READ = {
+  PROJECT: byQuarter(['project']),
+  ASSIGNMENT: byQuarter(['departmental', 'cross']),
+
   /** The RCAs written for each month, and when the last one needed was. */
   RCA: async function (months) {
     const all = await content.rcaByMonth();
@@ -306,7 +342,7 @@ async function counts(plan, periods, now) {
   });
   await Promise.all(Object.keys(asked).map(async function (from) {
     try {
-      const got = await READ[from](months);
+      const got = await READ[from](months, periods);
       Object.keys(got).forEach(function (p) { out[p][from] = got[p]; });
     } catch (err) {
       console.error('[objectives] ' + from + ' could not be counted: ' +
@@ -376,6 +412,33 @@ function closing(tasks, log, periods, now) {
 
 
 /**
+ * A quarter of the projects or the assignments.
+ *
+ * RED UNTIL EVERY ONE OF THEM IS FINISHED, while the quarter runs as well as
+ * after it, with how many are as the percentage. Then it is green, or yellow
+ * when any was finished after it was due. A quarter none was entered in asks
+ * nothing of anybody, and is 'none'.
+ */
+function quarter(m, got) {
+  const out = { value: 0, target: 100, fraction: 0, state: 'pending', at: 0,
+                says: '' };
+  if (!got) return out;
+  const word = m.auto === 'PROJECT' ? 'projects' : 'assignments';
+  if (!got.all) {
+    return Object.assign(out, { state: 'none',
+                                says: 'no ' + word + ' entered this quarter' });
+  }
+  out.fraction = got.done / got.all;
+  out.value = Math.floor(1000 * out.fraction) / 10;
+  out.state = got.done < got.all ? 'missed' : got.lateN ? 'late' : 'done';
+  out.at = out.state === 'late' ? got.late : 0;
+  out.says = got.done + ' of ' + got.all + ' finished' +
+             (got.lateN ? ', ' + got.lateN + ' late' : '');
+  return out;
+}
+
+
+/**
  * One month of an objective the portal counts: its figure and its colour.
  *
  * NOTHING IS RED WHILE ITS MONTH IS STILL RUNNING. It has no colour until
@@ -386,6 +449,7 @@ function counted(m, period, now, auto) {
   const current = obj.objPeriodOf(now);
   const target = Number(m.target) || 1;
   const got = (auto || {})[m.auto];
+  if (m.auto === 'PROJECT' || m.auto === 'ASSIGNMENT') return quarter(m, got);
   const roles = m.auto === 'UNIQUE_ROLES';
   // Nothing of the roles has come round yet, on the first of a month.
   if (period > current || !got || (roles && !got.due)) {
@@ -483,6 +547,7 @@ function progress(rows, want, now) {
     r.milestones.forEach(function (m) {
       base++;
       m.months.forEach(function (mo) {
+        if (mo.state === 'none') return;      // there was nothing to finish
         if (mo.from <= want && want <= mo.period) {
           obj.objCountState(month, mo.state);
         }

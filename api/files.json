@@ -1,6 +1,6 @@
 {
- "at": "2026-12-24 05:00:09 UTC",
- "commit": "f905784 Project & Development: projects, events and assignments",
+ "at": "2026-12-26 02:48:37 UTC",
+ "commit": "6b0a630 SMART objectives 5 and 8 follow the projects and the assignments",
  "files": {
   "api/accounts-test.js": "d8cb827e052f3e21",
   "api/accounts.js": "66973f6468035bd2",
@@ -18,7 +18,7 @@
   "api/content.js": "2ab390d0a71611cf",
   "api/db.js": "78c8781bdfb596ac",
   "api/deploy-check.js": "8d1525721221ce1c",
-  "api/deploy-test.js": "18ea3ffb35b0527e",
+  "api/deploy-test.js": "88960fd0de9c5d75",
   "api/equivalence-test.js": "02584934e6018f61",
   "api/firewall.js": "8bc20930c5f6af9c",
   "api/help-ui-test.js": "fb7fbd5594a3bd2a",
@@ -68,12 +68,12 @@
   "api/move-learn.js": "9f72258dbde724fe",
   "api/objective-adopt.js": "8d195755f802c5d0",
   "api/objective-book.js": "d29bb5a60be8d3a3",
-  "api/objective-connect.js": "934cf2f77e24a3d5",
+  "api/objective-connect.js": "c3b1b9b2cd95fc53",
   "api/objective-everyone.js": "3b202d4c41be1b04",
   "api/objective-group.js": "6734187e67fa2932",
   "api/objective-roles.js": "c45e6ce5fdf1d762",
-  "api/objective-test.js": "8eecf59c265cbcf9",
-  "api/objectives-read.js": "4b3c734c71974480",
+  "api/objective-test.js": "7df1945bc94ad085",
+  "api/objectives-read.js": "5291c2e86beb892b",
   "api/objectives-test.js": "3629796beda6478b",
   "api/objectives-write.js": "ea8fa64cfc9f57d8",
   "api/objectives.js": "f338a93a1792cebd",
@@ -82,7 +82,7 @@
   "api/photos-test.js": "d7bcd17dfcf4b132",
   "api/photos.js": "30b84390c66d2ad0",
   "api/portal-content.js": "85cdd8775cb500a8",
-  "api/portal-ui-test.js": "9fab9d148ce23e04",
+  "api/portal-ui-test.js": "d2fcefa29d0a4b78",
   "api/preview.js": "94921393a429feb5",
   "api/public/app.css": "d6f4e3998b3decbf",
   "api/public/compare.html": "de26c4b6a72c2fd4",
@@ -96,8 +96,8 @@
   "api/public/leave.html": "a8ee5f90ba17e1fc",
   "api/public/master.html": "0504f109ad6444dc",
   "api/public/messenger.js": "baafd7774edc2fef",
-  "api/public/portal.css": "b5dda7d389b099b6",
-  "api/public/portal.html": "ba7cd0546d32f883",
+  "api/public/portal.css": "3e90f4b87903d922",
+  "api/public/portal.html": "ec3e1dd050f8e5b0",
   "api/public/report.js": "eb812b068baf6363",
   "api/public/shell.js": "2501ccab5d22494c",
   "api/public/signin.js": "0483c46f7f8631af",
@@ -133,7 +133,7 @@
   "api/vendor.js": "7a2ba3f99143664e",
   "api/widgets-ui-test.js": "492fbcd5832ac710",
   "api/wiring.js": "cbc3a1195e6e9e4b",
-  "api/work-test.js": "71acdd5f830f309d",
-  "api/work.js": "5819ed625d9bdb4d"
+  "api/work-test.js": "6fadd5733f833518",
+  "api/work.js": "2861fd0ff2c09401"
  }
 }

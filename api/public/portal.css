@@ -5778,7 +5778,8 @@
     background: #dbe7ff; color: #1b3c78;
   }
   .pw-chip.is-active, #pwStatus.is-active { background: #1f6fe0; color: #fff; }
-  .pw-chip.is-hold, #pwStatus.is-hold { background: #ffd400; color: #3f2d00; }
+  .pw-chip.is-hold, #pwStatus.is-hold { background: #cfd6e2; color: #2b3648; }
+  .pw-chip.is-late, #pwStatus.is-late { background: #ffd400; color: #3f2d00; }
   .pw-chip.is-done, #pwStatus.is-done { background: #22c55e; color: #06331a; }
   .pw-chip.is-overdue { background: #c9281e; color: #fff; }
   #pwStatus { font-family: inherit; font-size: 13px; padding: 7px 12px;

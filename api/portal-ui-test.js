@@ -4192,6 +4192,8 @@ async function main() {
         .filter(function (t) { return /^All/.test(t); })[0] || ''),
       tile: (document.getElementById('objStats').innerText
         .match(/(\d+) of (\d+) objectives/) || [])[2],
+      idle: (document.getElementById('objStats').innerText
+        .match(/(\d+) with nothing entered/) || [0, 0])[1],
       parts: mine[0] ? all(mine[0], '.obj-ms-list li > span:last-child')
                          .map(text) : [],
       alone: cards.filter(function (c) {
@@ -4214,8 +4216,9 @@ async function main() {
         JSON.stringify([one.buttons, one.bars, one.pips]));
   check('  AND THE BADGE, THE CHIP, THE TILE AND THE CARDS ARE ONE NUMBER',
         one.cards === one.count && one.badge === String(one.count) &&
-        one.chip === 'All' + one.count && one.tile === String(one.count),
-        JSON.stringify([one.cards, one.count, one.badge, one.chip, one.tile]));
+        one.chip === 'All' + one.count &&
+        Number(one.tile) + Number(one.idle) === one.count,
+        JSON.stringify([one.cards, one.count, one.badge, one.chip, one.tile, one.idle]));
 
   /* ---- open, and what there is to do on it ---- */
   const entryNow = function () {
@@ -6587,10 +6590,12 @@ async function main() {
       made(2, counted('RCA', 0.5, 'part', '1 of 2', 'NUMBER')),
       made(3, counted('CLOSING', 0.75, 'part', 'MM 100% \u00b7 FI 50%')),
       made(4, counted('KPI', 1, 'done', '99.80%, the target is 99.50%')),
-      made(5, { countType: 'NUMBER', target: 5, settled: false }),
+      made(5, Object.assign({ every: 3 },
+        counted('PROJECT', 0.5, 'missed', '1 of 2 finished'))),
       made(6, { every: 6 }),
       made(7, counted('LEARN', 1, 'late', '2 of 2', 'NUMBER')),
-      made(8, {}),
+      made(8, Object.assign({ every: 3 }, counted('ASSIGNMENT', 0, 'none',
+        'no assignments entered this quarter'))),
       made(9, { every: 3, fraction: 1,
                 on: { state: 'done', note: { t: 'Zed', at: 1 } } }),
       made(10, { every: 6, on: { state: 'missed' } }),
@@ -6646,10 +6651,15 @@ async function main() {
         goes(7) === 'View library > learnings',
         [goes(1), goes(2), goes(4), goes(7)].join(', '));
   check('  the others are recorded here, or updated once they have been',
-        [5, 6, 8, 10, 13].every(function (n) {
+        [6, 10, 13].every(function (n) {
           return goes(n) === 'Record > opens'; }) &&
         goes(9) === 'Update > opens',
-        [goes(5), goes(6), goes(9)].join(', '));
+        [goes(6), goes(9)].join(', '));
+  check('  THE PROJECTS AND THE ASSIGNMENTS HAVE A MARK A QUARTER AND A WAY THERE',
+        goes(5) === 'View projects > projects' && dn(5).pct === '50%' &&
+        goes(8) === 'View assignments > projects' && dn(5).pips === 2 &&
+        / Projects \u00b7 1 of 2 finished$/.test(dn(5).note),
+        [goes(5), goes(8), dn(5).note].join(', '));
   check('  and each says where its figure is from',
         dn(2).note === 'counted automatically from the RCA portal \u00b7 ' +
                        '1 of 2 this month' &&
@@ -6674,8 +6684,8 @@ async function main() {
   check('ONE RECORDED ONCE IN SIX MONTHS HAS ONE MARK, AND ONCE IN THREE TWO',
         dn(6).pips === 1 && dn(6).under === spanName.long &&
         dn(9).pips === 2 && dn(9).under === spanName.halves &&
-        dn(8).pips === 6 && dn(4).pips === 6,
-        JSON.stringify([dn(6).under, dn(9).under, dn(8).under]));
+        dn(7).pips === 6 && dn(4).pips === 6,
+        JSON.stringify([dn(6).under, dn(9).under, dn(7).under]));
   check('  and says which months it is waiting for',
         dn(6).note === 'Nothing recorded for ' + spanName.all, dn(6).note);
 
@@ -6696,9 +6706,12 @@ async function main() {
       return at;
     });
   };
-  const wentTo = [await thereBy(1), await thereBy(2), await thereBy(7)];
+  const wentTo = [await thereBy(1), await thereBy(2), await thereBy(7),
+    await thereBy(8), await p.evaluate(function () {
+      return window.__portalScreen.PW.at; })];
   check('PRESSING ONE GOES TO THE ROLES, THE RCA PORTAL OR THE LIBRARY',
-        wentTo.join() === 'objective task,rca,learnings', wentTo.join());
+        wentTo.join() ===
+          'objective task,rca,learnings,projects,assignment', wentTo.join());
   const kpiMonth = objSrv.periods[0];
   await p.evaluate(function (m) { window.__portalScreen.OBJ.period = m; },
                    kpiMonth);

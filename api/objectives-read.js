@@ -360,11 +360,14 @@ async function objStamp() {
             (SELECT count(*) || '/' || coalesce(extract(epoch from
                     greatest(max(updated), max(added_at))), 0)
                FROM learn) AS documents,
+            (SELECT md5(string_agg(concat_ws('/', item_id, status, due,
+                                             done_at), ',' ORDER BY item_id))
+               FROM work_item) AS work,
             (SELECT max(uploaded_at) FROM upload_run) AS tickets
        FROM obj_log`)).rows[0];
   const d = new Date();
   return [d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(),
-          r.n, r.at, r.named, r.rcas, r.documents,
+          r.n, r.at, r.named, r.rcas, r.documents, r.work,
           r.tickets ? r.tickets.getTime() : 0].join('|');
 }
 
