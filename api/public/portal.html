@@ -1558,6 +1558,7 @@
   -->
   <div class="obj-dock">
     <div class="obj-toggle" role="tablist" aria-label="Which objective sheet">
+      <i class="obj-lens" id="objLens" aria-hidden="true"></i>
       <button class="obj-tab" type="button" role="tab" id="objTabPlan"
               aria-selected="false" data-sheet="plan">
         <span class="obj-app is-plan">
@@ -1577,7 +1578,8 @@
                stroke-width="1.9" stroke-linecap="round"
                stroke-linejoin="round" aria-hidden="true">
             <rect x="5" y="4.6" width="14" height="16" rx="2.6"/>
-            <path d="M9 4.6a3 2.2 0 0 1 6 0M8.8 13l2.3 2.3 4.2-4.6"/></svg>
+            <path d="M9 4.6a3 2.2 0 0 1 6 0"/>
+            <path class="obj-ck" pathLength="1" d="M8.8 13l2.3 2.3 4.2-4.6"/></svg>
           <u id="objCountTask"></u>
         </span>
         <b>Unique Roles</b>
@@ -1589,7 +1591,7 @@
                stroke-width="1.9" stroke-linecap="round"
                stroke-linejoin="round" aria-hidden="true">
             <circle cx="9" cy="8.6" r="3.4"/><path d="M2.8 19.4a6.2 6.2 0 0 1 12.4 0"/>
-            <path d="M15.6 5.5a3.4 3.4 0 0 1 0 6.2M17.6 14.4a6.2 6.2 0 0 1 3.6 5"/></svg>
+            <path class="obj-pal" d="M15.6 5.5a3.4 3.4 0 0 1 0 6.2M17.6 14.4a6.2 6.2 0 0 1 3.6 5"/></svg>
           <u id="objCountAll"></u>
         </span>
         <b>Everyone</b>
@@ -1600,8 +1602,9 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
                stroke-width="1.9" stroke-linecap="round"
                stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 20V4M4 20h16"/><path d="M8.6 16v-4M12.8 16V8M17 16v-6"
-                  stroke-width="2.6"/></svg>
+            <path d="M4 20V4M4 20h16"/>
+            <g class="obj-bars" stroke-width="2.6"><path d="M8.6 16v-4"/><path
+              d="M12.8 16V8"/><path d="M17 16v-6"/></g></svg>
           <u id="objCountOver"></u>
         </span>
         <b>Overall Unique Roles</b>
@@ -5083,9 +5086,64 @@
       if (count) count.textContent = t[2] ? t[2].rows.length : '';
     });
 
+    objLens();
     renderObjStats(data);
     renderObjHead(data);
     renderObjList(data);
+  }
+
+
+  /*
+    THE GLASS UNDER THE TAB. It rests on the sheet that is open, goes to
+    whichever tab the pointer is on, and comes back when the pointer leaves.
+
+    Its two edges are moved apart: the one in front gets there first and the
+    one behind catches up, so it stretches on the way like something liquid.
+  */
+  let OBJ_LENS = { over: null, left: 0 };
+
+  function objLens() {
+    const lens = byId('objLens');
+    const bar = lens.parentElement;
+    const tab = OBJ_LENS.over || bar.querySelector('.obj-tab.is-on');
+    if (!tab || !tab.offsetWidth) return;
+    const left = tab.offsetLeft;
+    lens.classList.toggle('is-back', left < OBJ_LENS.left);
+    lens.style.left = left + 'px';
+    lens.style.right = (bar.clientWidth - left - tab.offsetWidth) + 'px';
+    lens.dataset.at = tab.dataset.sheet;
+    OBJ_LENS.left = left;
+    // It is put where it starts, and moves from there.
+    if (!lens.classList.contains('is-set')) {
+      lens.getBoundingClientRect();
+      lens.classList.add('is-set');
+    }
+  }
+
+
+  function wireObjDock() {
+    const bar = byId('objLens').parentElement;
+    bar.addEventListener('pointermove', function (e) {
+      if (e.pointerType !== 'mouse') return;
+      bar.style.setProperty('--mx',
+        (e.clientX - bar.getBoundingClientRect().left) + 'px');
+      const tab = e.target.closest('.obj-tab');
+      if (!tab || tab === OBJ_LENS.over) return;
+      OBJ_LENS.over = tab;
+      objLens();
+    });
+    bar.addEventListener('pointerleave', function () {
+      OBJ_LENS.over = null;
+      objLens();
+    });
+    bar.addEventListener('click', function (e) {
+      const tab = e.target.closest('.obj-tab');
+      if (!tab) return;
+      tab.classList.remove('is-tap');
+      tab.getBoundingClientRect();
+      tab.classList.add('is-tap');
+    });
+    new ResizeObserver(objLens).observe(bar);
   }
 
 
@@ -6800,6 +6858,9 @@
                        escapeHtml(note.by || 'somebody')
               : bare ? 'Marked already, without a note'
               : 'Your name and the time are saved with it') + '</span>' +
+          (smart && !smart.auto && (note || bare)
+            ? '<button class="obj-btn is-off" data-obj-note-off>Remove mark' +
+              '</button>' : '') +
           (smart && !note ? ''
             : '<button class="obj-btn" data-obj-note-cancel>Cancel</button>') +
           '<button class="obj-btn is-primary" data-obj-note-keep>' +
@@ -7240,18 +7301,19 @@
    * one are the same thing recorded against different-sized periods, and two
    * code paths for that would be two sets of rules about who may write one.
    */
-  function objSaveNote() {
+  function objSaveNote(remove) {
     const n = OBJ.note;
     if (!n || n.busy) return;
 
-    const text = objNoteBoxText();
+    const text = remove ? '' : objNoteBoxText();
     const sent = { kind: n.kind, ref_id: n.ref, period: n.period,
                    slot: n.slot, note: text };
     // What the box says is what is saved. A nought that was not touched is a
     // figure too: none this month.
     const smart = n.kind === 'PLAN' ? objSmartById(n.ref) : null;
     if (smart) sent.seen = n.seen;
-    if (smart && objTyped(smart)) sent.value = objFigure(smart, n);
+    if (remove) sent.remove = true;
+    else if (smart && objTyped(smart)) sent.value = objFigure(smart, n);
 
     n.busy = true;
     n.draft = text;
@@ -7308,6 +7370,22 @@
         renderObjList(OBJ.data);
         objWarn(n.said);
       });
+  }
+
+
+  /** Takes the mark off the SMART entry that is open, and its note with it. */
+  async function objUnmark() {
+    const n = OBJ.note;
+    const m = n && objSmartById(n.ref);
+    if (!m || n.busy) return;
+    const yes = await easDialog.confirm({
+      title: 'Remove this mark?',
+      subtitle: objEntryName(objMonthOf(m, n.period)),
+      body: objNoteAt(n) ? '<p>Its note goes with it.</p>' : '',
+      confirmLabel: 'Remove mark',
+      tone: 'danger'
+    });
+    if (yes && OBJ.note === n) objSaveNote(true);
   }
 
 
@@ -7563,6 +7641,7 @@
         return;
       }
       if (e.target.closest('[data-obj-note-keep]')) { objSaveNote(); return; }
+      if (e.target.closest('[data-obj-note-off]')) { objUnmark(); return; }
 
       /*
         ONE SQUARE, ONE HANDLER, BOTH SHEETS.
@@ -7639,6 +7718,7 @@
       .addEventListener('click', function () { objShowSheet('all'); });
     document.getElementById('objTabOver')
       .addEventListener('click', function () { objShowSheet('overall'); });
+    wireObjDock();
     wireOverall();
     setInterval(objLiveBeat, OBJ_LIVE_MS);
     document.addEventListener('visibilitychange', objLiveBeat);
@@ -8437,8 +8517,17 @@
 
 
   function objShowSheet(which) {
-    OBJ.sheet = ['task', 'all', 'overall'].indexOf(which) !== -1
-      ? which : 'plan';
+    const order = ['plan', 'task', 'all', 'overall'];
+    const was = order.indexOf(OBJ.sheet);
+    OBJ.sheet = order.indexOf(which) !== -1 ? which : 'plan';
+    const by = order.indexOf(OBJ.sheet) - was;
+    if (by) {
+      // The page comes in from the side its tab is on.
+      const body = document.querySelector('#view-objective .obj-body');
+      body.classList.remove('is-next', 'is-prev');
+      body.getBoundingClientRect();
+      body.classList.add(by > 0 ? 'is-next' : 'is-prev');
+    }
     OBJ.openId = '';
     OBJ.note = null;
     if (OBJ.data) renderObj(OBJ.data);

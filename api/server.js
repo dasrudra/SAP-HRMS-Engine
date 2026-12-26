@@ -2340,9 +2340,13 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       /*
         NOTHING WRITTEN AND NOTHING TO TAKE AWAY. Letting it through would
         clear a month marked before notes were asked for, on somebody who
-        opened it to look and pressed Save.
+        opened it to look and pressed Save. Taking such a mark away has a
+        button of its own, and says so.
       */
-      if (smart && !text && !before) {
+      const bare = Boolean(body.remove === true && had &&
+        (had.value !== null || obj.objMarksRead(had.marks, slots)
+          .charAt(slot) === obj.OBJ_DONE));
+      if (smart && !text && !before && !bare) {
         const err = new Error('Write the note first. The month is saved ' +
                               'with its note.');
         err.said = true;

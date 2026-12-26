@@ -4337,6 +4337,20 @@ async function main() {
         past.boxes === 1 && past.typed === '' && past.saves === 1 &&
         /without a note/.test(past.who) && past.days.split(' ')[0] === 'y',
         JSON.stringify(past));
+  await p.click('[data-obj-note-off]');
+  await p.waitForSelector('#modalConfirm', { state: 'visible' });
+  const askedOff = await p.textContent('#modalConfirm');
+  await Promise.all([/\/api\/objectives\/note/, /\/api\/objectives\?/]
+    .map(function (what) { return p.waitForResponse(function (r) {
+      return what.test(r.url()); }, { timeout: 15000 }); })
+    .concat(p.click('#modalConfirm')));
+  await p.waitForTimeout(400);
+  const bareOff = await entryNow();
+  check('A MARK MADE BEFORE NOTES CAN BE REMOVED, once it is asked about',
+        askedOff === 'Remove mark' && /^n/.test(bareOff.days.split(' ')[0]) &&
+        bareOff.boxes === 1 && !bareOff.bad &&
+        await p.locator('[data-obj-note-off]').count() === 0,
+        JSON.stringify([askedOff, bareOff]));
   await p.fill('[data-obj-nbox]', 'TEST-PRT written up late');
   /*
     The figures behind the page are asked for again after every save. That
@@ -4535,6 +4549,41 @@ async function main() {
       const r = document.querySelector(q).getBoundingClientRect();
       return [Math.round(r.top), Math.round(r.height)]; };
     return { dock: at('.obj-toggle'), sla: at('.sla-btn') }; });
+  /*
+    THE LENS IS UNDER THE TAB THAT IS OPEN, goes to the one the pointer is
+    on, and comes back. And only the one under the pointer is lifted.
+  */
+  const dockNow = async function () {
+    await p.waitForTimeout(800);
+    return p.evaluate(function () {
+      const l = document.getElementById('objLens').getBoundingClientRect();
+      const tabs = [].slice.call(document.querySelectorAll('.obj-tab'));
+      const under = tabs.filter(function (t) {
+        const r = t.getBoundingClientRect();
+        return Math.abs(r.left - l.left) < 1.5 &&
+               Math.abs(r.right - l.right) < 1.5; });
+      return { lens: under.map(function (t) { return t.dataset.sheet; }).join(),
+               open: tabs.filter(function (t) {
+                 return t.classList.contains('is-on'); })[0].dataset.sheet,
+               up: tabs.filter(function (t) {
+                 return getComputedStyle(t.querySelector('.obj-app'))
+                   .transform !== 'none'; })
+                 .map(function (t) { return t.dataset.sheet; }).join() };
+    });
+  };
+  await p.mouse.move(5, 300);
+  const dockRest = await dockNow();
+  await p.hover('#objTabAll');
+  const dockOver = await dockNow();
+  await p.mouse.move(5, 300);
+  const dockBack = await dockNow();
+  check('THE LENS RESTS ON THE OPEN TAB, FOLLOWS THE POINTER AND COMES BACK',
+        dockRest.lens === dockRest.open && dockOver.lens === 'all' &&
+        dockBack.lens === dockBack.open,
+        JSON.stringify([dockRest, dockOver, dockBack]));
+  check('  AND ONLY THE TAB UNDER THE POINTER IS LIFTED',
+        dockRest.up === '' && dockOver.up === 'all' && dockBack.up === '',
+        JSON.stringify([dockRest.up, dockOver.up, dockBack.up]));
   check('THE DOCK IS AS TALL AS THE SLA BUTTON, AND LEVEL WITH IT',
         level.dock.join() === level.sla.join(), JSON.stringify(level));
   check('ONE UPLOAD, BESIDE NEW OBJECTIVE, whichever sheet is open, and ' +

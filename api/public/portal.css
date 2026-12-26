@@ -3863,17 +3863,57 @@
   }
   .obj-app u:empty { display: none; }
 
-  /* The one under the pointer comes up out of the glass, and the two beside
-     it come some of the way with it. */
+  /*
+    THE LENS: a thicker piece of glass that slides along inside the bar, in
+    the colour of the tab it is on. See objLens for how its edges move.
+  */
+  .obj-lens {
+    position: absolute; top: 5px; bottom: 5px; border-radius: 22px;
+    pointer-events: none; --c: #8b7bff;
+    background-color: color-mix(in srgb, var(--c) 20%, rgba(255, 255, 255, .42));
+    background-image:
+      linear-gradient(180deg, rgba(255, 255, 255, .70) 0%,
+        rgba(255, 255, 255, .06) 46%, rgba(255, 255, 255, .34) 100%);
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, .72),
+      inset 0 1.5px 1px #fff,
+      inset 0 -7px 12px -8px var(--c),
+      0 5px 16px -5px var(--c),
+      0 0 20px -3px var(--c);
+  }
+  .obj-lens.is-set {
+    transition: left .58s cubic-bezier(.3, 1.28, .42, 1),
+                right .30s cubic-bezier(.25, 1.35, .5, 1),
+                background-color .3s ease, box-shadow .3s ease;
+  }
+  .obj-lens.is-set.is-back {
+    transition: left .30s cubic-bezier(.25, 1.35, .5, 1),
+                right .58s cubic-bezier(.3, 1.28, .42, 1),
+                background-color .3s ease, box-shadow .3s ease;
+  }
+  .obj-lens[data-at="task"]    { --c: #34d06d; }
+  .obj-lens[data-at="all"]     { --c: #38a8ff; }
+  .obj-lens[data-at="overall"] { --c: #ff9a2e; }
+
+  /* A light in the glass that keeps to the pointer. */
+  .obj-toggle::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    pointer-events: none; opacity: 0; transition: opacity .3s ease;
+    background: radial-gradient(90px 60px at var(--mx, 50%) 50%,
+      rgba(255, 255, 255, .55), rgba(255, 255, 255, 0));
+  }
+  .obj-toggle:hover::after { opacity: 1; }
+
+  /* The one under the pointer comes up out of the glass, and only that one. */
   .obj-tab:hover .obj-app {
     transform: translateY(-5px) scale(1.3);
     box-shadow:
       inset 0 1px 1px rgba(255, 255, 255, .75),
       0 16px 26px -8px var(--app-2), 0 0 26px -2px var(--app-1);
   }
-  .obj-tab:hover + .obj-tab .obj-app,
-  .obj-tab:has(+ .obj-tab:hover) .obj-app {
-    transform: translateY(-2px) scale(1.1);
+  @media (hover: none) {
+    /* A finger leaves its hover behind, so there it is the press alone. */
+    .obj-tab:hover .obj-app { transform: none; }
   }
   .obj-tab:active .obj-app { transform: translateY(-3px) scale(1.08); }
 
@@ -3892,9 +3932,46 @@
   }
   .obj-tab.is-on::after { width: 24px; }
 
+  /* Pressed, it springs. */
+  .obj-tab.is-tap .obj-app { animation: objTap .5s ease; }
+  @keyframes objTap {
+    0%   { scale: 1; }
+    25%  { scale: .8 .74; }
+    55%  { scale: 1.12 1.16; }
+    78%  { scale: .97 .95; }
+    100% { scale: 1; }
+  }
+
+  /* And each picture does what it is a picture of. */
+  .obj-app svg * { transform-box: fill-box; transform-origin: 50% 50%; }
+  .obj-ck { stroke-dasharray: 1; }
+  .obj-tab:hover .is-plan circle:first-child { animation: objRing .8s ease; }
+  .obj-tab:hover .is-plan circle:nth-child(2) { animation: objRing .8s .1s ease; }
+  .obj-tab:hover .obj-ck { animation: objCheck .55s ease; }
+  .obj-tab:hover .obj-pal { animation: objPal .6s cubic-bezier(.3, 1.5, .5, 1); }
+  .obj-app .obj-bars path { transform-origin: 50% 100%; }
+  .obj-tab:hover .obj-bars path {
+    animation: objBar .5s cubic-bezier(.3, 1.5, .5, 1) backwards;
+  }
+  .obj-tab:hover .obj-bars path:nth-child(2) { animation-delay: .08s; }
+  .obj-tab:hover .obj-bars path:nth-child(3) { animation-delay: .16s; }
+  @keyframes objRing { 0%, 100% { transform: none; } 40% { transform: scale(.6); } }
+  @keyframes objCheck { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+  @keyframes objPal { from { transform: translateX(-6px); opacity: 0; } }
+  @keyframes objBar { from { transform: scaleY(0); } }
+
+  /* The page a tab opens comes in from the side that tab is on. */
+  #view-objective { overflow-x: clip; }
+  .obj-body.is-next { animation: objNext .42s cubic-bezier(.2, .8, .3, 1); }
+  .obj-body.is-prev { animation: objPrev .42s cubic-bezier(.2, .8, .3, 1); }
+  @keyframes objNext { from { opacity: 0; translate: 44px 0; } }
+  @keyframes objPrev { from { opacity: 0; translate: -44px 0; } }
+
   @media (prefers-reduced-motion: reduce) {
-    .obj-toggle { animation: none; }
-    .obj-app, .obj-tab::after { transition: none; }
+    .obj-toggle, .obj-body, .obj-tab .obj-app, .obj-app svg * {
+      animation: none !important; }
+    .obj-app, .obj-tab::after, .obj-lens.is-set, .obj-lens.is-set.is-back {
+      transition: none; }
   }
 
   .obj-new {
@@ -4325,6 +4402,8 @@
     box-shadow: 0 1px 3px rgba(67, 56, 202, .35);
   }
   .obj-btn.is-primary:hover { background: #3b32b5; }
+  .obj-btn.is-off { color: #b42318; border-color: #fecdca; }
+  .obj-btn.is-off:hover { background: #fef3f2; }
   .obj-btn.is-wide { width: 100%; }
   .obj-btn[disabled] {
     opacity: .5; cursor: default; transform: none; box-shadow: none;

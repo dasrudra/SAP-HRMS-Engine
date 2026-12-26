@@ -4517,6 +4517,25 @@ chk('  a changed row is not also counted as unchanged',
       pressed.map(function (r) { return r.status; }).join() + ',' +
       bareNote.status + ' ' + bareNote.body.error);
 
+  /* Marked with nothing written, from before a note was needed. */
+  await db.query(
+    "INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, value, " +
+    "  by_name, by_id, at, marked_at) SELECT period, 'PLAN', ref, '', 'Y', 2, " +
+    "  'Zed', '', now(), '{\"0\": 1}' FROM (SELECT $1::text AS period, " +
+    "  $2::text AS ref) x", [keepMonth, KEEPS_ON]);
+  const bareSave = await keepNote({ note: '', seen: 0 }, KEEPS[0]);
+  const stillOn = await keptRow();
+  const offIt = await keepNote({ note: '', seen: 0, remove: true }, KEEPS[0]);
+  const nowOff = await keptRow();
+  const offTwice = await keepNote({ note: '', seen: 0, remove: true }, KEEPS[0]);
+  chk('A MARK WITHOUT A NOTE STAYS ON AN EMPTY SAVE, AND COMES OFF WHEN ASKED',
+      bareSave.status === 400 && stillOn.marks === 'Y' &&
+      offIt.status === 200 && nowOff.marks !== 'Y' && nowOff.value === null &&
+      offTwice.status === 400,
+      JSON.stringify([bareSave.status, offIt, nowOff, offTwice.status]));
+  await db.query("DELETE FROM obj_log WHERE kind = 'PLAN' AND period = $1 " +
+                 'AND ref_id = $2', [keepMonth, KEEPS_ON]);
+
   const didOne = await keepNote({ note: 'Zed looked at it', value: 3, seen: 0 },
                                 KEEPS[0]);
   const rowOne = await keptRow();
