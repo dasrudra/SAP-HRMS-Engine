@@ -1,6 +1,6 @@
 {
- "at": "2026-12-26 04:36:23 UTC",
- "commit": "adb8b90 A glass dock for the Objectives page, and a sign-in pane that turns round",
+ "at": "2026-12-26 05:28:53 UTC",
+ "commit": "4615370 The dock is as slim as the SLA button, in clearer glass",
  "files": {
   "api/accounts-test.js": "d8cb827e052f3e21",
   "api/accounts.js": "66973f6468035bd2",
@@ -82,7 +82,7 @@
   "api/photos-test.js": "d7bcd17dfcf4b132",
   "api/photos.js": "30b84390c66d2ad0",
   "api/portal-content.js": "85cdd8775cb500a8",
-  "api/portal-ui-test.js": "091fda1d89324155",
+  "api/portal-ui-test.js": "89f31e94c9af180c",
   "api/preview.js": "94921393a429feb5",
   "api/public/app.css": "25845cf918ce7d09",
   "api/public/compare.html": "de26c4b6a72c2fd4",
@@ -96,7 +96,7 @@
   "api/public/leave.html": "a8ee5f90ba17e1fc",
   "api/public/master.html": "0504f109ad6444dc",
   "api/public/messenger.js": "baafd7774edc2fef",
-  "api/public/portal.css": "d83e7a1105106a81",
+  "api/public/portal.css": "fdf418f8f8ae1b3b",
   "api/public/portal.html": "a86c6987193a556b",
   "api/public/report.js": "eb812b068baf6363",
   "api/public/shell.js": "2501ccab5d22494c",

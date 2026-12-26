@@ -4530,6 +4530,13 @@ async function main() {
   const onPlan = await bookOn('plan');
   const onAll = await bookOn('all');
   const onOver = await bookOn('overall');
+  const level = await p.evaluate(function () {
+    const at = function (q) {
+      const r = document.querySelector(q).getBoundingClientRect();
+      return [Math.round(r.top), Math.round(r.height)]; };
+    return { dock: at('.obj-toggle'), sla: at('.sla-btn') }; });
+  check('THE DOCK IS AS TALL AS THE SLA BUTTON, AND LEVEL WITH IT',
+        level.dock.join() === level.sla.join(), JSON.stringify(level));
   check('ONE UPLOAD, BESIDE NEW OBJECTIVE, whichever sheet is open, and ' +
         'nothing under it until a workbook is chosen',
         [onTask, onPlan, onAll, onOver].every(function (s) {
