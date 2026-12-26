@@ -3379,7 +3379,7 @@ async function main() {
           if (bg) {
             const w = inkOn(el, bg);
             out.push({ what: (el.textContent || '').trim().slice(0, 14),
-                       on: el.classList.contains('is-on'),
+                       on: Boolean(el.closest('.is-on')),
                        ink: w.ink, paint: w.paint, got: w.got });
           }
           const kid = inner ? el.querySelector(inner) : null;
@@ -3394,7 +3394,7 @@ async function main() {
         return out;
       };
       return { nav: scan('.portal-tab', null),
-               tabs: scan('.obj-tab', 'u'),
+               tabs: scan('.obj-tab b').concat(scan('.obj-app u')),
                chips: scan('.obj-filter', 'i') };
     }, shot);
   };
@@ -3429,6 +3429,15 @@ async function main() {
   await p.waitForTimeout(700);
   paintAtWidths.push(await readPaint());
   await p.setViewportSize(wasView);
+  /* And over the one page that is dark behind the glass. */
+  const sheetWas = await p.evaluate(function () {
+    const was = window.__portalScreen.OBJ.sheet;
+    window.__portalScreen.objShowSheet('overall');
+    return was; });
+  await p.waitForTimeout(700);
+  const overDark = (await readPaint()).tabs;
+  await p.evaluate(function (was) {
+    window.__portalScreen.objShowSheet(was); }, sheetWas);
   await p.waitForTimeout(500);
 
   const inkOnPaint = { nav: [], tabs: [], chips: [] };
@@ -3461,6 +3470,9 @@ async function main() {
   check('  and every label and count on the sheet switch',
         inkOnPaint.tabs.length >= 4 && tabWorst.got >= 4.5,
         said(tabWorst, inkOnPaint.tabs));
+  check('  AND ALL OF IT AGAIN OVER THE DARK PAGE, where the glass is the same',
+        overDark.length >= 8 && worstInk(overDark).got >= 4.5,
+        said(worstInk(overDark), overDark));
   check('  and every filter chip and the figure in it',
         inkOnPaint.chips.length >= 2 && chipWorst.got >= 4.5,
         said(chipWorst, inkOnPaint.chips));
@@ -3515,7 +3527,7 @@ async function main() {
         return Math.round((0.2126 * f(px[i]) + 0.7152 * f(px[i + 1]) +
                            0.0722 * f(px[i + 2])) * 1000) / 1000;
       };
-      return ['.portal-nav', '.obj-toggle'].map(function (sel) {
+      return ['.portal-nav'].map(function (sel) {
         const el = document.querySelector(sel);
         if (!el) return { sel: sel, missing: true };
         const r = el.getBoundingClientRect();
@@ -3537,8 +3549,8 @@ async function main() {
       });
     }, shot);
   })();
-  check('AND BOTH WELLS SINK INTO THE BAND RATHER THAN SITTING ON IT',
-        wellDepth.length === 2 && wellDepth.every(function (w) {
+  check('AND ITS WELL SINKS INTO THE BAND RATHER THAN SITTING ON IT',
+        wellDepth.length === 1 && wellDepth.every(function (w) {
           return !w.missing && w.inside < w.outside;
         }),
         JSON.stringify(wellDepth));
@@ -4507,8 +4519,10 @@ async function main() {
          overall: 'objTabOver' }[sheet] || 'objTabPlan');
     await p.waitForTimeout(700);
     return p.evaluate(function () {
-      const el = document.getElementById('objBook');
-      return { there: !!el, hidden: !el || el.hidden };
+      return { button: document.getElementById('objUp').offsetWidth > 0,
+               list: !document.getElementById('objBook').hidden,
+               ways: document.querySelectorAll('#view-objective ' +
+                 'input[type=file]').length };
     });
   };
 
@@ -4516,11 +4530,10 @@ async function main() {
   const onPlan = await bookOn('plan');
   const onAll = await bookOn('all');
   const onOver = await bookOn('overall');
-  check('the workbook card is on both objective sheets, and not on the ' +
-        'two about people',
-        onTask.there && onTask.hidden === false &&
-        onPlan.hidden === false && onAll.hidden === true &&
-        onOver.hidden === true,
+  check('ONE UPLOAD, BESIDE NEW OBJECTIVE, whichever sheet is open, and ' +
+        'nothing under it until a workbook is chosen',
+        [onTask, onPlan, onAll, onOver].every(function (s) {
+          return s.button && !s.list && s.ways === 1; }),
         JSON.stringify({ uniqueRoles: onTask, smart: onPlan,
                          everyone: onAll, overall: onOver }));
 
@@ -4644,10 +4657,8 @@ async function main() {
     return { shown: !el.hidden,
              says: el.textContent.replace(/\s+/g, ' ').slice(0, 80) };
   });
-  check('THE WORKBOOK CARD IS ON THE SMART TAB TOO', cardOnPlan.shown,
+  check('WHAT IT WOULD CHANGE IS STILL THERE ON THE SMART TAB', cardOnPlan.shown,
         JSON.stringify(cardOnPlan));
-  check('  and says it takes both sheets',
-        /both sheets/i.test(cardOnPlan.says), cardOnPlan.says);
 
   /*
     AND IT READS A SMART SHEET DOWN THE SAME PATH A PERSON USES.
@@ -5265,8 +5276,8 @@ async function main() {
       });
   });
   check('AN ADMIN HAS FOUR TABS, AND THE LAST IS EVERYBODY\'S UNIQUE ROLES',
-        objTabs.length === 4 && /^Everyone \d/.test(objTabs[2].label) &&
-        /^Overall Unique Roles \d/.test(objTabs[3].label) &&
+        objTabs.length === 4 && /^\d+ Everyone$/.test(objTabs[2].label) &&
+        /^\d+ Overall Unique Roles$/.test(objTabs[3].label) &&
         objTabs.every(function (t) { return t.hidden === false; }),
         JSON.stringify(objTabs));
 
@@ -6045,7 +6056,7 @@ async function main() {
     return {
       tabs: [].filter.call(document.querySelectorAll('.obj-tab'),
         function (t) { return t.offsetWidth; }).map(function (t) {
-          return t.textContent.replace(/[\d\s]+$/, '').trim(); }),
+          return t.querySelector('b').textContent; }),
       // One that nobody is named on is on everybody's page. Not these.
       roles: [].filter.call(document.querySelectorAll('#objList .obj-card'),
         function (c) { return /TEST-PRT over/.test(c.textContent); })
@@ -6441,7 +6452,8 @@ async function main() {
              sent: data.everyone.rows.length,
              stats: document.querySelectorAll('#objStats > *').length,
              overall: data.overall,
-             card: document.getElementById('objBook').hidden };
+             card: document.getElementById('objBook').hidden &&
+                   document.getElementById('objUp').offsetWidth === 0 };
   });
   check('AN ORDINARY ACCOUNT OPENS THE EVERYONE TAB, WITH EVERYBODY IN IT',
         asViewer.tabs[0] === true && asViewer.table > 0 &&
@@ -6450,7 +6462,7 @@ async function main() {
   check('  AND NOT THE ONE WITH EVERYBODY\'S ROLES, nor what is behind it',
         asViewer.tabs[1] === false && asViewer.overall === null,
         JSON.stringify(asViewer));
-  check('  nor the workbook card', asViewer.card === true,
+  check('  nor the workbook upload', asViewer.card === true,
         JSON.stringify(asViewer));
   await p.click('#objTabPlan');
 

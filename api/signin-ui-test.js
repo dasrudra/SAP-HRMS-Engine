@@ -392,6 +392,24 @@ async function main() {
         focus: document.activeElement ? document.activeElement.id : null
       };
     });
+    await page.waitForTimeout(700);
+    const turned = await page.evaluate(function () {
+      const mid = function (r) { return r.left + r.width / 2; };
+      const at = function (id) {
+        const n = document.getElementById(id);
+        return { x: n.getBoundingClientRect(), v: getComputedStyle(n).visibility,
+                 o: getComputedStyle(n).opacity }; };
+      const pane = at('signinGlass').x;
+      const lit = document.querySelector('.login-lit').getBoundingClientRect();
+      return { form: at('setupCard'), hello: at('setupHello'),
+               was: at('signinMain').v + at('signinHello').v,
+               right: at('setupCard').x.left >= mid(pane) - 1,
+               lit: Math.abs(mid(pane) - lit.right) < 40 };
+    });
+    check('AND THE PANE TURNS ROUND: the form on the right, the lit panel left',
+          turned.right && turned.lit && turned.form.v === 'visible' &&
+          turned.form.o === '1' && turned.hello.v === 'visible' &&
+          turned.was === 'hiddenhidden', JSON.stringify(turned));
     check('the create-login card opens', setup.shown && setup.signinGone,
           JSON.stringify(setup));
     check('AND THE EMPLOYEE ID THEY ALREADY TYPED COMES WITH THEM',

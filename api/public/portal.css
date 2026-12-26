@@ -3758,64 +3758,138 @@
     flex-wrap: wrap;
   }
 
-  /* ---------------- the two-sheet toggle ---------------- */
+  /* ---------------- the dock ---------------- */
   /*
-    A WELL THAT DARKENS, NOT A FILM THAT LIGHTENS.
+    A PANE OF GLASS OVER THE FOOT OF THE PAGE, the way a phone keeps its own.
 
-    This sat at rgba(255,255,255,.13) over a band that runs from #272465
-    at one end to a lit #6d70f0 at the other. At the dark end that is a
-    fine trough; where the tabs actually sit, under the light radial, it
-    put the unselected labels at 2.46:1 - which is what "washed out"
-    looks like when it is measured.
+    No height of its own: it sits on the top edge of the footer, however tall
+    that is, and the pane rises out of it over the page.
 
-    A dark translucent instead. It takes whatever is behind it DOWN, so
-    the well is the same depth wherever on the gradient it lands: the
-    labels read at 6.3:1 under the lit corner and 13.4:1 at the dark
-    end, rather than ranging from legible to not.
+    What makes it glass and not a pale box is the edge. The rim is brightest
+    where the light is, top left, and comes back at the bottom right, and
+    what is behind comes through blurred with its colours turned up. It is
+    clearest at the top and frosted where the names are, because what is behind
+    is a white page on three of the four and a dark one on the last.
   */
+  .obj-dock { display: none; }
+  .portal[data-page="objective"] .obj-dock {
+    display: block; position: relative; z-index: 3; flex: none; height: 0;
+    pointer-events: none;
+  }
   .obj-toggle {
-    display: inline-flex; padding: 4px; border-radius: 13px;
-    background: rgba(17, 14, 58, .40);
-    border: 1px solid rgba(255, 255, 255, .16);
-    -webkit-backdrop-filter: blur(16px) saturate(150%);
-    backdrop-filter: blur(16px) saturate(150%);
-    box-shadow: inset 0 1px 3px rgba(10, 8, 40, .45),
-                0 1px 0 rgba(255, 255, 255, .10);
+    position: absolute; left: 50%; bottom: 16px; translate: -50% 0;
+    display: flex; gap: 6px; padding: 12px 16px 10px;
+    border-radius: 34px; pointer-events: auto;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0) 30%,
+        rgba(255, 255, 255, .72) 72%),
+      radial-gradient(120% 90% at 12% 0%, rgba(255, 255, 255, .62) 0%,
+        rgba(255, 255, 255, 0) 60%),
+      linear-gradient(100deg, rgba(167, 139, 250, .30) 0%,
+        rgba(147, 197, 253, .26) 48%, rgba(103, 232, 249, .28) 100%);
+    -webkit-backdrop-filter: blur(16px) saturate(200%);
+    backdrop-filter: blur(16px) saturate(200%);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, .95),
+      inset 0 -10px 22px -14px rgba(255, 255, 255, .9),
+      0 1px 2px rgba(30, 27, 75, .16),
+      0 22px 46px -16px rgba(49, 46, 129, .50),
+      0 0 40px -6px rgba(129, 140, 248, .45);
+    animation: objDockIn .55s cubic-bezier(.2, 1.2, .4, 1) both;
   }
+  .obj-toggle::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    padding: 1.4px; pointer-events: none;
+    background: linear-gradient(135deg, #fff 0%, rgba(255, 255, 255, .35) 28%,
+      rgba(129, 140, 248, .45) 62%, #fff 100%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box exclude,
+                  linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box exclude,
+          linear-gradient(#000 0 0);
+  }
+  @keyframes objDockIn {
+    from { opacity: 0; transform: translateY(46px) scale(.94); }
+    to   { opacity: 1; transform: none; }
+  }
+
   .obj-tab {
-    font: inherit; font-size: 13px; font-weight: 580; cursor: pointer;
-    padding: 9px 15px; border-radius: 10px; border: 0; background: none;
-    color: rgba(255, 255, 255, .92);
-    display: flex; align-items: center; gap: 8px; white-space: nowrap;
-    transition: background .15s ease, color .15s ease,
-                box-shadow .15s ease;
+    position: relative; z-index: 1; width: 118px;
+    font: inherit; cursor: pointer; border: 0; background: none;
+    padding: 0 0 8px; color: #1e1b4b;
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
   }
-  .obj-tab:hover { color: #fff; background: rgba(255, 255, 255, .10); }
-  /*
-    AND THE SELECTED ONE IS LIFTED OUT OF IT. A flat white fill in a
-    flat trough is two rectangles; the shade down the pill and the
-    shadow under it are what make it read as the one in front.
-  */
-  .obj-tab.is-on {
-    background: linear-gradient(180deg, #ffffff 0%, #eef0ff 100%);
-    color: #312e81; font-weight: 640;
-    box-shadow: inset 0 1px 0 #fff,
-                0 4px 12px -2px rgba(10, 8, 40, .55);
+  .obj-tab[hidden] { display: none; }
+  .obj-tab b {
+    font-size: 11.6px; font-weight: 600; white-space: nowrap;
+    letter-spacing: -.1px;
   }
-  .obj-tab.is-on:hover { background: linear-gradient(180deg, #fff 0%, #e8ebff 100%); }
-  /*
-    THE COUNT IS A DARK CAPSULE AND NOT A PALE ONE. At .18 white on the
-    well it measured 4.0:1 - an eleven-pixel figure that half the band
-    swallowed. Sunk into the well instead, it reads at 11.7:1 and looks
-    like part of the same recess.
-  */
-  .obj-tab u {
-    text-decoration: none; font-size: 11px; font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    padding: 1px 7px; border-radius: 20px;
-    background: rgba(13, 10, 50, .45); color: #fff;
+  .obj-tab.is-on b { font-weight: 740; }
+  .obj-tab:focus-visible { outline: none; }
+  .obj-tab:focus-visible .obj-app {
+    outline: 2.5px solid #312e81; outline-offset: 3px;
   }
-  .obj-tab.is-on u { background: rgba(49, 46, 129, .13); color: #312e81; }
+
+  /* One of them, as an app is drawn: its own colour, lit from above. */
+  .obj-app {
+    position: relative; width: 58px; height: 58px; border-radius: 17px;
+    display: grid; place-items: center; color: #fff;
+    background: linear-gradient(180deg, var(--app-1), var(--app-2));
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, .65),
+      inset 0 -1px 1px rgba(0, 0, 0, .14),
+      0 7px 15px -6px var(--app-2);
+    transform-origin: 50% 100%;
+    transition: transform .32s cubic-bezier(.3, 1.7, .5, 1),
+                box-shadow .25s ease;
+  }
+  .obj-app svg { width: 35px; height: 35px; }
+  .obj-app.is-plan    { --app-1: #8b7bff; --app-2: #4f39e6; }
+  .obj-app.is-task    { --app-1: #4be37f; --app-2: #12a150; }
+  .obj-app.is-all     { --app-1: #4cc0ff; --app-2: #0b6ff0; }
+  .obj-app.is-overall { --app-1: #ffb54a; --app-2: #ee6a0c; }
+
+  .obj-app u {
+    position: absolute; top: -7px; right: -11px; text-decoration: none;
+    font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+    min-width: 21px; padding: 2px 6px; border-radius: 20px; text-align: center;
+    background: #1e1b4b; color: #fff;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, .85);
+  }
+  .obj-app u:empty { display: none; }
+
+  /* The one under the pointer comes up out of the glass, and the two beside
+     it come some of the way with it. */
+  .obj-tab:hover .obj-app {
+    transform: translateY(-9px) scale(1.24);
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, .75),
+      0 16px 26px -8px var(--app-2), 0 0 26px -2px var(--app-1);
+  }
+  .obj-tab:hover + .obj-tab .obj-app,
+  .obj-tab:has(+ .obj-tab:hover) .obj-app {
+    transform: translateY(-3px) scale(1.09);
+  }
+  .obj-tab:active .obj-app { transform: translateY(-3px) scale(1.08); }
+
+  /* And the one that is open stands lit, with a light under it. */
+  .obj-tab.is-on .obj-app {
+    box-shadow:
+      inset 0 1px 1px rgba(255, 255, 255, .75),
+      0 0 0 2.5px rgba(255, 255, 255, .95),
+      0 9px 20px -5px var(--app-2), 0 0 24px 0 var(--app-1);
+  }
+  .obj-tab::after {
+    content: ''; position: absolute; bottom: 0; left: 50%;
+    width: 0; height: 4px; border-radius: 4px; translate: -50% 0;
+    background: #4338ca; box-shadow: 0 0 9px #818cf8;
+    transition: width .3s cubic-bezier(.3, 1.5, .5, 1);
+  }
+  .obj-tab.is-on::after { width: 24px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .obj-toggle { animation: none; }
+    .obj-app, .obj-tab::after { transition: none; }
+  }
 
   .obj-new {
     font: inherit; font-size: 13px; font-weight: 620; cursor: pointer;
@@ -3825,6 +3899,17 @@
     box-shadow: 0 4px 14px -4px rgba(16, 14, 55, .5);
     transition: transform .14s ease, box-shadow .14s ease;
   }
+  /* The workbook beside it: the same button, in glass. */
+  .obj-new.is-up {
+    background: rgba(255, 255, 255, .16); color: #fff;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .38),
+                inset 0 1px 0 rgba(255, 255, 255, .35);
+  }
+  .obj-new.is-up:hover { background: rgba(255, 255, 255, .26); }
+  .obj-new[hidden] { display: none; }
+  .obj-file-in:focus-visible + .obj-new {
+    outline: 2px solid #fff; outline-offset: 2px;
+  }
   .obj-new:hover {
     transform: translateY(-1px);
     box-shadow: 0 8px 20px -6px rgba(16, 14, 55, .55);
@@ -3832,7 +3917,7 @@
 
   /* ---------------- the body ---------------- */
   .obj-body {
-    max-width: 1180px; margin: 0 auto; padding: 24px 28px 110px;
+    max-width: 1180px; margin: 0 auto; padding: 24px 28px 150px;
   }
 
   /* where a refused press says so */
@@ -4709,10 +4794,16 @@
   @media (max-width: 760px) {
     .obj-band-in, .obj-body { padding-left: 18px; padding-right: 18px; }
     .obj-band-acts { margin-left: 0; width: 100%; }
-    /* Two and two. On one line the last of them is off the phone, where
-       nothing can reach it. */
-    .obj-toggle { display: flex; flex-wrap: wrap; width: 100%; }
-    .obj-tab { flex: 1 1 40%; justify-content: center; padding: 9px 8px; }
+    /* All four across, over the two round buttons in the corners. */
+    .obj-toggle { bottom: 84px; gap: 0; padding: 10px 8px 7px;
+                  border-radius: 28px; width: calc(100% - 20px);
+                  max-width: 420px; }
+    .obj-tab { width: auto; flex: 1 1 0; }
+    .obj-tab b { white-space: normal; line-height: 1.15; font-size: 10.6px;
+                 text-align: center; }
+    .obj-app { width: 46px; height: 46px; border-radius: 14px; }
+    .obj-app svg { width: 28px; height: 28px; }
+    .obj-body { padding-bottom: 220px; }
     .obj-card { grid-template-columns: 1fr; gap: 14px; }
     /* Out of the second column with it, or the rule above keeps that
        column open and the words are left with half of the phone. */
@@ -5054,8 +5145,8 @@
     overflow: hidden;
   }
   .obj-book-head {
-    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
-    padding: 14px 18px;
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 18px;
     background: linear-gradient(180deg, #f8f9fc, #f2f4f7);
     border-bottom: 1px solid var(--ob-line);
   }
@@ -5064,30 +5155,14 @@
     color: var(--ob-ink);
   }
   .obj-book-head span { font-size: 12.2px; color: var(--ob-dim); }
-  .obj-book-body { padding: 16px 18px; }
+  .obj-book-body { padding: 4px 18px 16px; }
 
-  .obj-filebar {
-    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-  }
   /* Hidden, not display:none - a display:none input cannot be focused,
      so the label would not be reachable from the keyboard. */
   .obj-file-in {
     position: absolute; width: 1px; height: 1px;
     opacity: 0; pointer-events: none;
   }
-  .obj-file-btn {
-    display: inline-flex; align-items: center; gap: 7px;
-    padding: 9px 15px; border-radius: 9px; cursor: pointer;
-    font-size: 12.8px; font-weight: 600;
-    color: #fff; background: var(--ob-accent);
-    border: 1px solid var(--ob-accent);
-  }
-  .obj-file-btn:hover { background: var(--ob-band-2); }
-  .obj-file-in:focus-visible + .obj-file-btn {
-    outline: 2px solid var(--ob-band-3); outline-offset: 2px;
-  }
-  .obj-file-nm { font-size: 12.4px; color: var(--ob-dim); }
-
   .obj-book-wait, .obj-book-done, .obj-book-bad, .obj-book-note {
     margin: 14px 0 0; font-size: 12.6px; line-height: 1.55;
   }

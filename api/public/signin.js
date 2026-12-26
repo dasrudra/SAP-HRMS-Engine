@@ -111,18 +111,44 @@
            '</button>';
   }
 
+  /** The drawing at the start of a field: who, a letter, a badge, a lock. */
+  function iconHtml(paths) {
+    return '<svg class="login-ico" viewBox="0 0 24 24" fill="none" ' +
+             'stroke="currentColor" stroke-width="1.7" ' +
+             'stroke-linecap="round" stroke-linejoin="round" ' +
+             'aria-hidden="true">' + paths + '</svg>';
+  }
+  var ICO_WHO = iconHtml('<circle cx="12" cy="8" r="3.8"/>' +
+                         '<path d="M4.8 20a7.2 7.2 0 0 1 14.4 0"/>');
+  var ICO_MAIL = iconHtml('<rect x="3" y="5.5" width="18" height="13" rx="2.2"/>' +
+                          '<path d="M3.6 7l8.4 6 8.4-6"/>');
+  var ICO_ID = iconHtml('<rect x="3" y="5" width="18" height="14" rx="2.2"/>' +
+                        '<circle cx="8.6" cy="11" r="1.9"/>' +
+                        '<path d="M5.6 16a3 3 0 0 1 6 0M14.6 10h3.6M14.6 14h3.6"/>');
+  var ICO_LOCK = iconHtml('<rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/>' +
+                          '<path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>');
+  var ARROW = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" ' +
+                'stroke="currentColor" stroke-width="1.9" ' +
+                'stroke-linecap="round" stroke-linejoin="round" ' +
+                'aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg>';
+
+  /*
+    ONE PANE OF GLASS WITH TWO HALVES, and a slanted lit panel over one.
+
+    What is typed is on the dark half, and whose system it is, with the way
+    to the other card, is on the lit one. Creating a login is the same pane
+    the other way round. The panel crosses the whole of it to get there:
+    its left edge leaves on the left, and its right edge comes in from the
+    right. The words of one go out as it starts and of the other come in as
+    it lands. All of that is in app.css, off `is-up` and `hidden`.
+  */
   function cardHtml() {
     return (
+      '<div class="login-glass" id="signinGlass">' +
+      '<div class="login-lit" aria-hidden="true"></div>' +
       // ---- signing in --------------------------------------------------
       '<div class="login-card" id="signinMain">' +
-        /*
-          Sign in first, then whose it is, then what it reports on. The
-          heading leads because it is the one line that says what to do
-          here; the branding answers "signing in to what", which is a
-          question you only ask after the first one.
-        */
         '<h1>Sign in</h1>' +
-        brandHtml() +
         /*
           Why you are looking at this card, when that is not obvious.
           Amber rather than red, and above the form: the person reading it
@@ -132,12 +158,14 @@
         '<form id="signinForm" autocomplete="on">' +
           '<label class="login-field">' +
             '<span>Employee ID</span>' +
+            ICO_WHO +
             '<input type="text" id="employeeId" name="username" ' +
               'autocomplete="username" inputmode="numeric" ' +
               'autocapitalize="none" spellcheck="false" required>' +
           '</label>' +
           '<label class="login-field login-secret">' +
             '<span>Password</span>' +
+            ICO_LOCK +
             '<input type="password" id="password" name="password" ' +
               'autocomplete="current-password" required>' +
             peekHtml('password', true) +
@@ -152,6 +180,9 @@
           '<button type="submit" class="btn btn-primary login-go" ' +
             'id="signinGo">Sign in</button>' +
         '</form>' +
+      '</div>' +
+      '<div class="login-hello" id="signinHello">' +
+        brandHtml() +
         /*
           THE WAY IN FOR SOMEBODY WHO HAS NEVER BEEN HERE, and the reason
           the master's switch exists. Hidden while sign-ups are closed
@@ -159,9 +190,9 @@
           worse than no button."
         */
         '<p class="login-note" id="signinSignupLine" hidden>' +
-          'First time here? ' +
-          '<button type="button" class="link-btn" id="signinSignup">' +
-            'Create your login</button>' +
+          '<span>First time here?</span>' +
+          '<button type="button" class="login-turn" id="signinSignup">' +
+            'Create your login' + ARROW + '</button>' +
         '</p>' +
         '<p class="login-note" id="signinClosedLine" hidden>' +
           'Sign in with your employee ID. New logins are closed - ask the ' +
@@ -173,7 +204,6 @@
       // ---- creating one ------------------------------------------------
       '<div class="login-card" id="setupCard" hidden>' +
         '<h1>Create your login</h1>' +
-        brandHtml() +
         /*
           THE ORDER IS NAME, EMAIL, ID, PASSWORD - who you are, then how to
           reach you, then how you sign in. The secret sits at the bottom.
@@ -181,6 +211,7 @@
         '<form id="setupForm" autocomplete="on">' +
           '<label class="login-field">' +
             '<span>Name</span>' +
+            ICO_WHO +
             '<input type="text" id="setupName" name="name" ' +
               'autocomplete="name" maxlength="60" required>' +
           '</label>' +
@@ -192,12 +223,14 @@
           */
           '<label class="login-field">' +
             '<span>Email <em class="field-hint">optional</em></span>' +
+            ICO_MAIL +
             '<input type="email" id="setupEmail" name="email" ' +
               'maxlength="120" autocapitalize="off" spellcheck="false">' +
           '</label>' +
           '<label class="login-field">' +
             '<span>Employee ID <em class="field-hint">your username ' +
               'from now on</em></span>' +
+            ICO_ID +
             '<input type="text" id="setupId" name="username" ' +
               'inputmode="numeric" autocomplete="username" ' +
               'autocapitalize="off" spellcheck="false" required>' +
@@ -210,6 +243,7 @@
           */
           '<label class="login-field login-secret">' +
             '<span>Password</span>' +
+            ICO_LOCK +
             '<input type="password" id="setupPass" name="new-password" ' +
               'autocomplete="new-password" minlength="6" required>' +
             peekHtml('setupPass', false) +
@@ -217,9 +251,10 @@
           '<p class="login-error" id="setupError"></p>' +
           '<button type="submit" class="btn btn-primary login-go" ' +
             'id="setupGo">Create my login</button>' +
-          '<button type="button" class="link-btn login-back" ' +
-            'id="setupBack">Back to sign in</button>' +
         '</form>' +
+      '</div>' +
+      '<div class="login-hello" id="setupHello" hidden>' +
+        brandHtml() +
         '<p class="login-note">' +
           'Your employee ID is your username from now on, and it has to be ' +
           'one the EAS directory already knows - this creates a login for ' +
@@ -227,6 +262,9 @@
           'at least six characters, and nobody can read it back, so keep ' +
           'it somewhere safe. If you forget it, ask for it to be reset.' +
         '</p>' +
+        '<button type="button" class="login-turn" id="setupBack">' +
+          'Back to sign in' + ARROW + '</button>' +
+      '</div>' +
       '</div>');
   }
 
@@ -273,7 +311,10 @@
   /** Which of the two cards is on screen. */
   function showSetup(on) {
     show('signinMain', !on);
+    show('signinHello', !on);
     show('setupCard', on);
+    show('setupHello', on);
+    byId('signinGlass').classList.toggle('is-up', on);
     say('setupError', '');
     if (on) {
       // Carried across, because somebody who typed their ID and then

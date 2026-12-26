@@ -726,10 +726,10 @@
 
       The upper bound is what keeps the card on screen rather than what keeps
       it low: below about 770px of window height, "under the rule" and "fits
-      without scrolling" cannot both be true, and fitting wins. 470px is the
-      tallest of the sign-in cards plus the 24px bottom padding.
+      without scrolling" cannot both be true, and fitting wins. 484px is the
+      card plus the 24px bottom padding.
     */
-    padding-top: clamp(24px, 40vh, calc(100vh - 470px));
+    padding-top: clamp(24px, 40vh, calc(100vh - 484px));
     overflow-y: auto;
 
     /* The colour underneath, behind everything else. */
@@ -783,96 +783,128 @@
     }
   }
   /*
-    The create-account card stays centred, and that is on purpose.
-
-    It is 109px taller than the sign-in card - three fields instead of two, and
-    a longer explanation - and taller again while it is showing an error. Hung
-    from the top it would need a ceiling low enough to keep the Create my login
-    button on screen at 760px of window height, and that same ceiling would
-    then strand it near the top of a 1600x880 window, higher than it sits
-    today. Centring solves that for free: the leftover space is split above and
-    below, so a taller card simply takes more of it from both ends and always
-    fits. The reason the sign-in card could not use that is the reason this one
-    can - centring ignores the picture, and this card is too tall to clear the
-    masthead on an ordinary window anyway.
-
-    :has() does the work. Where it is not supported the rule is dropped and
-    this card hangs from the top like the other one, which on a short window
-    means a scroll rather than anything broken.
-  */
-  .login-screen:has(#setupCard:not([hidden])) {
-    align-content: center;
-    padding-top: clamp(24px, 25vh, 300px);
-  }
-  /*
     Below this width Bg.html drops the picture - the same 860px it uses - so
     there is no masthead left to clear and 40vh would just be a screenful of
     empty gradient above the card. Put it back in the middle of the window.
   */
   @media (max-width: 860px) {
-    .login-screen,
-    .login-screen:has(#setupCard:not([hidden])) {
+    .login-screen {
       align-content: center; padding-top: 24px;
     }
   }
-  .login-card {
-    width: 100%; max-width: 384px;
-    /* Darker and blurred, not the near-white pane it was. Over a photograph a
-       white translucent card picks up whatever is behind it and the labels
-       stop holding their contrast; this one is its own surface. */
-    background: rgba(12,20,36,.62);
-    border: 1px solid rgba(255,255,255,.16);
-    border-radius: 14px;
-    padding: 30px 30px 26px;
-    box-shadow: 0 34px 80px -28px rgba(0,0,0,.95);
-    backdrop-filter: blur(9px) saturate(1.1);
-    -webkit-backdrop-filter: blur(9px) saturate(1.1);
-    color: #e8eef8;
-    animation: loginRise .32s cubic-bezier(.22,.61,.36,1) both;
+  /*
+    ONE PANE, TWO HALVES. signin.js says what is on them.
+
+    Darker and blurred rather than a near-white pane: over a photograph a
+    white translucent card picks up whatever is behind it and the labels stop
+    holding their contrast.
+  */
+  .login-glass {
+    position: relative; overflow: hidden;
+    width: 100%; max-width: 860px; min-height: 444px;
+    display: grid; grid-template-columns: 1fr 1fr;
+    border-radius: 24px; color: #e8eef8;
+    background: linear-gradient(120deg, rgba(8,15,30,.74), rgba(10,19,38,.62));
+    -webkit-backdrop-filter: blur(16px) saturate(1.35);
+    backdrop-filter: blur(16px) saturate(1.35);
+    box-shadow:
+      inset 0 0 0 1px rgba(255,255,255,.17),
+      inset 0 1px 0 rgba(255,255,255,.34),
+      0 40px 90px -30px rgba(0,0,0,.95),
+      0 0 70px -22px rgba(96,165,250,.55);
+    animation: loginRise .5s cubic-bezier(.22,.61,.36,1) both;
   }
   @keyframes loginRise {
-    from { opacity: 0; transform: translateY(14px) scale(.985); }
+    from { opacity: 0; transform: translateY(18px) scale(.975); }
     to   { opacity: 1; transform: none; }
   }
-  /* The three lines at the top of the card are centred as a group: heading,
-     then the badge and name, then what it reports on. Only this block is
-     centred - the fields below stay left-aligned, because a label that does
-     not start where its box starts is harder to read, not prettier. */
-  .login-card h1 {
-    margin: 0; font-size: 21px; font-weight: 700; letter-spacing: -.02em;
-    color: #fff; text-align: center;
+
+  /*
+    THE LIT PANEL. Wider than the pane, so that half way across it covers all
+    of it, and moved by its own width: its left edge is on the middle when it
+    is on the right, and its right edge is when it is on the left.
+  */
+  .login-lit {
+    position: absolute; top: 0; bottom: 0; left: 50%; width: 130%;
+    transform: skewX(6deg);
+    background:
+      radial-gradient(60% 70% at 24% 12%, rgba(147,197,253,.24), transparent 70%),
+      linear-gradient(115deg, rgba(148,180,230,.20), rgba(90,125,185,.13));
+    border: solid rgba(255,255,255,.42); border-width: 0 1px;
+    box-shadow: 0 0 34px -4px rgba(147,197,253,.40);
+    transition: transform .85s cubic-bezier(.62,.02,.22,1);
   }
-  .login-brand {
-    display: flex; align-items: center; justify-content: center;
-    gap: 11px; margin: 16px 0 0;
-  }
-  .login-brand strong { display: block; font-size: 13.5px; color: #fff; }
-  .login-brand span   { display: block; font-size: 11px; color: #93a9c9; }
-  /* The name and version read as one unit beside the badge, so they are left
-     aligned to each other even though the pair is centred in the card. */
-  .login-brand > div { text-align: left; }
-  .login-sub {
-    margin: 8px 0 22px; font-size: 12.5px; color: #93a9c9; text-align: center;
+  .login-glass.is-up .login-lit { transform: translateX(-100%) skewX(6deg); }
+
+  .login-card, .login-hello {
+    position: relative; grid-row: 1; min-width: 0;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 28px 46px;
+    /* In, as the panel lands. */
+    transition: opacity .38s ease .40s, transform .5s cubic-bezier(.2,.7,.3,1) .38s,
+                filter .38s ease .40s, visibility 0s;
   }
 
-  .login-field { display: block; margin-bottom: 14px; }
+  /*
+    The two that are not on now keep their place, so that the pane is one
+    size and their words can go out rather than vanish. Nothing on them can be
+    pressed or reached with the keyboard: that is what visibility does.
+  */
+  @media (min-width: 861px) {
+    #signinMain, #setupHello { grid-column: 1; }
+    #signinHello, #setupCard { grid-column: 2; }
+    #signinHello { padding-left: 62px; }
+    #setupHello { padding-right: 62px; }
+    #setupCard { padding-left: 58px; padding-right: 40px; }
+    .login-glass > [hidden] {
+      display: flex !important; visibility: hidden; opacity: 0;
+      filter: blur(7px); transform: translateX(-16px);
+      transition: opacity .2s ease, transform .22s ease, filter .2s ease,
+                  visibility 0s .22s;
+    }
+    .login-glass > .login-hello[hidden] { transform: translateX(16px); }
+  }
+
+  .login-card h1 {
+    margin: 0 0 20px; font-size: 24px; font-weight: 700;
+    letter-spacing: -.02em; color: #fff;
+  }
+  .login-brand { display: flex; align-items: center; gap: 13px; }
+  .login-hello .brand-mark { flex: none; }
+  .login-brand strong {
+    display: block; font-size: 23px; line-height: 1.15; font-weight: 750;
+    letter-spacing: -.02em; color: #fff;
+  }
+  .login-brand span { display: block; font-size: 12px; color: #b3c5e0; }
+  .login-sub { margin: 14px 0 0; font-size: 13px; color: #c4d3ea; }
+
+  .login-field { display: block; position: relative; margin-bottom: 14px; }
   .login-field span {
-    display: block; margin-bottom: 6px;
+    display: block; margin-bottom: 1px;
     font-size: 10px; font-weight: 700; letter-spacing: .1em;
-    text-transform: uppercase; color: #8fa5c2;
+    text-transform: uppercase; color: #a3b7d4;
   }
+  .login-glass .field-hint { color: #a3b7d4; }
+  .login-ico {
+    position: absolute; left: 1px; bottom: 9px; width: 18px; height: 18px;
+    color: #a3b7d4; pointer-events: none; transition: color .16s ease;
+  }
+  /* A line to write on, which lights when it is the one being written on. */
   .login-field input {
-    width: 100%; box-sizing: border-box;
-    padding: 11px 13px; border-radius: 9px;
-    background: rgba(0,0,0,.34);
-    border: 1px solid rgba(255,255,255,.18);
-    color: #fff; font-family: inherit; font-size: 14px;
-    transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
+    width: 100%; box-sizing: border-box; height: 36px;
+    padding: 6px 4px 6px 30px; border-radius: 0;
+    background: linear-gradient(90deg, #7cb1ff, #a5f3fc) no-repeat 0 100% / 0 2px;
+    border: 0; border-bottom: 1px solid rgba(255,255,255,.36);
+    color: #fff; caret-color: #fff; font-family: inherit; font-size: 14.5px;
+    transition: background-size .35s cubic-bezier(.2,.7,.3,1), border-color .16s ease;
   }
-  .login-field input:focus {
-    outline: none;
-    border-color: #7cb1ff; background: rgba(0,0,0,.36);
-    box-shadow: 0 0 0 3px rgba(124,177,255,.2);
+  .login-field input:hover { border-bottom-color: rgba(255,255,255,.62); }
+  .login-field input:focus { outline: none; background-size: 100% 2px; }
+  .login-field:focus-within .login-ico { color: #a9cdff; }
+  /* What a browser fills in it paints pale blue, with dark letters. */
+  .login-field input:-webkit-autofill {
+    -webkit-text-fill-color: #fff;
+    transition: background-color 100000s 0s;
   }
 
   /* The password field, with room made on the right for the reveal button. */
@@ -880,7 +912,7 @@
   .login-secret input { padding-right: 44px; }
 
   .peek {
-    position: absolute; right: 5px; bottom: 5px;
+    position: absolute; right: 0; bottom: 1px;
     width: 34px; height: 34px; padding: 0;
     display: grid; place-items: center;
     background: transparent; border: 0; border-radius: 8px;
@@ -930,13 +962,58 @@
     color: #ffdfa3; font-size: 12.5px; line-height: 1.55; text-align: left;
   }
 
-  .login-go { width: 100%; justify-content: center; padding: 11px; font-size: 14px; }
+  /* The buttons are glass too, and light up under the pointer. */
+  .login-screen .login-go, .login-turn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+    border: 0; border-radius: 999px; cursor: pointer;
+    font: inherit; font-weight: 640; color: #fff;
+    background: linear-gradient(180deg, rgba(96,150,255,.46), rgba(37,99,235,.40));
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.34),
+                inset 0 1px 0 rgba(255,255,255,.40),
+                0 10px 24px -14px rgba(0,0,0,.9);
+    transition: transform .2s cubic-bezier(.3,1.5,.5,1), box-shadow .2s ease,
+                background .2s ease;
+  }
+  .login-screen .login-go { width: 100%; padding: 11px; font-size: 14px; margin-top: 6px; }
+  .login-turn {
+    align-self: flex-start; padding: 10px 20px; font-size: 13.5px;
+    background: rgba(255,255,255,.13);
+  }
+  .login-turn svg { transition: transform .2s ease; }
+  .login-screen .login-go:not(:disabled):hover, .login-turn:hover {
+    transform: translateY(-1px);
+    background: linear-gradient(180deg, rgba(125,173,255,.62), rgba(59,121,246,.52));
+    box-shadow: inset 0 0 0 1.4px rgba(255,255,255,.85),
+                0 0 26px -2px rgba(125,173,255,.75);
+  }
+  .login-turn:hover { background: rgba(255,255,255,.24); }
+  .login-turn:hover svg { transform: translateX(3px); }
+  .login-screen .login-go:active, .login-turn:active { transform: scale(.98); }
+  .login-screen .login-go:focus-visible, .login-turn:focus-visible {
+    outline: 2px solid #fff; outline-offset: 3px;
+  }
   .login-go:disabled { opacity: .6; cursor: default; }
 
   .login-note {
-    margin: 20px 0 0; padding-top: 16px;
-    border-top: 1px solid rgba(255,255,255,.1);
-    font-size: 11.5px; color: #8fa5c2; line-height: 1.55;
+    margin: 26px 0 0; font-size: 12.5px; color: #c4d3ea; line-height: 1.6;
+  }
+  .login-note > span { display: block; margin-bottom: 11px; font-size: 13.5px; }
+  #setupHello .login-note { margin: 18px 0 20px; }
+
+  /* On a phone the halves are one under the other, and only the pair that is
+     on is there at all. */
+  @media (max-width: 860px) {
+    .login-glass { grid-template-columns: minmax(0, 1fr); max-width: 420px;
+                   min-height: 0; }
+    .login-glass > .login-card, .login-glass > .login-hello {
+      grid-column: 1; grid-row: auto; padding: 28px 26px;
+      animation: loginRise .4s cubic-bezier(.22,.61,.36,1) both;
+    }
+    .login-glass > .login-hello {
+      background: linear-gradient(115deg, rgba(148,180,230,.20), rgba(90,125,185,.13));
+      border-top: 1px solid rgba(255,255,255,.26);
+    }
+    .login-lit { display: none; }
   }
 
   /* Which login is in use. ADMIN is marked, so nobody deletes an upload
@@ -1068,7 +1145,11 @@
   }
   .away-btn[aria-pressed="true"]:hover { background: rgba(240,173,60,.30); }
 
-  @media (prefers-reduced-motion: reduce) { .login-card { animation: none; } }
+  @media (prefers-reduced-motion: reduce) {
+    .login-glass, .login-glass > .login-card, .login-glass > .login-hello {
+      animation: none; transition: none; }
+    .login-lit { transition: none; }
+  }
 
   /* ---------------- the organisation stage ---------------- */
   /*
@@ -3114,7 +3195,6 @@
     text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
   }
   .link-btn:hover { color: var(--blue-600); }
-  .login-back { display: block; margin: 12px auto 0; }
 
   /* The Name and Email boxes on the Accounts table.
 

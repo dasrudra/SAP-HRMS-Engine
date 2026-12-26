@@ -1126,39 +1126,22 @@
 
           <div class="obj-band-acts">
             <!--
-              role="tablist" and aria-selected rather than two buttons that
-              look like a switch: it IS a switch between two views of the
-              same page, and that is the thing a screen reader has a word
-              for.
+              THE ONE WAY A WORKBOOK COMES IN. It carries both sheets, so it
+              is beside New objective and not on one tab. What it would
+              change is listed under the band before any of it is written.
             -->
-            <div class="obj-toggle" role="tablist"
-                 aria-label="Which objective sheet">
-              <button class="obj-tab is-on" type="button" role="tab"
-                      id="objTabPlan" aria-selected="true"
-                      data-sheet="plan">SMART Objective
-                <u id="objCountPlan"></u></button>
-              <button class="obj-tab" type="button" role="tab"
-                      id="objTabTask" aria-selected="false"
-                      data-sheet="task">Unique Roles
-                <u id="objCountTask"></u></button>
-              <button class="obj-tab" type="button" role="tab"
-                      id="objTabAll" aria-selected="false"
-                      data-sheet="all">Everyone
-                <u id="objCountAll"></u></button>
-              <!--
-                THE FOURTH TAB IS NOT DRAWN FOR AN ORDINARY ACCOUNT.
-
-                It opens each person's roles by name, with what they wrote
-                on them, which is precisely what the Unique Roles screen
-                keeps private. The server does not send it to anybody else
-                either - a tab that is hidden on the page and sent anyway
-                is one devtools tab away from being read.
-              -->
-              <button class="obj-tab" type="button" role="tab"
-                      id="objTabOver" aria-selected="false" hidden
-                      data-sheet="overall">Overall Unique Roles
-                <u id="objCountOver"></u></button>
-            </div>
+            <input id="objFile" type="file" class="obj-file-in"
+                   accept=".xls,.xlsx,.xlsm,.txt,.csv,.tsv">
+            <label class="obj-new is-up" id="objUp" for="objFile" hidden>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+                   stroke="currentColor" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round"
+                   aria-hidden="true">
+                <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <path d="M12 18v-7M9 14l3-3 3 3"/>
+              </svg>
+              Upload workbook
+            </label>
 
             <!--
               Hidden until the server says who is looking. Adding an
@@ -1189,43 +1172,22 @@
         <div class="obj-warn" id="objWarn" role="status" hidden></div>
 
         <!--
-          ---- THE WORKBOOK ----
+          ---- WHAT A WORKBOOK WOULD CHANGE ----
 
-          The Unique Roles sheet is kept in Excel and changes often, so
-          the way to change it here is to hand over the new copy rather
-          than retype it. Admins only, and drawn for nobody else rather
-          than drawn and refused.
-
-          Two steps, like Monthly Data on the leave screen: the file is
+          Here from the moment one is chosen until it is closed. The file is
           read and what it WOULD change is listed, and nothing is written
-          until that has been looked at. A filtered sheet and a correct
-          one are indistinguishable to any test, and only the list makes
-          the difference visible.
+          until that has been looked at: a filtered sheet and a correct one
+          are indistinguishable to any test, and only the list makes the
+          difference visible.
         -->
         <div class="obj-book" id="objBook" hidden>
           <div class="obj-book-head">
             <strong>Workbook</strong>
-            <span>Both sheets at once &#x2014; the SMART objectives and
-                  the unique roles</span>
+            <span id="objFileName"></span>
+            <button class="obj-sheet-x" id="objBookX" type="button"
+                    aria-label="Close">&#xD7;</button>
           </div>
-          <div class="obj-book-body">
-            <div class="obj-filebar">
-              <input id="objFile" type="file" class="obj-file-in"
-                     accept=".xls,.xlsx,.xlsm,.txt,.csv,.tsv">
-              <label class="obj-file-btn" for="objFile">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
-                     stroke="currentColor" stroke-width="2"
-                     stroke-linecap="round" stroke-linejoin="round"
-                     aria-hidden="true">
-                  <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-                  <path d="M12 18v-7M9 14l3-3 3 3"/>
-                </svg>
-                Choose the objective workbook
-              </label>
-              <span class="obj-file-nm" id="objFileName">No file chosen</span>
-            </div>
-            <div id="objBookOut"></div>
-          </div>
+          <div class="obj-book-body" id="objBookOut"></div>
         </div>
 
         <div class="obj-stats tiles" id="objStats"></div>
@@ -1580,6 +1542,71 @@
       <div id="linksBody"></div>
     </section>
 
+  </div>
+
+  <!--
+    ---- THE DOCK OF THE OBJECTIVES PAGE ----
+
+    A pane of glass over the foot of the page, as on a phone, and there for
+    that page only. It is outside the page it belongs to so that it stays put
+    while that scrolls. A tablist, because it IS a switch between views of one
+    page, and that is the thing a screen reader has a word for.
+
+    The last of them is not drawn for an ordinary account. It opens each
+    person's roles by name, with what they wrote on them, and the server does
+    not send that to anybody else either.
+  -->
+  <div class="obj-dock">
+    <div class="obj-toggle" role="tablist" aria-label="Which objective sheet">
+      <button class="obj-tab" type="button" role="tab" id="objTabPlan"
+              aria-selected="false" data-sheet="plan">
+        <span class="obj-app is-plan">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.9" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="4.6"/>
+            <circle cx="12" cy="12" r=".9" fill="currentColor"/></svg>
+          <u id="objCountPlan"></u>
+        </span>
+        <b>SMART Objective</b>
+      </button>
+      <button class="obj-tab" type="button" role="tab" id="objTabTask"
+              aria-selected="false" data-sheet="task">
+        <span class="obj-app is-task">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.9" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <rect x="5" y="4.6" width="14" height="16" rx="2.6"/>
+            <path d="M9 4.6a3 2.2 0 0 1 6 0M8.8 13l2.3 2.3 4.2-4.6"/></svg>
+          <u id="objCountTask"></u>
+        </span>
+        <b>Unique Roles</b>
+      </button>
+      <button class="obj-tab" type="button" role="tab" id="objTabAll"
+              aria-selected="false" data-sheet="all">
+        <span class="obj-app is-all">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.9" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="8.6" r="3.4"/><path d="M2.8 19.4a6.2 6.2 0 0 1 12.4 0"/>
+            <path d="M15.6 5.5a3.4 3.4 0 0 1 0 6.2M17.6 14.4a6.2 6.2 0 0 1 3.6 5"/></svg>
+          <u id="objCountAll"></u>
+        </span>
+        <b>Everyone</b>
+      </button>
+      <button class="obj-tab" type="button" role="tab" id="objTabOver"
+              aria-selected="false" data-sheet="overall" hidden>
+        <span class="obj-app is-overall">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.9" stroke-linecap="round"
+               stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 20V4M4 20h16"/><path d="M8.6 16v-4M12.8 16V8M17 16v-6"
+                  stroke-width="2.6"/></svg>
+          <u id="objCountOver"></u>
+        </span>
+        <b>Overall Unique Roles</b>
+      </button>
+    </div>
   </div>
 
   <footer class="portal-foot">
@@ -5033,21 +5060,9 @@
     const add = document.getElementById('objNew');
     if (add) add.hidden = !(data.me && data.me.admin);
 
-    /*
-      AND THE WORKBOOK, ON THE UNIQUE ROLES SIDE ONLY. It replaces that
-      sheet and nothing else, so offering it beside the SMART objectives
-      would invite somebody to upload the wrong half of the file.
-    */
-    const bk = document.getElementById('objBook');
-    if (bk) {
-      /*
-        ON BOTH SHEETS, because one file now carries both of them. It was
-        on Unique Roles alone while it read that sheet alone, and hiding
-        it on the SMART tab would mean switching tabs to upload the file
-        that fills the tab you are looking at.
-      */
-      bk.hidden = !(data.me && data.me.admin) || objOfPeople();
-    }
+    // And the workbook is too. What one would change is on screen from when
+    // it is chosen until it is closed, whichever sheet is behind it.
+    byId('objUp').hidden = !(data.me && data.me.admin);
 
     [['objTabPlan', 'plan'], ['objTabTask', 'task'],
      ['objTabAll', 'all'], ['objTabOver', 'overall']].forEach(function (pair) {
@@ -5990,6 +6005,7 @@
     ['objList', 'objStats', 'objBookOut'].forEach(function (id) {
       byId(id).innerHTML = '';
     });
+    byId('objBook').hidden = true;
   }
 
 
@@ -7659,6 +7675,11 @@
       bookIn.addEventListener('change', function () {
         objBookPick(this.files && this.files[0]);
       });
+      // So that the same file, corrected, can be chosen a second time.
+      bookIn.addEventListener('click', function () { this.value = ''; });
+      byId('objBookX').addEventListener('click', function () {
+        if (!OBJBOOK.busy) objBookPick(null);
+      });
     }
     const bookOut = document.getElementById('objBookOut');
     if (bookOut) {
@@ -7909,11 +7930,14 @@
     OBJBOOK.body = null;
     OBJBOOK.look = null;
     if (!file) {
-      if (nm) nm.textContent = 'No file chosen';
+      if (nm) nm.textContent = '';
       if (out) out.innerHTML = '';
+      byId('objBook').hidden = true;
       return;
     }
     if (nm) nm.textContent = file.name;
+    byId('objBook').hidden = false;
+    byId('objBook').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     OBJBOOK.name = file.name;
     if (out) out.innerHTML = '<p class="obj-book-wait">Reading it' +
                              '&#x2026;</p>';
@@ -7983,8 +8007,6 @@
       OBJBOOK.look = null;
       const f = document.getElementById('objFile');
       if (f) f.value = '';
-      const nm = document.getElementById('objFileName');
-      if (nm) nm.textContent = 'No file chosen';
       if (out) {
         const said = [];
         if (done.counts) {
