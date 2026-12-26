@@ -475,7 +475,94 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
 
 /* The card bodies on this screen only, so no other page is touched. */
 #view-leave .card-body { background: var(--lv-warm); }
-#view-leave .card-head { background: #fffdfa; }
+/*
+  FIVE SECTIONS, FIVE COLOURS. They were one cream page with small blue
+  titles, and where one ended and the next began had to be read. Each heading
+  is now a solid bar in its own colour, dark enough at both ends for white,
+  and its card is edged and lit in the same one under the pointer.
+*/
+#view-leave .card.is-file { --h1: #1e293b; --h2: #475569; }
+#view-leave .card.is-sum  { --h1: #1e40af; --h2: #2563eb; }
+#view-leave .card.is-all  { --h1: #115e59; --h2: #0b7d74; }
+#view-leave .card.is-one  { --h1: #5b21b6; --h2: #7c3aed; }
+#view-leave .card.is-led  { --h1: #8a2f0d; --h2: #c2410c; }
+#view-leave .card.is-rec  { --h1: #831843; --h2: #be185d; }
+#view-leave .card { margin-bottom: 24px; }
+#view-leave .card:hover {
+  border-color: var(--h2);
+  box-shadow: 0 16px 34px -16px var(--h2), 0 0 0 1px var(--h2);
+}
+#view-leave .card-head {
+  position: relative; overflow: hidden; min-height: 50px;
+  font-size: 12.5px; letter-spacing: .09em; color: #fff;
+  border-bottom-color: transparent;
+  background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+  transition: filter .2s ease, box-shadow .2s ease, padding .2s ease;
+}
+#view-leave .card-head::before { background: #fff; height: 16px; }
+#view-leave .card-head > * { position: relative; z-index: 1; }
+/* A light that crosses the bar when the pointer comes onto it. */
+#view-leave .card-head::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: -30%; width: 22%;
+  background: linear-gradient(100deg, rgba(255, 255, 255, 0),
+    rgba(255, 255, 255, .30), rgba(255, 255, 255, 0));
+  transform: skewX(-18deg); pointer-events: none; opacity: 0;
+}
+#view-leave .card-head:hover {
+  color: #fff; padding-left: 24px;
+  background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4),
+              inset 0 0 26px rgba(255, 255, 255, .16);
+}
+#view-leave .card-head:hover::before {
+  height: 22px; box-shadow: 0 0 10px rgba(255, 255, 255, .9);
+}
+#view-leave .card-head:hover::after { animation: lvSweep .8s ease; }
+@keyframes lvSweep {
+  from { left: -30%; opacity: 1; } to { left: 110%; opacity: 1; }
+}
+#view-leave .card-head .head-note,
+#view-leave .card-head #lvFollow .lv-tiny {
+  color: #fff;
+}
+#view-leave .card-head .report-btn {
+  background: rgba(255, 255, 255, .2); color: #fff;
+  border-color: rgba(255, 255, 255, .5); box-shadow: none;
+}
+#view-leave .card-head .report-btn:hover {
+  background: #fff; color: var(--h2); border-color: #fff;
+}
+.lv-x-shut {
+  width: 28px; height: 28px; padding: 0; flex: none; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, .5); border-radius: 8px;
+  background: rgba(255, 255, 255, .16); color: #fff;
+  font: inherit; font-size: 17px; line-height: 1;
+}
+.lv-x-shut:hover { background: rgba(255, 255, 255, .34); }
+
+/* The month's file, from beside the year. */
+.lv-head .lv-year .lv-up {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+  padding: 0 16px; height: 36px; margin-right: 12px; border-radius: 11px;
+  font-size: 13px; font-weight: 620; letter-spacing: 0; text-transform: none;
+  color: #fff; white-space: nowrap;
+  background: linear-gradient(100deg, #1e40af 0%, #2563eb 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35),
+              0 6px 16px -6px rgba(37, 99, 235, .8);
+  transition: transform .14s ease, box-shadow .14s ease;
+}
+.lv-head .lv-year .lv-up:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5),
+              0 10px 22px -6px rgba(37, 99, 235, .9);
+}
+.lv-file-in:focus-visible + .lv-up {
+  outline: 2px solid #2563eb; outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  #view-leave .card-head:hover::after { animation: none; }
+}
 
 /*
   THE COUNTED TILES ARE COOL, AND EVERYTHING AROUND THEM IS WARM.

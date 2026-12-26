@@ -403,8 +403,8 @@ async function main() {
     none reordered, and anything extra must be named here. A tab nobody
     added still fails, as loudly as one going missing.
   */
-  const PORTED = ['home', 'about', 'team', 'kpi1', 'partners',
-                  'learnings', 'projects', 'objective', 'links'];
+  const PORTED = ['home', 'team', 'kpi1', 'partners', 'learnings',
+                  'projects', 'objective', 'links', 'about'];
   const ADDED_SINCE = ['leaveTab'];      /* no data-view: opens a card */
   const tabKeys = tabs.map(function (t) { return t.view || t.id || null; });
   check('every tab the original has is here, in the original\'s order',
@@ -577,6 +577,12 @@ async function main() {
   console.log('');
   console.log('  Moving between pages');
   // =======================================================================
+  const navOrder = await p.evaluate(function () {
+    return [].map.call(document.querySelectorAll('.portal-tab'),
+      function (t) { return t.textContent.trim(); }); });
+  check('ABOUT US IS BETWEEN LINKS AND LEAVE STATUS',
+        navOrder.slice(-3).join() === 'Links,About us,Leave status' &&
+        navOrder.length === 10, navOrder.join());
   await p.click('.portal-tab[data-view="about"]');
   await p.waitForTimeout(300);
   let at = await where(p);

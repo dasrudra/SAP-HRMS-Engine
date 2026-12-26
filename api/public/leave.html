@@ -80,6 +80,18 @@
         </p>
       </div>
       <div class="lv-year">
+        <input id="lvXFile" type="file" class="lv-file-in"
+               data-needs="manage" accept=".xls,.xlsx,.txt,.csv,.tsv">
+        <label class="lv-up" for="lvXFile" data-needs="manage">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none"
+               stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round"
+               aria-hidden="true">
+            <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <path d="M12 18v-7M9 14l3-3 3 3"/>
+          </svg>
+          Upload attendance file
+        </label>
         <label for="lvYear">Year</label>
         <select class="select" id="lvYear"></select>
       </div>
@@ -100,7 +112,8 @@
          by hand is now the exception, for the thing that happens between
          exports. So the screen is ordered by what is actually done:
 
-           1. the file, first, because that is the monthly job
+           1. the file, from a button at the top, because that is the
+              monthly job. What it would change opens under the heading.
            2. the summary - what the whole team now looks like
            3. everybody, one row each, the shape the file arrives in
            4. one person, in full, with the half-day split spelled out
@@ -127,32 +140,17 @@
          have been looked at: an import that applied itself on upload
          would be one mis-clicked file away from rewriting a year.
     -->
-    <div class="card" data-needs="manage">
+    <div class="card is-file" id="lvXCard" data-needs="manage" hidden>
       <div class="card-head">
         Monthly Data
-        <span class="head-note">HR's attendance file</span>
+        <span class="head-note" id="lvXName"></span>
+        <button class="lv-x-shut" id="lvXShut" type="button"
+                aria-label="Close">&times;</button>
       </div>
-      <div class="card-body">
-        <div class="lv-filebar">
-          <input id="lvXFile" type="file" class="lv-file-in"
-                 accept=".xls,.xlsx,.txt,.csv,.tsv">
-          <label class="lv-file-btn" for="lvXFile">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
-                 stroke="currentColor" stroke-width="2"
-                 stroke-linecap="round" stroke-linejoin="round"
-                 aria-hidden="true">
-              <path d="M14 3v5h5M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
-              <path d="M12 18v-7M9 14l3-3 3 3"/>
-            </svg>
-            Choose the attendance file
-          </label>
-          <span class="lv-file-nm" id="lvXName">No file chosen</span>
-        </div>
-        <div id="lvXOut"></div>
-      </div>
+      <div class="card-body" id="lvXOut"></div>
     </div>
 
-    <div class="card">
+    <div class="card is-sum">
       <div class="card-head">
         <span id="lvSumTitle">Leave summary</span>
         <span class="head-note" id="lvSumNote"></span>
@@ -218,7 +216,7 @@
          Modelled on By individuals in KPI 1: search, a filter, a count,
          sortable columns, and the same download hook on the heading.
     -->
-    <div class="card">
+    <div class="card is-all">
       <div class="card-head" data-report="lvEveryone">
         <span>Everybody</span>
         <span class="head-note" id="lvEvNote"></span>
@@ -266,7 +264,7 @@
       </div>
     </div>
 
-    <div class="card">
+    <div class="card is-one">
       <div class="card-head">
         <span id="lvPanelTitle">Individual status</span>
         <!-- Whether the panel is tracking the form or has been pointed
@@ -281,7 +279,7 @@
       </div>
     </div>
 
-    <div class="card" data-needs="manage">
+    <div class="card is-led" data-needs="manage">
       <div class="card-head" data-report="lvLedger">
         Leave transactions
         <span class="head-note" id="lvCount"></span>
@@ -321,7 +319,7 @@
          fields on one line and the panel room for the meters.
     -->
 
-    <div class="card" data-needs="manage">
+    <div class="card is-rec" data-needs="manage">
       <div class="card-head">
         Record a leave
         <span class="head-note">the form stays open</span>
@@ -2196,10 +2194,11 @@
     const file = input && input.files && input.files[0];
     const out = document.getElementById('lvXOut');
     const nm = document.getElementById('lvXName');
-    if (!file) { nm.textContent = 'No file chosen'; out.innerHTML = ''; return; }
+    if (!file) return;
 
+    const card = document.getElementById('lvXCard');
+    card.hidden = false;
     nm.textContent = file.name + '  ' + kb(file.size);
-    nm.classList.add('is-on');
     out.innerHTML = '<p class="empty">Reading it...</p>';
 
     try {
@@ -2220,6 +2219,13 @@
       out.innerHTML = '<div class="lv-note is-warn"><b>Could not read it.</b> ' +
         escapeHtml(err.message) + '</div>';
     }
+  }
+
+  /** Puts the file away. Nothing in it was saved unless it was adopted. */
+  function crosscheckShut() {
+    cross.text = ''; cross.file = null; cross.report = null;
+    document.getElementById('lvXCard').hidden = true;
+    document.getElementById('lvXOut').innerHTML = '';
   }
 
   function renderCrosscheck(r) {
@@ -2308,9 +2314,6 @@
     try {
       const done = await post('/api/leave/crosscheck/apply',
         { text: cross.text, name: cross.name, file: cross.file });
-      document.getElementById('lvXFile').value = '';
-      document.getElementById('lvXName').textContent = 'No file chosen';
-      document.getElementById('lvXName').classList.remove('is-on');
       cross.text = ''; cross.file = null; cross.report = null;
       document.getElementById('lvXOut').innerHTML =
         '<div class="lv-note is-good"><b>Done.</b> ' +
@@ -2493,6 +2496,9 @@
 
   on('lvAdd', 'click', addRow);
   on('lvXFile', 'change', crosscheckPick);
+  // Emptied first, so the same file can be chosen again.
+  on('lvXFile', 'click', function (e) { e.target.value = ''; });
+  on('lvXShut', 'click', crosscheckShut);
   on('lvFile', 'change', showPicked);
   on('lvFileClear', 'click', clearPicked);
 

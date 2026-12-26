@@ -1287,6 +1287,34 @@ async function main() {
           return copy.textContent.replace(/\s+/g, ' ').trim().toLowerCase();
         });
     });
+    /*
+      THE UPLOAD IS A BUTTON BESIDE THE YEAR, as the workbook's is on
+      Objectives, and its card is not there until a file is chosen. And no
+      two sections have a heading of the same colour.
+    */
+    const looks = await page.evaluate(function () {
+      const up = document.querySelector('.lv-up').getBoundingClientRect();
+      const year = document.getElementById('lvYear').getBoundingClientRect();
+      const lum = function (c) {
+        const v = c.map(function (x) { x /= 255;
+          return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); });
+        return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      const bars = [].map.call(
+        document.querySelectorAll('#view-leave .card-head'), function (h) {
+          return getComputedStyle(h).backgroundImage.match(/rgb\([^)]+\)/g)
+            .map(function (c) { return c.match(/\d+/g).map(Number); }); });
+      return { beside: up.width > 0 && up.right <= year.left &&
+                       Math.abs(up.top + up.bottom - year.top - year.bottom) < 6,
+               card: document.getElementById('lvXCard').hidden,
+               colours: new Set(bars.map(String)).size,
+               worst: Math.min.apply(null, bars.map(function (b) {
+                 return Math.min.apply(null, b.map(function (c) {
+                   return 1.05 / (lum(c) + .05); })); })) };
+    });
+    check('THE FILE IS UPLOADED FROM BESIDE THE YEAR, with no card until then',
+          looks.beside && looks.card, JSON.stringify(looks));
+    check('EVERY SECTION HAS A HEADING IN ITS OWN COLOUR, and white reads on it',
+          looks.colours === 6 && looks.worst >= 4.5, JSON.stringify(looks));
     const starts = function (i, word) {
       return (order[i] || '').indexOf(word) === 0;
     };
@@ -2159,9 +2187,19 @@ async function main() {
     const sheet = await page.evaluate(function () {
       return {
         calls: window.__sheetCalls || [],
+        up: !document.getElementById('lvXCard').hidden,
+        named: document.getElementById('lvXName').textContent,
         out: (document.getElementById('lvXOut') || {}).textContent || ''
       };
     });
+    check('CHOOSING A FILE OPENS ITS CARD, with the name on it',
+          sheet.up && /^EAS_Att_Summary\.xlsx/.test(sheet.named),
+          JSON.stringify([sheet.up, sheet.named]));
+    await page.click('#lvXShut');
+    check('  and the cross puts it away',
+          await page.evaluate(function () {
+            return document.getElementById('lvXCard').hidden &&
+                   document.getElementById('lvXOut').textContent === ''; }));
 
     check('A REAL .xlsx IS RECOGNISED BY ITS CONTENT AND HANDED TO THE READER',
           sheet.calls.length === 2 && sheet.calls[0].opts &&
