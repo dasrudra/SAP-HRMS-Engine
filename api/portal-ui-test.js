@@ -4192,8 +4192,6 @@ async function main() {
         .filter(function (t) { return /^All/.test(t); })[0] || ''),
       tile: (document.getElementById('objStats').innerText
         .match(/(\d+) of (\d+) objectives/) || [])[2],
-      idle: (document.getElementById('objStats').innerText
-        .match(/(\d+) with nothing entered/) || [0, 0])[1],
       parts: mine[0] ? all(mine[0], '.obj-ms-list li > span:last-child')
                          .map(text) : [],
       alone: cards.filter(function (c) {
@@ -4216,9 +4214,8 @@ async function main() {
         JSON.stringify([one.buttons, one.bars, one.pips]));
   check('  AND THE BADGE, THE CHIP, THE TILE AND THE CARDS ARE ONE NUMBER',
         one.cards === one.count && one.badge === String(one.count) &&
-        one.chip === 'All' + one.count &&
-        Number(one.tile) + Number(one.idle) === one.count,
-        JSON.stringify([one.cards, one.count, one.badge, one.chip, one.tile, one.idle]));
+        one.chip === 'All' + one.count && one.tile === String(one.count),
+        JSON.stringify([one.cards, one.count, one.badge, one.chip, one.tile]));
 
   /* ---- open, and what there is to do on it ---- */
   const entryNow = function () {
@@ -6590,12 +6587,12 @@ async function main() {
       made(2, counted('RCA', 0.5, 'part', '1 of 2', 'NUMBER')),
       made(3, counted('CLOSING', 0.75, 'part', 'MM 100% \u00b7 FI 50%')),
       made(4, counted('KPI', 1, 'done', '99.80%, the target is 99.50%')),
-      made(5, Object.assign({ every: 3 },
+      made(5, Object.assign({ every: 6 },
         counted('PROJECT', 0.5, 'missed', '1 of 2 finished'))),
       made(6, { every: 6 }),
       made(7, counted('LEARN', 1, 'late', '2 of 2', 'NUMBER')),
-      made(8, Object.assign({ every: 3 }, counted('ASSIGNMENT', 0, 'none',
-        'no assignments entered this quarter'))),
+      made(8, Object.assign({ every: 6 }, counted('ASSIGNMENT', 0, 'missed',
+        'no assignments added yet'))),
       made(9, { every: 3, fraction: 1,
                 on: { state: 'done', note: { t: 'Zed', at: 1 } } }),
       made(10, { every: 6, on: { state: 'missed' } }),
@@ -6655,9 +6652,9 @@ async function main() {
           return goes(n) === 'Record > opens'; }) &&
         goes(9) === 'Update > opens',
         [goes(6), goes(9)].join(', '));
-  check('  THE PROJECTS AND THE ASSIGNMENTS HAVE A MARK A QUARTER AND A WAY THERE',
+  check('  THE PROJECTS AND THE ASSIGNMENTS HAVE ONE MARK AND A WAY THERE',
         goes(5) === 'View projects > projects' && dn(5).pct === '50%' &&
-        goes(8) === 'View assignments > projects' && dn(5).pips === 2 &&
+        goes(8) === 'View assignments > projects' && dn(5).pips === 1 && dn(8).pips === 1 &&
         / Projects \u00b7 1 of 2 finished$/.test(dn(5).note),
         [goes(5), goes(8), dn(5).note].join(', '));
   check('  and each says where its figure is from',

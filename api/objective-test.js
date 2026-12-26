@@ -4727,10 +4727,10 @@ chk('  a changed row is not also counted as unchanged',
         'RCA NUMBER 3 MONTH 1 settled',
         'CLOSING PERCENT 100 MONTH 1 settled',
         'KPI PERCENT 99.5 MONTH 1 settled',
-        'PROJECT PERCENT 100 MONTH 3 settled',
+        'PROJECT PERCENT 100 MONTH 6 settled',
         'typed DONE 1 MONTH 6 settled',
         'LEARN NUMBER 4 MONTH 1 settled',
-        'ASSIGNMENT PERCENT 100 MONTH 3 settled',
+        'ASSIGNMENT PERCENT 100 MONTH 6 settled',
         'typed DONE 1 MONTH 3 settled',
         'typed DONE 1 MONTH 6 settled',
         'typed NUMBER 7 QUARTER 1 open',
@@ -4754,7 +4754,7 @@ chk('  a changed row is not also counted as unchanged',
   chk('  once a workbook has a name of its own for them, that is the name',
       cNew[0].milestone === 'Complete 90% of Assignment milestones, zed.' &&
       cNew[1].milestone === 'Establish regular coordination meetings, zed.' &&
-      cNew[0].every === 3 && cNew[1].every === 6 && cNew[0].settled,
+      cNew[0].every === 6 && cNew[1].every === 6 && cNew[0].settled,
       JSON.stringify(cNew.map(function (m) { return m.milestone; })));
   chk('  CAPITALS, CURLED QUOTES AND SPACES DO NOT LOSE ONE',
       cRead(['  THE \u2018GO-TO-MARKET\u2019   STRATEGY zed'])[0].every === 6);
@@ -5003,9 +5003,9 @@ chk('  a changed row is not also counted as unchanged',
                  e.entry === null; }),
         cStates(got) + ' ' + JSON.stringify(got[0]));
   });
-  /* ---- the projects, by the quarter each was entered in ---- */
+  /* ---- the projects entered in the six months, which are one entry ---- */
   const wk = require('./work'), wkReal = wk.finished;
-  const cQuarters = async function (rows, at) {
+  const cSix = async function (rows, at) {
     wk.finished = async function () { return rows.map(function (r) {
       return { kind: r[0], at: new Date(r[1]).getTime(), done: r[2],
                late: r[3] ? new Date(r[3]).getTime() : 0 }; }); };
@@ -5018,23 +5018,18 @@ chk('  a changed row is not also counted as unchanged',
     } finally { wk.finished = wkReal; }
   };
   const NOV = '2026-11-10T12:00:00', JAN = '2027-01-10T12:00:00';
-  const q1 = await cQuarters([['project', NOV, true], ['project', NOV, false],
-    ['departmental', NOV, true], ['cross', NOV, true, '2026-12-02T12:00:00']]);
-  chk('A QUARTER IS RED WHILE A PROJECT OF IT IS NOT FINISHED, with its share',
-      equal(q1[0], ['missed 50 1 of 2 finished', 'pending 0']),
-      JSON.stringify(q1[0]));
+  const s1 = await cSix([['project', NOV, true], ['project', JAN, false],
+    ['project', '2026-09-10T12:00:00', false], ['departmental', NOV, true],
+    ['cross', NOV, true, '2026-12-02T12:00:00']], new Date(2027, 0, 15, 12));
+  chk('THE SIX MONTHS ARE ONE ENTRY, red while a project of them is not ' +
+      'finished, with its share',
+      equal(s1[0], ['missed 50 1 of 2 finished']), JSON.stringify(s1[0]));
   chk('  ALL FINISHED AND ONE OF THEM LATE IS YELLOW, both sorts of assignment',
-      q1[1][0] === 'late 100 2 of 2 finished, 1 late', JSON.stringify(q1[1]));
-  const q2 = await cQuarters([['project', NOV, true], ['project', JAN, false]],
-                             new Date(2027, 0, 15, 12));
-  chk('  ALL IN TIME IS GREEN, and the next quarter has its own from January',
-      equal(q2[0], ['done 100 1 of 1 finished', 'missed 0 0 of 1 finished']),
-      JSON.stringify(q2[0]));
-  chk('  AND NONE ENTERED IS NOT RED, and is not one that was not done',
-      /^none 0 no assignments/.test(q2[1][0]) &&
-      con.progress([{ milestones: [{ months: [{ from: '2026-10',
-        period: '2026-12', state: 'none' }] }] }], '2026-12', cNow)
-        .overall.total === 0, JSON.stringify(q2[1]));
+      equal(s1[1], ['late 100 2 of 2 finished, 1 late']), JSON.stringify(s1[1]));
+  const s2 = await cSix([['project', NOV, true]]);
+  chk('  ALL IN TIME IS GREEN, and none added is red',
+      equal(s2, [['done 100 1 of 1 finished'],
+                 ['missed 0 no assignments added yet']]), JSON.stringify(s2));
 
   const cBack = cOver('RCA', { '2026-10': rcas([inDec, inDec]),
                                '2026-11': rcas([inDec]) });
@@ -5075,9 +5070,9 @@ chk('  a changed row is not also counted as unchanged',
       con.progress(cRows, '2026-10', cNow).month.total === 13 &&
       con.progress(cRows, '2026-10', cNow).month.onTimeN === 1,
       JSON.stringify(cProg.month));
-  /* six every month for three months, four once in six, three a quarter */
+  /* six every month for three months, six once in six, one of its two */
   chk('  AND THE OVERALL ONE FOR EVERY ENTRY THAT HAS BEGUN',
-      cProg.overall.total === 6 * 3 + 4 + 3 && cProg.overall.onTimeN === 1,
+      cProg.overall.total === 6 * 3 + 6 + 1 && cProg.overall.onTimeN === 1,
       JSON.stringify(cProg.overall));
 
   /* ---- a new workbook that says one of them another way ---- */
@@ -5418,10 +5413,6 @@ chk('  a changed row is not also counted as unchanged',
       await cStamp() === upWas, [upWas, upIs].join('  '));
 
   /* ---- the two figures over the sheet are these, for whoever reads it */
-  const entriesNone = function (page) {
-    return [].concat.apply([], page.plan.rows.map(function (r) {
-      return r.milestones; })).filter(function (m) {
-        return m.state === 'none'; }).length; };
   for (const role of ['USER', 'ADMIN']) {
     const page = await screen(CN, role);
     const mine = JSON.stringify(con.progress(page.plan.rows, page.period,
@@ -5429,8 +5420,7 @@ chk('  a changed row is not also counted as unchanged',
     chk('THE TWO FIGURES OVER THE SHEET ARE OF ITS ENTRIES, for ' + role,
         JSON.stringify(page.progress.plan) === mine &&
         JSON.stringify(page.progressAll.plan) === mine &&
-        page.progress.plan.month.total === page.plan.count -
-          entriesNone(page),
+        page.progress.plan.month.total === page.plan.count,
         mine.slice(0, 160) + ' ' +
         JSON.stringify(page.progressAll.plan).slice(0, 160));
   }

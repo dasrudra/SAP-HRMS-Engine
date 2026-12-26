@@ -54,10 +54,10 @@ const SMART = [
   { is: /\d rca\b|preventive action/, from: 'RCA' },
   { is: /monthly closing/, from: 'CLOSING' },
   { is: /service performance review/, from: 'KPI' },
-  { is: /project milestone/, from: 'PROJECT', every: 3 },
+  { is: /project milestone/, from: 'PROJECT', every: 6 },
   { is: /knowledge[- ]sharing session/, every: 6 },
   { is: /documents? per month/, from: 'LEARN' },
-  { is: /assignment milestone|team initiative/, from: 'ASSIGNMENT', every: 3,
+  { is: /assignment milestone|team initiative/, from: 'ASSIGNMENT', every: 6,
     was: /team initiative/,
     say: 'Complete 100% of Assignment milestones on time (If any).' },
   { is: /tvl culture/, every: 3 },
@@ -245,33 +245,27 @@ function monthsOf(plan, periods) {
 // ---------------------------------------------------------------------------
 
 /**
- * The projects or the assignments, by the quarter each was ENTERED in:
+ * The projects or the assignments that were ENTERED in the six months:
  *
- *   { '2026-12': { all: 3, done: 2, late: 0 } }
+ *   { '2027-03': { all: 3, done: 2, lateN: 0, late: 0 } }
  *
- * One that is finished in the next quarter is still of the one it was entered
- * in, and turns that one from red. The quarter that is running is there from
- * its first day, under its last month like every entry of three. `late` is
- * when the last one was finished that was finished after it was due.
+ * All six are one entry, there from its first day and under its last month
+ * like every entry of six. `late` is when the last one was finished that was
+ * finished after it was due.
  */
-function byQuarter(kinds) {
+function entered(kinds) {
   return async function (months, periods) {
-    const all = (await work.finished()).filter(function (w) {
-      return kinds.indexOf(w.kind) !== -1; });
-    const out = {};
-    spans({ every: 3 }, periods).forEach(function (span) {
-      if (months.indexOf(span[0]) === -1) return;
-      const of = all.filter(function (w) {
-        return span.indexOf(obj.objPeriodOf(new Date(w.at))) !== -1; });
-      out[span[span.length - 1]] = {
-        all: of.length,
-        done: of.filter(function (w) { return w.done; }).length,
-        lateN: of.filter(function (w) { return w.late; }).length,
-        late: Math.max.apply(null, [0].concat(of.map(function (w) {
-          return w.late; })))
-      };
-    });
-    return out;
+    if (!months.length) return {};          // they have not begun
+    const of = (await work.finished()).filter(function (w) {
+      return kinds.indexOf(w.kind) !== -1 &&
+             periods.indexOf(obj.objPeriodOf(new Date(w.at))) !== -1; });
+    return { [periods[periods.length - 1]]: {
+      all: of.length,
+      done: of.filter(function (w) { return w.done; }).length,
+      lateN: of.filter(function (w) { return w.late; }).length,
+      late: Math.max.apply(null, [0].concat(of.map(function (w) {
+        return w.late; })))
+    } };
   };
 }
 
@@ -282,8 +276,8 @@ function byQuarter(kinds) {
   that has its own way of deciding it.
 */
 const READ = {
-  PROJECT: byQuarter(['project']),
-  ASSIGNMENT: byQuarter(['departmental', 'cross']),
+  PROJECT: entered(['project']),
+  ASSIGNMENT: entered(['departmental', 'cross']),
 
   /** The RCAs written for each month, and when the last one needed was. */
   RCA: async function (months) {
@@ -412,21 +406,20 @@ function closing(tasks, log, periods, now) {
 
 
 /**
- * A quarter of the projects or the assignments.
+ * The projects or the assignments of the six months.
  *
- * RED UNTIL EVERY ONE OF THEM IS FINISHED, while the quarter runs as well as
- * after it, with how many are as the percentage. Then it is green, or yellow
- * when any was finished after it was due. A quarter none was entered in asks
- * nothing of anybody, and is 'none'.
+ * RED UNTIL EVERY ONE OF THEM IS FINISHED, while the six months run as well
+ * as after them, with how many are as the percentage. Then it is green, or
+ * yellow when any was finished after it was due. None entered is red too:
+ * the objective is to finish them.
  */
-function quarter(m, got) {
+function finishing(m, got) {
   const out = { value: 0, target: 100, fraction: 0, state: 'pending', at: 0,
                 says: '' };
   if (!got) return out;
-  const word = m.auto === 'PROJECT' ? 'projects' : 'assignments';
   if (!got.all) {
-    return Object.assign(out, { state: 'none',
-                                says: 'no ' + word + ' entered this quarter' });
+    return Object.assign(out, { state: 'missed', says: 'no ' +
+      (m.auto === 'PROJECT' ? 'projects' : 'assignments') + ' added yet' });
   }
   out.fraction = got.done / got.all;
   out.value = Math.floor(1000 * out.fraction) / 10;
@@ -449,7 +442,7 @@ function counted(m, period, now, auto) {
   const current = obj.objPeriodOf(now);
   const target = Number(m.target) || 1;
   const got = (auto || {})[m.auto];
-  if (m.auto === 'PROJECT' || m.auto === 'ASSIGNMENT') return quarter(m, got);
+  if (m.auto === 'PROJECT' || m.auto === 'ASSIGNMENT') return finishing(m, got);
   const roles = m.auto === 'UNIQUE_ROLES';
   // Nothing of the roles has come round yet, on the first of a month.
   if (period > current || !got || (roles && !got.due)) {
@@ -547,7 +540,6 @@ function progress(rows, want, now) {
     r.milestones.forEach(function (m) {
       base++;
       m.months.forEach(function (mo) {
-        if (mo.state === 'none') return;      // there was nothing to finish
         if (mo.from <= want && want <= mo.period) {
           obj.objCountState(month, mo.state);
         }

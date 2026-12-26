@@ -5262,9 +5262,6 @@
       ? 'objectives'
       : 'ticks on the ' + side.base + ' EAS objectives';
     const months = dept.months + ' month' + (dept.months === 1 ? '' : 's');
-    // Those with no project or assignment to finish are not in the figure.
-    const none = OBJ.sheet === 'plan' ? side.base - month.total : 0;
-    const idle = none > 0 ? ' &middot; ' + none + ' with nothing entered' : '';
 
     box.innerHTML =
       objTile({
@@ -5307,7 +5304,7 @@
         */
         foot: month.total
           ? month.ticked + ' of ' + month.total + ' ' + unit + ' &middot; ' +
-            month.onTimeN + ' on time, ' + month.lateN + ' delayed' + idle
+            month.onTimeN + ' on time, ' + month.lateN + ' delayed'
           : 'nothing to record this month, across ' + what
       }) +
       '<div class="tile t-blue obj-ring">' +
