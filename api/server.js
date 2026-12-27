@@ -4087,6 +4087,8 @@ app.post('/api/leave/crosscheck', requireAuth, requireLeaveManage,
       if (!parsed.ok) {
         return res.status(400).json({ ok: false, error: parsed.error });
       }
+      const clash = await leaveStore.periodClash(parsed.period);
+      if (clash) return res.status(400).json({ ok: false, error: clash });
       const roster = await leaveStore.people();
       const recorded = await leaveStore.recordedInPeriod(
         parsed.period.from, parsed.period.to);
@@ -4124,6 +4126,8 @@ app.post('/api/leave/crosscheck/apply', requireAuth, requireLeaveManage,
       if (!parsed.ok) {
         return res.status(400).json({ ok: false, error: parsed.error });
       }
+      const clash = await leaveStore.periodClash(parsed.period);
+      if (clash) return res.status(400).json({ ok: false, error: clash });
       const roster = await leaveStore.people();
       const recorded = await leaveStore.recordedInPeriod(
         parsed.period.from, parsed.period.to);
@@ -4143,12 +4147,17 @@ app.post('/api/leave/crosscheck/apply', requireAuth, requireLeaveManage,
       }
 
       res.json({ ok: true, batch: done.batch, undone: done.undone,
-                 written: done.written, period: done.period,
+                 written: done.written, workdays: done.workdays,
+                 period: done.period,
                  message: 'Adopted the file for ' + done.period.from +
                    ' to ' + done.period.to + '. ' + done.undone +
                    ' typed row' + (done.undone === 1 ? '' : 's') +
                    ' undone, ' + done.written + ' official figure' +
-                   (done.written === 1 ? '' : 's') + ' written.' });
+                   (done.written === 1 ? '' : 's') + ' written.' +
+                   (done.workdays ? ' Earned leave for ' +
+                     (Number(done.period.to.slice(0, 4)) + 1) +
+                     ' is worked out again for ' + done.workdays +
+                     (done.workdays === 1 ? ' person.' : ' people.') : '') });
     } catch (err) {
       fail(res, err, 'could not adopt that attendance file');
     }

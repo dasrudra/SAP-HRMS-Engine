@@ -476,17 +476,11 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
 /* The card bodies on this screen only, so no other page is touched. */
 #view-leave .card-body { background: var(--lv-warm); }
 /*
-  FIVE SECTIONS, FIVE COLOURS. They were one cream page with small blue
-  titles, and where one ended and the next began had to be read. Each heading
-  is now a solid bar in its own colour, dark enough at both ends for white,
-  and its card is edged and lit in the same one under the pointer.
+  EVERY SECTION'S HEADING IS THE SAME DARK GREEN BAR, so where one ends and
+  the next begins is seen and not read. Its card is edged and lit in the same
+  colour under the pointer.
 */
-#view-leave .card.is-file { --h1: #1e293b; --h2: #475569; }
-#view-leave .card.is-sum  { --h1: #1e40af; --h2: #2563eb; }
-#view-leave .card.is-all  { --h1: #115e59; --h2: #0b7d74; }
-#view-leave .card.is-one  { --h1: #5b21b6; --h2: #7c3aed; }
-#view-leave .card.is-led  { --h1: #8a2f0d; --h2: #c2410c; }
-#view-leave .card.is-rec  { --h1: #831843; --h2: #be185d; }
+#view-leave .card { --h1: #0d4d48; --h2: #096a62; }
 #view-leave .card { margin-bottom: 24px; }
 #view-leave .card:hover {
   border-color: var(--h2);

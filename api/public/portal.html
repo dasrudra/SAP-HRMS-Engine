@@ -11151,6 +11151,10 @@
       if (l.fromHalfDays > 0) {
         brk += ' &#x2212; half-days <b>' + leaveNum(l.fromHalfDays) + '</b>';
       }
+      if (l.earned) {
+        brk += ' &#xb7; workdays ' + l.earned.year + ' <b>' +
+               leaveNum(l.earned.days) + '</b> &#xf7; 18';
+      }
       return '<div class="lvs-row">' +
         '<div class="lvs-row-t"><span class="lvs-row-n">' +
           escapeHtml(l.name) + '</span>' +

@@ -1289,8 +1289,8 @@ async function main() {
     });
     /*
       THE UPLOAD IS A BUTTON BESIDE THE YEAR, as the workbook's is on
-      Objectives, and its card is not there until a file is chosen. And no
-      two sections have a heading of the same colour.
+      Objectives, and its card is not there until a file is chosen. And
+      every section has the same dark heading.
     */
     const looks = await page.evaluate(function () {
       const up = document.querySelector('.lv-up').getBoundingClientRect();
@@ -1313,8 +1313,8 @@ async function main() {
     });
     check('THE FILE IS UPLOADED FROM BESIDE THE YEAR, with no card until then',
           looks.beside && looks.card, JSON.stringify(looks));
-    check('EVERY SECTION HAS A HEADING IN ITS OWN COLOUR, and white reads on it',
-          looks.colours === 6 && looks.worst >= 4.5, JSON.stringify(looks));
+    check('EVERY SECTION HAS THE SAME GREEN HEADING, and white reads on it',
+          looks.colours === 1 && looks.worst >= 4.5, JSON.stringify(looks));
     const starts = function (i, word) {
       return (order[i] || '').indexOf(word) === 0;
     };
@@ -1367,7 +1367,8 @@ async function main() {
     check('EVERYBODY IS DRAWN IN THE COLUMNS OF HR\u2019S FILE',
           JSON.stringify(ev.head) === JSON.stringify(
             ['Employee', 'Section', 'E/L', 'C/L', 'S/L', 'Half-day',
-             'LWOP', 'Late', 'Early', 'Days used', 'Days left']),
+             'LWOP', 'Late', 'Early', 'E/L allowance', 'Days used',
+             'Days left']),
           JSON.stringify(ev.head));
     check('  with a row per person, not the empty placeholder',
           ev.rows > 0 && !ev.empty && ev.cells === ev.head.length,
@@ -1403,7 +1404,7 @@ async function main() {
             .map(function (x) { return Number(x.textContent.replace(/[^\d.-]/g, '')); });
           return { who: r.children[0].querySelector('b').textContent.trim(),
                    EL: c[2], CL: c[3], SL: c[4],
-                   spent: c[9], left: c[10] };
+                   spent: c[10], left: c[11] };
         });
     });
     const wonky = figures.filter(function (r) {
@@ -1568,7 +1569,7 @@ async function main() {
       await page.waitForTimeout(1800);
     }
 
-    const down = await sortedBy('spent', 9);
+    const down = await sortedBy('spent', 10);
     const spread = down.filter(function (v, i) { return down.indexOf(v) === i; });
     check('CLICKING A COLUMN SORTS BY IT, biggest first',
           spread.length > 1 &&
@@ -1576,7 +1577,7 @@ async function main() {
           spread.length < 2
             ? '(every row has the same Days used, so this proves nothing)'
             : JSON.stringify(down));
-    const up = await sortedBy('spent', 9);
+    const up = await sortedBy('spent', 10);
     check('  and clicking it again turns it round',
           up.every(function (v, i) { return i === 0 || up[i - 1] <= v; }),
           JSON.stringify(up));

@@ -27,7 +27,7 @@
  *
  *   1. Casual 10 and sick 14, in full, from the day a person joins. No
  *      pro-rata.
- *   2. Earned 16, but only after a year of service.
+ *   2. Earned: last year's workdays / 18, up to the next half day.
  *   3. A half-day leave spends 0.5 day of casual leave, and earned leave
  *      once casual is finished.
  *   4. Late arrival, early leave and LWP are counted and spend nothing.
@@ -48,8 +48,9 @@ function check(name, ok, detail) {
 
 /* A person, as the team table hands one over. */
 function person(id, joined, active) {
+  /* 288 workdays a year is 16 days of earned leave the year after */
   return { employee_id: id, joined: joined,
-           active: (active === undefined ? true : active) };
+           workdays: { 2026: 288, 2027: 288 }, active: (active === undefined ? true : active) };
 }
 
 /* A row, as leave_tx holds one. */
@@ -73,13 +74,36 @@ console.log('  leave');
 
 // ===========================================================================
 console.log('');
-console.log('  Everybody gets all three allowances, in full');
+console.log('  Earned leave is last year\'s workdays divided by 18');
+// ===========================================================================
+check('A PART UP TO A HALF IS A HALF DAY, and a part over a half a whole one',
+      [[1.44 * 18, 1.5], [1.65 * 18, 2], [260, 14.5], [261, 14.5], [262, 15],
+       [252, 14], [222.5, 12.5], [0, 0]].every(function (c) {
+        return leave.earnedFrom(c[0]) === c[1]; }));
+check('THIS YEAR\'S WORKDAYS ARE NEXT YEAR\'S LEAVE, and not this year\'s',
+      leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2027) === 14.5 &&
+      leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2026) === 16 &&
+      leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2028) === 0);
+check('2025\'s, once recorded, take the place of the 16 of 2026',
+      leave.entitlement({ workdays: { 2025: 240 } }, 'EL', 2026) === 13.5);
+check('NO WORKDAYS IS NO EARNED LEAVE from 2027, and casual is untouched',
+      leave.entitlement({}, 'EL', 2027) === 0 &&
+      leave.entitlement({}, 'CL', 2027) === 10);
+check('A NEWER FIGURE STANDS IN FRONT OF THE OLDER ONES IT COVERS',
+      leave.standing([
+        { id: 1, from: '2026-01-01', to: '2026-11-30' },
+        { id: 2, from: '2026-12-01', to: '2026-12-31' }]).length === 2 &&
+      leave.standing([
+        { id: 1, from: '2026-01-01', to: '2026-11-30' },
+        { id: 2, from: '2026-12-01', to: '2026-12-31' },
+        { id: 3, from: '2026-01-01', to: '2026-12-31' }])
+        .map(function (r) { return r.id; }).join() === '3');
+
+console.log('');
+console.log('  Nobody is pro-rated');
 // ===========================================================================
 /*
-  NOTHING IS PRO-RATED AND NOTHING IS EARNED OVER TIME. "We all have earned
-  leave from 2027." The workbook hard-codes 16 / 10 / 14 on all 36 rows
-  with no formula behind them, which looked like an oversight and turned
-  out to be the policy.
+  Everybody below has 288 workdays behind them, which is 16 days.
 
   An earlier draft gated earned leave on a year of service. These cases are
   what that rule's removal means in numbers.
@@ -444,7 +468,8 @@ check('a line knows when it is negative, so the screen need not work it out',
   none. Every figure must come out exactly as it does for somebody whose
   date is known.
 */
-const undated = { employee_id: '20990009', full_name: 'no date' };
+const undated = { employee_id: '20990009', full_name: 'no date',
+                  workdays: { 2026: 288 } };
 const undatedPos = leave.position(undated, [], 2027);
 check('A ROW WITH NO JOINING DATE SHOWS THE FULL 40 DAYS, not zeroes',
       undatedPos.totals.allowed === 40 && undatedPos.totals.left === 40,

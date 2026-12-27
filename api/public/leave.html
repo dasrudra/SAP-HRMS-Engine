@@ -140,7 +140,7 @@
          have been looked at: an import that applied itself on upload
          would be one mis-clicked file away from rewriting a year.
     -->
-    <div class="card is-file" id="lvXCard" data-needs="manage" hidden>
+    <div class="card" id="lvXCard" data-needs="manage" hidden>
       <div class="card-head">
         Monthly Data
         <span class="head-note" id="lvXName"></span>
@@ -150,7 +150,7 @@
       <div class="card-body" id="lvXOut"></div>
     </div>
 
-    <div class="card is-sum">
+    <div class="card">
       <div class="card-head">
         <span id="lvSumTitle">Leave summary</span>
         <span class="head-note" id="lvSumNote"></span>
@@ -216,7 +216,7 @@
          Modelled on By individuals in KPI 1: search, a filter, a count,
          sortable columns, and the same download hook on the heading.
     -->
-    <div class="card is-all">
+    <div class="card">
       <div class="card-head" data-report="lvEveryone">
         <span>Everybody</span>
         <span class="head-note" id="lvEvNote"></span>
@@ -253,18 +253,19 @@
               <th class="r" data-sort="LWP">LWOP</th>
               <th class="r" data-sort="LA">Late</th>
               <th class="r" data-sort="EE">Early</th>
+              <th class="r" data-sort="ELof">E/L allowance</th>
               <th class="r" data-sort="spent">Days used</th>
               <th class="r" data-sort="left">Days left</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td colspan="11" class="empty">Nothing to show yet.</td></tr>
+            <tr><td colspan="12" class="empty">Nothing to show yet.</td></tr>
           </tbody>
         </table>
       </div>
     </div>
 
-    <div class="card is-one">
+    <div class="card">
       <div class="card-head">
         <span id="lvPanelTitle">Individual status</span>
         <!-- Whether the panel is tracking the form or has been pointed
@@ -279,7 +280,7 @@
       </div>
     </div>
 
-    <div class="card is-led" data-needs="manage">
+    <div class="card" data-needs="manage">
       <div class="card-head" data-report="lvLedger">
         Leave transactions
         <span class="head-note" id="lvCount"></span>
@@ -319,7 +320,7 @@
          fields on one line and the panel room for the meters.
     -->
 
-    <div class="card is-rec" data-needs="manage">
+    <div class="card" data-needs="manage">
       <div class="card-head">
         Record a leave
         <span class="head-note">the form stays open</span>
@@ -1377,6 +1378,10 @@
       */
       const brk = [];
       brk.push('<span>Allowance <b>' + num(l.allowed) + '</b></span>');
+      if (l.earned) {
+        brk.push('<span>Workdays ' + l.earned.year + ' <b>' +
+                 num(l.earned.days) + '</b> &#xf7; 18</span>');
+      }
       brk.push('<span>Taken <b>' + num(l.spent) + '</b></span>');
       if (l.key === 'CL' && l.fromHalfDays > 0) {
         brk.push('<span>Half-days <b>' + num(l.fromHalfDays) + '</b></span>');
@@ -1729,6 +1734,7 @@
           SL: line('SL').spent || 0,
           HD: count('HD'), LWP: count('LWP'),
           LA: count('LA'), EE: count('EE'),
+          ELof: line('EL').allowed || 0,
           spent: p.totals.spent, left: p.totals.left, allowed: p.totals.allowed
         };
       })
@@ -1773,7 +1779,7 @@
         state.year);
 
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="11" class="empty">' +
+      body.innerHTML = '<tr><td colspan="12" class="empty">' +
         'Nobody matches those filters.</td></tr>';
       return;
     }
@@ -1797,6 +1803,7 @@
           (r.active ? '' : ' \u00b7 left') + '</span></td>' +
         '<td>' + escapeHtml(r.module) + '</td>' +
         n(r.EL) + n(r.CL) + n(r.SL) + n(r.HD) + n(r.LWP) + n(r.LA) + n(r.EE) +
+        n(r.ELof) +
         '<td class="lv-num"><b>' + num(r.spent) + '</b></td>' +
         '<td class="lv-num' + (r.left < 0 ? ' is-over' : '') + '">' +
           num(r.left) + '</td>' +

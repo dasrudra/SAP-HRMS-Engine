@@ -59,9 +59,16 @@ const ROSTER_SQL = `
    ORDER BY full_name`;
 
 async function people() {
-  const out = await db.query(ROSTER_SQL);
+  const [out, worked] = await Promise.all([
+    db.query(ROSTER_SQL), workdayRows()]);
   return out.map(function (r) {
+    const workdays = {};
+    (worked[r.employee_id] || []).forEach(function (w) {
+      const y = Number(w.to.slice(0, 4));
+      workdays[y] = (workdays[y] || 0) + w.days;
+    });
     return {
+      workdays: workdays,              // { 2026: 261 }, for earned leave
       employee_id: r.employee_id,
       name: r.full_name,
       module: r.module || '',
@@ -72,6 +79,45 @@ async function people() {
       photoFileId: r.photo_file_id || ''
     };
   });
+}
+
+
+/** The workday figures that stand, by employee - see leave.standing(). */
+async function workdayRows() {
+  const by = {};
+  (await db.query(`
+    SELECT id::int AS id, employee_id, days::float8 AS days,
+           to_char(date_from, 'YYYY-MM-DD') AS "from",
+           to_char(date_to,   'YYYY-MM-DD') AS "to"
+      FROM leave_workday WHERE undone_at IS NULL`)).forEach(function (r) {
+    (by[r.employee_id] = by[r.employee_id] || []).push(r);
+  });
+  Object.keys(by).forEach(function (id) { by[id] = leave.standing(by[id]); });
+  return by;
+}
+
+/**
+ * Why a file for this period cannot be taken, or ''.
+ *
+ * A file gives one total for its whole period. Once January to November is in
+ * as one figure, a file for November alone cannot be put in place of part of
+ * it, and would either be counted twice or wipe the other ten months.
+ */
+async function periodClash(period) {
+  const by = await workdayRows();
+  for (const id of Object.keys(by)) {
+    const hit = by[id].filter(function (w) {
+      return w.from <= period.to && w.to >= period.from &&
+             !(w.from >= period.from && w.to <= period.to);
+    })[0];
+    if (hit) {
+      return 'That file covers ' + period.from + ' to ' + period.to +
+        ', and ' + hit.from + ' to ' + hit.to + ' is already recorded as ' +
+        'one total. Upload a file for the whole of ' + hit.from + ' to ' +
+        hit.to + ' or longer, or one for the days after it.';
+    }
+  }
+  return '';
 }
 
 
@@ -636,6 +682,8 @@ async function remove(what, by) {
     }
     console.log('  Deleted leave batch ' + what.batch + ' (' + out.length +
                 ' rows) by ' + by);
+    await db.query('DELETE FROM leave_workday WHERE batch_id = $1',
+                   [Number(what.batch)]);
     await sweepFiles();
     return { ok: true, removed: out.length, batch: Number(what.batch) };
   }
@@ -737,6 +785,15 @@ async function recordedInPeriod(from, to) {
     if (!by[id]) by[id] = {};
     by[id][r.leave_type] = Number(r.total) || 0;
   });
+
+  const worked = await workdayRows();
+  Object.keys(worked).forEach(function (id) {
+    worked[id].forEach(function (w) {
+      if (w.from < String(from) || w.to > String(to)) return;
+      by[id] = by[id] || {};
+      by[id].WD = (by[id].WD || 0) + w.days;
+    });
+  });
   return by;
 }
 
@@ -798,8 +855,12 @@ async function applyCrosscheck(period, changes, by, label, attachment) {
     const seq = await client.query("SELECT nextval('leave_batch_seq') AS n");
     const batchId = Number(seq.rows[0].n);
 
+    /* Kept against the leave it writes, so not when it writes none. */
+    const writes = list.some(function (c) {
+      return c.key !== 'WD' && Number(c.file) > 0;
+    });
     let fileId = null;
-    if (att.file) {
+    if (att.file && writes) {
       const put = await client.query(
         `INSERT INTO leave_file (name, mime, bytes, size, uploaded_by)
               VALUES ($1, $2, $3, $4, $5) RETURNING file_id`,
@@ -810,8 +871,20 @@ async function applyCrosscheck(period, changes, by, label, attachment) {
 
     let undone = 0;
     let written = 0;
+    let worked = 0;
 
     for (const c of list) {
+      /* Nothing to undo: a newer figure stands in front of the older one. */
+      if (c.key === 'WD') {
+        await client.query(
+          `INSERT INTO leave_workday
+             (employee_id, date_from, date_to, days, batch_id, recorded_by)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [String(c.employeeId), from, to, Number(c.file) || 0, batchId,
+           String(by)]);
+        worked += 1;
+        continue;
+      }
       const gone = await client.query(`
         UPDATE leave_tx
            SET undone_at = now(), undone_by = $4
@@ -841,7 +914,8 @@ async function applyCrosscheck(period, changes, by, label, attachment) {
                 ', by ' + by);
 
     return { ok: true, batch: batchId, undone: undone, written: written,
-             attached: att.file ? att.file.name : null,
+             workdays: worked,
+             attached: fileId ? att.file.name : null,
              period: { from: from, to: to } };
   } catch (err) {
     await client.query('ROLLBACK');
@@ -896,6 +970,14 @@ async function undo(what, by, back) {
         'undone it already. Reload the page.'
       : 'Nothing was restored - that entry is not there, or it was not ' +
         'undone. Reload the page.' };
+  }
+
+  /* A file's workdays go and come back with the leave it brought. */
+  if (batch) {
+    await db.query(`UPDATE leave_workday
+         SET undone_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,
+             undone_by = $2
+       WHERE batch_id = $1`, [Number(what.batch), on ? String(by) : null]);
   }
 
   console.log('  ' + (on ? 'Undid' : 'Restored') + ' ' + out.length +
@@ -1085,6 +1167,7 @@ module.exports = {
   remove: remove,
   undo: undo,
   recordedInPeriod: recordedInPeriod,
+  periodClash: periodClash,
   yearsWithRows: yearsWithRows,
   applyCrosscheck: applyCrosscheck,
   fileBytes: fileBytes,

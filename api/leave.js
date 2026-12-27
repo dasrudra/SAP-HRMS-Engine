@@ -63,23 +63,43 @@
 const LIMIT = { EL: 16, CL: 10, SL: 14 };
 
 /*
-  EVERYBODY GETS ALL THREE ALLOWANCES, FROM THE YEAR THEY ARE EMPLOYED IN.
+  EARNED LEAVE IS EARNED THE YEAR BEFORE IT IS TAKEN.
 
-  An earlier draft gated earned leave on a year of service, so a 2027
-  joiner had none in 2027. That is gone, by instruction: "We all have
-  earned leave from 2027." There is no service test, no pro-rata and no
-  carry-over - 16, 10 and 14, for anybody on the books in that year.
+      a year's workdays / 18  =  the earned leave of the year after
 
-  WHICH MEANS NO BALANCE DEPENDS ON A JOINING DATE any more, and that is
-  the point of the change: the directory does not have to carry 36 accurate
-  joining dates before the screen can show a correct figure.
+  A part of a day up to a half counts as a half and a part over a half as a
+  whole one: 14.44 is 14.5 and 14.65 is 15. The workdays are the Present
+  column of HR's attendance file, added up over the files of the year, so the
+  figure for next year grows with every upload until December is in.
 
-  team.joining_date is still read, in one place only - deciding who a bulk
-  entry reaches, where a date that IS known stops seven May days landing on
-  somebody who started in September. A date that is not known is not
-  evidence of anything, so it is treated as "was here", and the screen
-  works exactly the same without it.
+  LIMIT.EL is used for 2026 only, and only while 2025's workdays are not
+  recorded. From 2027, no workdays the year before is no earned leave.
+
+  Casual and sick leave are the same for everybody, with no pro-rata. A
+  joining date still decides who a bulk entry reaches, and one that is not
+  known is treated as "was here".
 */
+const EARN_DAYS = 18;
+
+function earnedFrom(days) {
+  return Math.ceil(Math.round((Number(days) || 0) * 100) * 2 /
+                   (EARN_DAYS * 100)) / 2;
+}
+
+/**
+ * Which workday rows stand, out of one person's. The newest first: one that
+ * covers days a newer one already covers has been replaced by it.
+ */
+function standing(rows) {
+  const kept = [];
+  (rows || []).slice().sort(function (a, b) { return b.id - a.id; })
+    .forEach(function (r) {
+      if (!kept.some(function (k) {
+        return r.from <= k.to && k.from <= r.to;
+      })) kept.push(r);
+    });
+  return kept;
+}
 
 /*
   THE RECORD STARTS HERE, AND IT STARTS EARLIER THAN IT USED TO.
@@ -202,11 +222,8 @@ function joinDate(person) {
 /**
  * This person's allowance of one type in one year.
  *
- * NOTHING IS PRO-RATED AND NOTHING IS EARNED OVER TIME. 16, 10 and 14, in
- * full, for anybody employed in that year - in September as much as in
- * January. The workbook hard-codes the same three figures on all 36 rows
- * with no formula behind them, which looked like an oversight until it
- * turned out to be the policy.
+ * Casual and sick leave in full, for anybody employed in that year. Earned
+ * leave from `person.workdays`, which is { year: days } - see EARN_DAYS.
  *
  * A KNOWN JOINING DATE IN A LATER YEAR is the one thing that takes an
  * allowance away, because somebody who starts in 2028 has no 2027 leave to
@@ -219,7 +236,11 @@ function entitlement(person, key, year) {
   const joinYear = Number(joinDate(person).slice(0, 4));
   if (joinYear && joinYear > year) return 0;
 
-  if (key === 'EL') return LIMIT.EL;
+  if (key === 'EL') {
+    const worked = (person && person.workdays || {})[year - 1];
+    if (worked !== undefined) return earnedFrom(worked);
+    return year <= FIRST_YEAR ? LIMIT.EL : 0;
+  }
   if (key === 'CL') return LIMIT.CL;
   if (key === 'SL') return LIMIT.SL;
 
@@ -330,10 +351,15 @@ function position(person, rows, year, extra) {
   const lines = ALLOWANCE_TYPES.map(function (key) {
     const allowed = entitlement(person, key, year);
     const spent = use.spent[key];
+    const worked = key === 'EL' &&
+                   (person && person.workdays || {})[year - 1];
     return {
       key: key,
       name: nameOf(key),
       allowed: allowed,
+      /* what an earned figure was worked out from, for the screens to say */
+      earned: typeof worked === 'number' ? { days: worked, year: year - 1 }
+                                         : null,
       taken: use.typed[key],
       fromHalfDays: key === 'CL' ? use.halfFromCasual
                   : (key === 'EL' ? use.halfFromEarned : 0),
@@ -485,6 +511,8 @@ module.exports = {
   ALLOWANCE_TYPES: ALLOWANCE_TYPES,
   COUNTED_TYPES: COUNTED_TYPES,
   FIRST_YEAR: FIRST_YEAR,
+  earnedFrom: earnedFrom,
+  standing: standing,
   round1: round1,
   yearOf: yearOf,
   unitOf: unitOf,

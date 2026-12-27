@@ -74,6 +74,13 @@ const COLUMNS = [
   { column: 'Early', key: 'EE',  name: 'Early Leave' }
 ];
 
+/*
+  AND THE WORKDAYS, which are not leave: they are what next year's earned
+  leave is worked out from. Kept apart so that a file with no leave column in
+  it is still refused.
+*/
+const WORKDAYS = { column: 'Present', key: 'WD', name: 'Workdays' };
+
 
 /**
  * M/D/YYYY, as the file writes it, to YYYY-MM-DD.
@@ -211,6 +218,8 @@ function parse(text) {
       '), so there is nothing to crosscheck.' };
   }
 
+  if (at[WORKDAYS.column] !== undefined) haveTypes.push(WORKDAYS);
+
   let from = '';
   let to = '';
   const people = [];
@@ -333,6 +342,12 @@ function parse(text) {
       (problems.length ? ' ' + problems[0] : '') };
   }
 
+  /* Workdays belong to one year, and so does the leave they earn. */
+  if (from.slice(0, 4) !== to.slice(0, 4)) {
+    return { ok: false, error: 'That file runs from ' + from + ' to ' + to +
+      '. A file has to stay inside one year.' };
+  }
+
   /*
     HD is in the type list because a split can produce it, even though no
     column in the file is called that. compare() skips it for anybody
@@ -432,4 +447,4 @@ function compare(parsed, recorded, roster) {
 }
 
 
-module.exports = { COLUMNS, isoDate, figure, parse, compare };
+module.exports = { COLUMNS, WORKDAYS, isoDate, figure, parse, compare };

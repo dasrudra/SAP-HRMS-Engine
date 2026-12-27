@@ -8900,6 +8900,12 @@ async function main() {
                   data: Buffer.from('%PDF planted').toString('base64') } })
     : { status: 0 };
 
+  /* and the workdays that earn 2029's leave: 260 / 18, up to a half */
+  const lvWork = lvWho ? (await db.query(
+    'INSERT INTO leave_workday (employee_id, date_from, date_to, days, ' +
+    "recorded_by) VALUES ($1, '2028-01-01', '2028-12-31', 260, $2) " +
+    'RETURNING id', [lvWho.employee_id, LVMARK]))[0].id : 0;
+
   const lvPage = await context.newPage();
   await lvPage.goto(BASE + '/portal.html');
   await lvPage.evaluate(function (t) { sessionStorage.setItem('easToken', t); },
@@ -8910,6 +8916,13 @@ async function main() {
   await lvPage.waitForTimeout(1800);
   await lvPage.selectOption('#lvsYear', '2029').catch(function () {});
   await lvPage.waitForTimeout(1200);
+  await db.query('DELETE FROM leave_workday WHERE id = $1', [lvWork]);
+  const lvEarned = await lvPage.evaluate(function () {
+    const row = document.querySelector('.lvs-row');
+    return row ? row.textContent.replace(/\s+/g, ' ') : ''; });
+  check('EARNED LEAVE ON THE CARD IS THE YEAR BEFORE\'S WORKDAYS / 18',
+        /left of 14\.5/.test(lvEarned) &&
+        /workdays 2028 260/.test(lvEarned), lvEarned);
 
   const lvCard = await lvPage.evaluate(function () {
     const big = document.querySelector('.lvs-big');

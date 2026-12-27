@@ -320,6 +320,8 @@ console.log('  The whole thing, over HTTP, against real rows');
  const mk=(id,name,vals)=>{
    const c=HEAD.map(()=> '0');
    c[col('Name')]=name; c[col('EmployeeID')]=id;
+   c[col('Present')]=String(((people.filter(p=>p.employee_id===id)[0]||{})
+     .workdays||{})[2027]||0);
    c[col('Joining')]='1/1/2020'; c[col('Designation')]='Officer';
    c[col('Company')]='TVL'; c[col('Unit')]='TVL';
    c[col('Department')]='Enterprise Applications Services';
@@ -332,6 +334,7 @@ console.log('  The whole thing, over HTTP, against real rows');
  const lines=[HEAD.join('\t')];
 
  const MARK='XCHK-TEST';
+ const WBATCH=[];       // files whose workdays have to be taken out again
  /*
    ONLY WHAT THIS SUITE WROTE. THIS WAS DANGEROUS.
 
@@ -420,7 +423,7 @@ console.log('  The whole thing, over HTTP, against real rows');
      JSON.stringify(find(people[2].employee_id,'EE')));
  chk('A FILE THAT AGREES PRODUCES NO DIFFERENCES AT ALL',
      !r.changes.some(c=>c.employeeId===people[1].employee_id) &&
-     r.agreed.filter(a=>a.employeeId===people[1].employee_id).length===7,
+     r.agreed.filter(a=>a.employeeId===people[1].employee_id).length===8,
      r.changes.filter(c=>c.employeeId===people[1].employee_id).length+' changes for that person');
  chk('SOMEBODY NOT ON THE DIRECTORY IS NAMED, NOT IMPORTED',
      r.unknown.length===1 && r.unknown[0].employeeId==='99999999', JSON.stringify(r.unknown));
@@ -643,6 +646,51 @@ console.log('  The whole thing, over HTTP, against real rows');
      dBatch.length>0 && dBatch.filter(r=>r.undone).length===0,
      dBatch.filter(r=>r.undone).length+' undone of '+dBatch.length+
      ' in batch '+janNovGo.body.batch);
+
+ // =====================================================================
+ console.log('');
+ console.log('  Workdays of one year are the earned leave of the next');
+ // =====================================================================
+ const wfile = (f, to, days, cl) => ['EmployeeID\tName\tStart Date\tEnd Date\tPresent\tC/L',
+   [dwho.employee_id, dwho.name, f, to, days, cl].join('\t')].join('\n');
+ const wel = async y => (await api('GET','/api/leave/person/'+dwho.employee_id+
+   '?year='+y)).body.position.lines.filter(l=>l.key==='EL')[0];
+ const wput = async (...a) => {
+   const g = (await api('POST','/api/leave/crosscheck/apply',
+     {text:wfile(...a),name:'Work.xls '+MARK})).body;
+   if (g.batch) WBATCH.push(g.batch);
+   return g; };
+ await wput('1/1/2031','11/30/2031',260,3);
+ const w1 = await wel(2032);
+ chk('260 WORKDAYS TO NOVEMBER ARE 14.5 DAYS NEXT YEAR',
+     w1.allowed===14.5 && w1.earned.days===260 && w1.earned.year===2031 &&
+     (await wel(2031)).allowed===0, JSON.stringify(w1));
+ const w2 = await wput('12/1/2031','12/31/2031',23,0);
+ chk('DECEMBER ON ITS OWN IS ADDED TO THEM, though its leave is nil',
+     w2.ok && w2.workdays===1 && w2.written===0 &&
+     (await wel(2032)).allowed===16 && /2032/.test(w2.message),
+     JSON.stringify([w2, await wel(2032)]));
+ chk('THE SAME FILE AGAIN CHANGES NOTHING',
+     (await api('POST','/api/leave/crosscheck',
+       {text:wfile('1/1/2031','11/30/2031',260,3)})).body.changes.length===0);
+ const w3 = await wput('1/1/2031','12/31/2031',250,4);
+ chk('A FILE FOR THE WHOLE YEAR REPLACES BOTH, and is not added to them',
+     (await wel(2032)).earned.days===250 && (await wel(2032)).allowed===14,
+     JSON.stringify(await wel(2032)));
+ const w4 = await api('POST','/api/leave/crosscheck/apply',
+   {text:wfile('11/1/2031','11/30/2031',20,1),name:'x '+MARK});
+ chk('ONE MONTH OUT OF THE MIDDLE OF IT IS REFUSED, in a sentence',
+     w4.status===400 && /already recorded as one total/.test(w4.body.error) &&
+     (await wel(2032)).earned.days===250, JSON.stringify(w4.body));
+ await api('POST','/api/leave/undo',{batch:w3.batch});
+ chk('UNDOING THAT FILE BRINGS THE TWO BEFORE IT BACK',
+     (await wel(2032)).earned.days===283, JSON.stringify(await wel(2032)));
+ await api('POST','/api/leave/undo',{batch:w3.batch,restore:true});
+ chk('  and restoring it puts it in front again',
+     (await wel(2032)).earned.days===250);
+ chk('A FILE THAT RUNS OVER NEW YEAR IS REFUSED',
+     (await api('POST','/api/leave/crosscheck',
+       {text:wfile('12/1/2031','1/31/2032',20,1)})).status===400);
 
  /*
    AND THE PORTAL CARD CAN REACH THE YEAR. /api/leave/me takes no
@@ -944,10 +992,11 @@ console.log('  The whole thing, over HTTP, against real rows');
      [lvView.employee_id, !!lvWas.leave_access, !!lvWas.leave_manage]);
  }
 
- const YEARS = [2026, 2027, 2029];
+ const YEARS = [2026, 2027, 2029, 2031];
 
  for (const y of YEARS) {
    for (const x of (await api('GET','/api/leave/rows?year='+y)).body.rows.filter(MINE)) {
+     if (x.batch) WBATCH.push(x.batch);
      await api('POST','/api/leave/delete',{id:x.id});
    }
  }
@@ -955,6 +1004,7 @@ console.log('  The whole thing, over HTTP, against real rows');
  for (const y of YEARS) {
    left += (await api('GET','/api/leave/rows?year='+y)).body.rows.filter(MINE).length;
  }
+ await db.query('DELETE FROM leave_workday WHERE batch_id = ANY($1::bigint[])',[WBATCH]);
  chk('nothing this run made is left behind', left===0, left+' rows');
  console.log(''); console.log('  '+(total-bad)+' passed, '+bad+' failed');
  await db.pool.end(); process.exit(bad?1:0);

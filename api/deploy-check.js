@@ -606,7 +606,8 @@ async function checkDatabase() {
     Asked rather than assumed, of the stores that take uploads.
   */
   const writable = [];
-  for (const t of ['knowledge_file', 'leave_file', 'learn_file',
+  for (const t of ['knowledge_file', 'leave_file', 'leave_workday',
+                   'learn_file',
                    'learn_file_part', 'work_item', 'work_person',
                    'work_step', 'work_note', 'work_file']) {
     if (have.indexOf(t) === -1) continue;
