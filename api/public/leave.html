@@ -1379,8 +1379,7 @@
       const brk = [];
       brk.push('<span>Allowance <b>' + num(l.allowed) + '</b></span>');
       if (l.earned) {
-        brk.push('<span>Workdays ' + l.earned.year + ' <b>' +
-                 num(l.earned.days) + '</b> &#xf7; 18</span>');
+        brk.push('<span>Workdays: <b>' + num(l.earned.days) + '</b></span>');
       }
       brk.push('<span>Taken <b>' + num(l.spent) + '</b></span>');
       if (l.key === 'CL' && l.fromHalfDays > 0) {

@@ -42,6 +42,7 @@ const needed = {
   'leave_file': 'db\\27-leave-file.sql',
   'learn_file': 'db\\33-learn-file.sql',
   'learn_file_part': 'db\\33-learn-file.sql',
+  'leave_el': 'db\\36-roles-and-el.sql',
   'leave_workday': 'db\\35-leave-workday.sql',
   'work_item': 'db\\34-project.sql',
   'work_person': 'db\\34-project.sql',

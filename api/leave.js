@@ -72,8 +72,10 @@ const LIMIT = { EL: 16, CL: 10, SL: 14 };
   column of HR's attendance file, added up over the files of the year, so the
   figure for next year grows with every upload until December is in.
 
-  LIMIT.EL is used for 2026 only, and only while 2025's workdays are not
-  recorded. From 2027, no workdays the year before is no earned leave.
+  A figure somebody knows, in person.elKnown, wins over the sum. And 2025's
+  workdays are not to be had, so 2026 is worked out from its own instead;
+  LIMIT.EL is only for somebody with no workdays in 2026 either. From 2027,
+  no workdays the year before is no earned leave.
 
   Casual and sick leave are the same for everybody, with no pro-rata. A
   joining date still decides who a bulk entry reaches, and one that is not
@@ -84,6 +86,15 @@ const EARN_DAYS = 18;
 function earnedFrom(days) {
   return Math.ceil(Math.round((Number(days) || 0) * 100) * 2 /
                    (EARN_DAYS * 100)) / 2;
+}
+
+/** The workdays a year's earned leave comes from, or null. */
+function workdaysBehind(person, year) {
+  const worked = person && person.workdays || {};
+  if ((person && person.elKnown || {})[year] !== undefined) return null;
+  const from = [year - 1].concat(year === FIRST_YEAR ? [year] : [])
+    .filter(function (y) { return worked[y] !== undefined; })[0];
+  return from === undefined ? null : { days: worked[from], year: from };
 }
 
 /**
@@ -237,8 +248,10 @@ function entitlement(person, key, year) {
   if (joinYear && joinYear > year) return 0;
 
   if (key === 'EL') {
-    const worked = (person && person.workdays || {})[year - 1];
-    if (worked !== undefined) return earnedFrom(worked);
+    const known = (person && person.elKnown || {})[year];
+    if (known !== undefined) return known;
+    const from = workdaysBehind(person, year);
+    if (from) return earnedFrom(from.days);
     return year <= FIRST_YEAR ? LIMIT.EL : 0;
   }
   if (key === 'CL') return LIMIT.CL;
@@ -351,15 +364,12 @@ function position(person, rows, year, extra) {
   const lines = ALLOWANCE_TYPES.map(function (key) {
     const allowed = entitlement(person, key, year);
     const spent = use.spent[key];
-    const worked = key === 'EL' &&
-                   (person && person.workdays || {})[year - 1];
     return {
       key: key,
       name: nameOf(key),
       allowed: allowed,
       /* what an earned figure was worked out from, for the screens to say */
-      earned: typeof worked === 'number' ? { days: worked, year: year - 1 }
-                                         : null,
+      earned: key === 'EL' ? workdaysBehind(person, year) : null,
       taken: use.typed[key],
       fromHalfDays: key === 'CL' ? use.halfFromCasual
                   : (key === 'EL' ? use.halfFromEarned : 0),

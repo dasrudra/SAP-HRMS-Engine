@@ -80,12 +80,20 @@ check('A PART UP TO A HALF IS A HALF DAY, and a part over a half a whole one',
       [[1.44 * 18, 1.5], [1.65 * 18, 2], [260, 14.5], [261, 14.5], [262, 15],
        [252, 14], [222.5, 12.5], [0, 0]].every(function (c) {
         return leave.earnedFrom(c[0]) === c[1]; }));
-check('THIS YEAR\'S WORKDAYS ARE NEXT YEAR\'S LEAVE, and not this year\'s',
+check('THIS YEAR\'S WORKDAYS ARE NEXT YEAR\'S LEAVE',
       leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2027) === 14.5 &&
-      leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2026) === 16 &&
       leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2028) === 0);
 check('2025\'s, once recorded, take the place of the 16 of 2026',
       leave.entitlement({ workdays: { 2025: 240 } }, 'EL', 2026) === 13.5);
+check('2026 ALONE USES ITS OWN WORKDAYS, because 2025\'s are not to be had',
+      leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2026) === 14.5 &&
+      leave.entitlement({}, 'EL', 2026) === 16 &&
+      leave.entitlement({ workdays: { 2027: 260 } }, 'EL', 2027) === 0);
+check('A FIGURE THAT IS KNOWN WINS, for its own year only',
+      leave.entitlement({ workdays: { 2026: 257 }, elKnown: { 2026: 1 } },
+                        'EL', 2026) === 1 &&
+      leave.entitlement({ workdays: { 2026: 257 }, elKnown: { 2026: 1 } },
+                        'EL', 2027) === 14.5);
 check('NO WORKDAYS IS NO EARNED LEAVE from 2027, and casual is untouched',
       leave.entitlement({}, 'EL', 2027) === 0 &&
       leave.entitlement({}, 'CL', 2027) === 10);

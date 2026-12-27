@@ -59,8 +59,13 @@ const ROSTER_SQL = `
    ORDER BY full_name`;
 
 async function people() {
-  const [out, worked] = await Promise.all([
-    db.query(ROSTER_SQL), workdayRows()]);
+  const [out, worked, el] = await Promise.all([
+    db.query(ROSTER_SQL), workdayRows(),
+    db.query('SELECT employee_id, year, days::float8 AS days FROM leave_el')]);
+  const known = {};
+  el.forEach(function (r) {
+    (known[r.employee_id] = known[r.employee_id] || {})[r.year] = r.days;
+  });
   return out.map(function (r) {
     const workdays = {};
     (worked[r.employee_id] || []).forEach(function (w) {
@@ -69,6 +74,7 @@ async function people() {
     });
     return {
       workdays: workdays,              // { 2026: 261 }, for earned leave
+      elKnown: known[r.employee_id] || {},   // { 2026: 1 }, set and not summed
       employee_id: r.employee_id,
       name: r.full_name,
       module: r.module || '',

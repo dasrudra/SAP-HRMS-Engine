@@ -8922,7 +8922,8 @@ async function main() {
     return row ? row.textContent.replace(/\s+/g, ' ') : ''; });
   check('EARNED LEAVE ON THE CARD IS THE YEAR BEFORE\'S WORKDAYS / 18',
         /left of 14\.5/.test(lvEarned) &&
-        /workdays 2028 260/.test(lvEarned), lvEarned);
+        /workdays: 260$/.test(lvEarned.trim()) &&
+        !/18/.test(lvEarned), lvEarned);
 
   const lvCard = await lvPage.evaluate(function () {
     const big = document.querySelector('.lvs-big');
