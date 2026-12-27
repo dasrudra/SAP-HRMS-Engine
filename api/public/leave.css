@@ -475,58 +475,9 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
 
 /* The card bodies on this screen only, so no other page is touched. */
 #view-leave .card-body { background: var(--lv-warm); }
-/*
-  EVERY SECTION'S HEADING IS THE SAME DARK GREEN BAR, so where one ends and
-  the next begins is seen and not read. Its card is edged and lit in the same
-  colour under the pointer.
-*/
-#view-leave .card { --h1: #0d4d48; --h2: #096a62; }
+/* The heading bars themselves are app.css's, the same on every screen. */
 #view-leave .card { margin-bottom: 24px; }
-#view-leave .card:hover {
-  border-color: var(--h2);
-  box-shadow: 0 16px 34px -16px var(--h2), 0 0 0 1px var(--h2);
-}
-#view-leave .card-head {
-  position: relative; overflow: hidden; min-height: 40px;
-  padding-top: 5px; padding-bottom: 5px; font-size: 11.5px; letter-spacing: .09em; color: #fff;
-  border-bottom-color: transparent;
-  background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
-  transition: filter .2s ease, box-shadow .2s ease, padding .2s ease;
-}
-#view-leave .card-head::before { background: #fff; height: 13px; }
-#view-leave .card-head > * { position: relative; z-index: 1; }
-/* A light that crosses the bar when the pointer comes onto it. */
-#view-leave .card-head::after {
-  content: ''; position: absolute; top: 0; bottom: 0; left: -30%; width: 22%;
-  background: linear-gradient(100deg, rgba(255, 255, 255, 0),
-    rgba(255, 255, 255, .30), rgba(255, 255, 255, 0));
-  transform: skewX(-18deg); pointer-events: none; opacity: 0;
-}
-#view-leave .card-head:hover {
-  color: #fff; padding-left: 24px;
-  background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4),
-              inset 0 0 26px rgba(255, 255, 255, .16);
-}
-#view-leave .card-head:hover::before {
-  height: 18px; box-shadow: 0 0 10px rgba(255, 255, 255, .9);
-}
-#view-leave .card-head:hover::after { animation: lvSweep .8s ease; }
-@keyframes lvSweep {
-  from { left: -30%; opacity: 1; } to { left: 110%; opacity: 1; }
-}
-#view-leave .card-head .head-note,
-#view-leave .card-head #lvFollow .lv-tiny {
-  color: #fff;
-}
-#view-leave .card-head .report-btn {
-  background: rgba(255, 255, 255, .2); color: #fff;
-  border-color: rgba(255, 255, 255, .5); box-shadow: none;
-}
-#view-leave .card-head .report-btn:hover {
-  background: #fff; color: var(--h2); border-color: #fff;
-}
+#view-leave .card-head #lvFollow .lv-tiny { color: #fff; }
 .lv-x-shut {
   width: 28px; height: 28px; padding: 0; flex: none; cursor: pointer;
   border: 1px solid rgba(255, 255, 255, .5); border-radius: 8px;
@@ -553,9 +504,6 @@ tr.lv-kid td:first-child { border-left: 3px solid var(--border-str); }
 }
 .lv-file-in:focus-visible + .lv-up {
   outline: 2px solid #2563eb; outline-offset: 2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  #view-leave .card-head:hover::after { animation: none; }
 }
 
 /*

@@ -102,6 +102,21 @@ async function main() {
           got.buttons + ' buttons',
           got.heads === screen.cards && got.buttons === screen.cards,
           JSON.stringify(got));
+
+    /* and every heading on it, a chart's too, is the one green bar */
+    const bars = await page.evaluate(function () {
+      return [].map.call(
+        document.querySelectorAll('.view .card-head, .view .chart-head'),
+        function (h) {
+          const t = h.querySelector('h2') || h;
+          return getComputedStyle(h).backgroundImage + getComputedStyle(t).color;
+        });
+    });
+    check('    and all ' + bars.length + ' headings are the same green',
+          bars.length > 0 && bars.every(function (b) {
+            return b === 'linear-gradient(95deg, rgb(13, 77, 72) 0%, ' +
+                         'rgb(9, 106, 98) 100%)rgb(255, 255, 255)'; }),
+          JSON.stringify(bars));
   }
 
   /*

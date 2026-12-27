@@ -3725,17 +3725,15 @@
   }
 
   /* ---------------- the band ---------------- */
+  /* The same dark green as the heading bars of every other screen. */
   .obj-band {
     position: relative; overflow: hidden;
     padding: 26px 0 28px;
     background:
       radial-gradient(880px 320px at 86% -45%,
-        rgba(129, 140, 248, .60) 0%, rgba(129, 140, 248, 0) 72%),
-      radial-gradient(720px 300px at 8% 140%,
-        rgba(34, 211, 238, .30) 0%, rgba(34, 211, 238, 0) 70%),
-      linear-gradient(118deg, var(--ob-band-1) 0%,
-        var(--ob-band-2) 52%, var(--ob-band-3) 100%);
-    box-shadow: 0 14px 34px -22px rgba(49, 46, 129, .9);
+        rgba(45, 212, 191, .30) 0%, rgba(45, 212, 191, 0) 72%),
+      linear-gradient(95deg, #0d4d48 0%, #096a62 100%);
+    box-shadow: 0 14px 34px -22px rgba(9, 77, 72, .9);
   }
   .obj-band::after {
     content: ''; position: absolute; left: 0; right: 0; bottom: 0;

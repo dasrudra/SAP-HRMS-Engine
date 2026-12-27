@@ -1440,16 +1440,6 @@
     you are about to change is then never in question, and on a row of four
     near-identical dropdowns that is the one thing worth signalling.
   */
-  .card-blue > .card-head {
-    background: linear-gradient(90deg, var(--navy-700) 0%, var(--blue-600) 100%);
-    color: #fff; border-bottom-color: transparent;
-  }
-  .card-blue > .card-head::before { background: #7cb1ff; }
-  .card-blue > .card-head:hover {
-    background: linear-gradient(90deg, var(--navy-800) 0%, var(--blue-500) 100%);
-    color: #fff;
-  }
-
   .cmp-picker {
     padding: 20px 22px 18px;
     background: linear-gradient(180deg, #e9f1fd 0%, #f7fbff 58%, var(--surface) 100%);
@@ -2387,6 +2377,70 @@
   .card-head:hover::before { height: 17px; }
 
   /*
+    EVERY SECTION'S HEADING IS THE SAME DARK GREEN BAR, on every screen, so
+    where one ends and the next begins is seen and not read. A chart's title
+    is one too. The card is edged and lit in the same colour under the pointer.
+
+    Inside .view, because the sign-in card is the login page's and not this.
+  */
+  .view { --h1: #0d4d48; --h2: #096a62; }
+  .view .card:has(> .card-head):hover, .view .chart-card:hover {
+    border-color: var(--h2);
+    box-shadow: 0 16px 34px -16px var(--h2), 0 0 0 1px var(--h2);
+  }
+  .view .card-head, .view .chart-head {
+    position: relative; overflow: hidden; color: #fff;
+    border-bottom: 1px solid transparent;
+    background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22);
+    transition: box-shadow .2s ease, padding .2s ease;
+  }
+  .view .card-head {
+    min-height: 40px; padding: 5px 18px;
+    font-size: 11.5px; letter-spacing: .09em;
+  }
+  .view .chart-head { padding: 9px 18px; align-items: center; }
+  .view .chart-head h2 { font-size: 13.5px; margin-bottom: 1px; color: #fff; }
+  .view .chart-head p { color: rgba(255, 255, 255, .86); }
+  .view .card-head::before { background: #fff; }
+  .view .card-head > *, .view .chart-head > * { position: relative; z-index: 1; }
+  /* A light that crosses the bar when the pointer comes onto it. */
+  .view .card-head::after, .view .chart-head::after {
+    content: ''; position: absolute; top: 0; bottom: 0; left: -30%; width: 22%;
+    background: linear-gradient(100deg, rgba(255, 255, 255, 0),
+      rgba(255, 255, 255, .30), rgba(255, 255, 255, 0));
+    transform: skewX(-18deg); pointer-events: none; opacity: 0;
+  }
+  .view .card-head:hover, .view .chart-head:hover {
+    color: #fff; padding-left: 24px;
+    background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4),
+                inset 0 0 26px rgba(255, 255, 255, .16);
+  }
+  .view .card-head:hover::before {
+    height: 18px; box-shadow: 0 0 10px rgba(255, 255, 255, .9);
+  }
+  .view .card-head:hover::after, .view .chart-head:hover::after {
+    animation: headSweep .8s ease;
+  }
+  @keyframes headSweep {
+    from { left: -30%; opacity: 1; } to { left: 110%; opacity: 1; }
+  }
+  .view .card-head .head-note { color: #fff; }
+  .view .card-head .report-btn {
+    background: rgba(255, 255, 255, .2); color: #fff;
+    border-color: rgba(255, 255, 255, .5); box-shadow: none;
+  }
+  .view .card-head .report-btn:hover {
+    background: #fff; color: var(--h2); border-color: #fff;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .view .card-head:hover::after, .view .chart-head:hover::after {
+      animation: none;
+    }
+  }
+
+  /*
     Download as Report.
 
     Pushed to the right end of the card head with margin-left:auto, so it needs
@@ -2441,19 +2495,6 @@
   .report-btn[disabled] {
     filter: grayscale(.5); cursor: progress;
     transform: none; box-shadow: none;
-  }
-  /* On the one card head that is a dark blue gradient, a pale blue button
-     would vanish into it. White at rest, and the same green on hover so the
-     answer to the cursor is the same wherever the button is. */
-  .card-blue > .card-head .report-btn {
-    background: rgba(255,255,255,.2); color: #fff;
-    border-color: rgba(255,255,255,.45);
-    box-shadow: none;
-  }
-  .card-blue > .card-head .report-btn:hover {
-    background: var(--green-bg); border-color: var(--green-bg);
-    color: var(--green-ink);
-    box-shadow: 0 6px 16px -6px rgba(0,0,0,.55);
   }
   @media (prefers-reduced-motion: reduce) {
     .report-btn, .report-btn:hover { transition: none; transform: none; }
@@ -2710,7 +2751,6 @@
     margin-left: auto; text-transform: none; letter-spacing: 0;
     font-size: 11px; font-weight: 600; color: var(--text-dim);
   }
-  .card-blue > .card-head .head-note { color: rgba(255,255,255,.72); }
   /* The approved policy, named in the card head and opened from it. Underlined
      rather than coloured: the head is already a blue field, so a blue link
      would be invisible on it and a bright one would outshout the heading. */
