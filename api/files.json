@@ -1,6 +1,6 @@
 {
- "at": "2026-12-27 05:09:25 UTC",
- "commit": "ee93925 The dark green heading on every screen",
+ "at": "2026-12-27 05:19:55 UTC",
+ "commit": "fa039cf The charts of KPI 1 and KPI 2 keep a plain title",
  "files": {
   "api/accounts-test.js": "d8cb827e052f3e21",
   "api/accounts.js": "66973f6468035bd2",
@@ -84,7 +84,7 @@
   "api/portal-content.js": "85cdd8775cb500a8",
   "api/portal-ui-test.js": "a7c26860454aaabc",
   "api/preview.js": "94921393a429feb5",
-  "api/public/app.css": "f3fa5ea986741703",
+  "api/public/app.css": "c5b1e8b0abb56594",
   "api/public/compare.html": "de26c4b6a72c2fd4",
   "api/public/demo.html": "339675f2bd32e017",
   "api/public/dialog.js": "f55e6bd1295ab507",
@@ -105,7 +105,7 @@
   "api/public/summary.html": "9e2cbb75b13cbe2e",
   "api/public/upload-parse.js": "d08bb575a4342da6",
   "api/public/uploads.html": "16920419021ce72d",
-  "api/report-test.js": "5fba0224eec7efca",
+  "api/report-test.js": "a71ce8242238caf6",
   "api/restart-eas.cmd": "cd13bed75d981b07",
   "api/restore.js": "56436814c5815cce",
   "api/roster-equivalence-test.js": "1385ffb45b416c78",
