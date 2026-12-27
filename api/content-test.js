@@ -617,16 +617,15 @@ async function main() {
   check('but the chips are still there to draw',
         (r.body.types || []).length > 0 && (r.body.modules || []).length === 5);
 
-  /*
-    'userguideline', 'guideline' and 'manual' all resolve to User Guideline.
-    Handing the raw list to the page would draw three identical chips.
-  */
+  /* The four folders, and one for each thing filed as something else. */
   const names = (r.body.types || []).map(function (t) { return t.name; });
-  check('THE DUPLICATE TYPE NAMES ARE COLLAPSED',
-        names.filter(function (n) { return n === 'User Guideline'; }).length === 1,
-        names.join(','));
-  check('and the catch-all is last, because it is the absence of a type',
-        names[names.length - 1] === content.LEARN_FALLBACK_TYPE, names.join(','));
+  check('THE LIBRARY HAS ITS FOUR FOLDERS, in their order',
+        names.slice(0, 4).join() ===
+          'SOP,Policy,User Manual,New Process & Modification' &&
+        names.indexOf('User Guideline') === -1, names.join(','));
+  check('and every document is in one that is there',
+        (r.body.docs || []).every(function (d) {
+          return names.indexOf(d.type) !== -1; }), names.join(','));
   check('Common does not split into businesses, the other four do',
         (r.body.modules || []).filter(function (m) { return !m.split; })
           .map(function (m) { return m.name; }).join(',') === 'Common',

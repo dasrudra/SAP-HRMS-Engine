@@ -4743,6 +4743,18 @@
     flex: 1; min-width: 150px; font-size: 11.6px; color: var(--ob-mid);
   }
   .obj-np-who.is-bad { color: #b42318; font-weight: 600; }
+  .obj-many { margin-top: 12px; }
+  .obj-many-d { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+  .obj-many-d label {
+    flex: 1; min-width: 130px; font-size: 11.8px; font-weight: 600;
+    color: var(--ob-mid);
+  }
+  .obj-many-d input {
+    display: block; width: 100%; box-sizing: border-box; margin-top: 4px;
+    padding: 8px 10px; border: 1px solid var(--ob-line-2); border-radius: 10px;
+    font: inherit; font-size: 13px; color: var(--ob-ink);
+    background: var(--ob-paper);
+  }
   .obj-nct { margin-top: 9px; font-size: 11.6px; color: var(--ob-mid); }
   /* The note somebody left against a whole month, before notes had periods. */
   .obj-oldnote {
@@ -5865,6 +5877,16 @@
   .pw-pick:hover .bw-disc, .pw-pick:focus-visible .bw-disc {
     transform: scale(1.06);
     box-shadow: 0 0 0 8px rgba(255, 255, 255, .07), 0 0 38px -2px var(--bw);
+  }
+
+  /* The folders of the library. Five of them fit across. */
+  .lrn-ring { gap: 20px; padding: 14px 0 34px; }
+  .lrn-ring .pw-pick { width: 232px; }
+  .lrn-chip-to { color: rgba(255, 255, 255, .55); font-size: 15px; }
+  .lrn-ring[hidden] { display: none; }
+  @media (max-width: 640px) {
+    .lrn-ring { gap: 12px; }
+    .lrn-ring .pw-pick { width: calc(50% - 6px); }
   }
 
   .pw-tools {

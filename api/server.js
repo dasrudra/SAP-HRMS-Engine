@@ -2270,22 +2270,11 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       }
 
     } else if (kind === obj.OBJ_KIND_TASK) {
-      const all = await objRead.readObjTasks();
-      all.tasks.forEach(function (t) { if (t.id === ref) task = t; });
-      if (!task) {
-        return res.status(404).json({ ok: false,
-          error: 'There is no objective with that id.' });
+      const role = await roleToNote(me, ref);
+      if (role.error) {
+        return res.status(role.status).json({ ok: false, error: role.error });
       }
-      if (!objWrite.objMayTick(me, task)) {
-        const theirs = me.assigned && me.assigned[task.id];
-        return res.status(403).json({ ok: false,
-          error: theirs
-            ? ('That objective is assigned to somebody else. Each person ' +
-               'keeps their own notes on it.')
-            : (me.reason ||
-               ('That objective belongs to the ' + task.group + ' module. ' +
-                'You can write notes on the ones for your own module.')) });
-      }
+      task = role.task;
       noteOwner = objWrite.objTickOwner(me, task);
       slots = obj.objSlotCount(period, task.frequency);
 
@@ -2466,6 +2455,124 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       return res.status(409).json({ ok: false, error: err.message,
                                     note: err.theirs });
     }
+    fail(res, err, 'could not save that note');
+  }
+});
+
+
+/** The unique role with this id, for somebody who may write on it. */
+async function roleToNote(me, ref) {
+  const task = (await objRead.readObjTasks()).tasks.filter(function (t) {
+    return t.id === ref; })[0];
+  if (!task) {
+    return { status: 404, error: 'There is no objective with that id.' };
+  }
+  if (!objWrite.objMayTick(me, task)) {
+    const theirs = me.assigned && me.assigned[task.id];
+    return { status: 403, error: theirs
+      ? ('That objective is assigned to somebody else. Each person ' +
+         'keeps their own notes on it.')
+      : (me.reason ||
+         ('That objective belongs to the ' + task.group + ' module. ' +
+          'You can write notes on the ones for your own module.')) };
+  }
+  return { task: task };
+}
+
+
+// ---------------------------------------------------------------------------
+// POST /api/objectives/note-period - one note on every day of a period.
+// ---------------------------------------------------------------------------
+/*
+  Body: { ref_id: 'OJT-014', from: '2026-12-20', to: '2026-12-23', note: '...' }
+
+  For somebody who was away and has caught up. It is the same as writing the
+  note on each of those days today, so today is green and the days before it
+  are yellow by the rule every other note goes by.
+
+  A DAY THAT IS MARKED IS LEFT AS IT IS. Writing over it would lose its note,
+  and turn a green day yellow.
+*/
+app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
+  try {
+    const body = req.body || {};
+    const bad = function (error) {
+      res.status(400).json({ ok: false, error: error }); };
+    const from = work.dateOf(body.from), to = work.dateOf(body.to);
+    const text = String(body.note || '').trim();
+    const periods = obj.objPeriods();
+    const now = new Date();
+
+    if (!from || !to) return bad('Choose both dates.');
+    if (to < from) return bad('The period ends before it starts.');
+    if (new Date(to + 'T00:00:00') > now) {
+      return bad('The period cannot go past today.');
+    }
+    if (periods.indexOf(from.slice(0, 7)) === -1 ||
+        periods.indexOf(to.slice(0, 7)) === -1) {
+      return bad('Those dates are outside the objective period (' + periods[0] +
+                 ' to ' + periods[periods.length - 1] + ').');
+    }
+    if (!text) return bad('Write the note first.');
+    if (text.length > NOTE_MAX) {
+      return bad('That note is too long - ' + NOTE_MAX + ' characters at ' +
+                 'most, and this one is ' + text.length + '.');
+    }
+
+    const me = await objWrite.objWhoAmI(req.user.employeeId, req.user.role);
+    const role = await roleToNote(me, String(body.ref_id || '').trim());
+    if (role.error) {
+      return res.status(role.status).json({ ok: false, error: role.error });
+    }
+    const task = role.task;
+    const freq = String(task.frequency).toUpperCase();
+    if (freq !== 'DAILY' && freq !== 'WEEKLY') {
+      return bad('Only a daily or a weekly role has days to choose.');
+    }
+
+    let there = 0, marked = 0;
+    for (const p of periods.filter(function (x) {
+      return x >= from.slice(0, 7) && x <= to.slice(0, 7); })) {
+      const first = p === from.slice(0, 7) ? Number(from.slice(8)) : 1;
+      const last = p === to.slice(0, 7) ? Number(to.slice(8)) : 31;
+      const days = obj.objWorkingDays(p);
+      const slots = [];
+      for (let i = 0; i < obj.objSlotCount(p, task.frequency); i++) {
+        const a = freq === 'DAILY' ? days[i] : i * 7 + 1;
+        const b = freq === 'DAILY' ? days[i] : i * 7 + 7;
+        if (a <= last && b >= first) slots.push(i);
+      }
+      there += slots.length;
+      if (!slots.length) continue;
+
+      const none = new Error('nothing to write');
+      try {
+        await objWrite.writeObjLog(p, obj.OBJ_KIND_TASK, task.id, function (had) {
+          const all = obj.objSlotCount(p, task.frequency);
+          const notes = Object.assign({}, had && had.notes);
+          const markedAt = Object.assign({}, had && had.marked_at);
+          let marks = obj.objMarksRead(had ? had.marks : '', all);
+          const free = slots.filter(function (i) {
+            return marks.charAt(i) !== obj.OBJ_DONE && !notes[i]; });
+          if (!free.length) throw none;
+          const at = Date.now();
+          free.forEach(function (i) {
+            notes[i] = { t: text, by: me.name, id: me.id, at: at, made: at, n: 1 };
+            markedAt[i] = at;
+            marks = obj.objMarksSet(marks, i, obj.OBJ_DONE);
+          });
+          marked += free.length;
+          return { notes: notes, markedAt: markedAt, marks: marks,
+                   noteSlot: free[0] };
+        }, { name: me.name, id: me.id }, objWrite.objTickOwner(me, task));
+      } catch (err) {
+        if (err !== none) throw err;
+      }
+    }
+    if (!there) return bad('There is no working day in that period.');
+    if (!marked) return bad('Every day in that period is marked already.');
+    res.json({ ok: true, marked: marked });
+  } catch (err) {
     fail(res, err, 'could not save that note');
   }
 });

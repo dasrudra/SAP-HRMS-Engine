@@ -1007,16 +1007,92 @@ async function main() {
     return r.json();
   };
 
+  /* The library opens on its folders. This file's own documents are looked
+     for by name, which lists them whichever folder they are in. */
+  const lrnFind = async function () {
+    await p.fill('#lrnSearch', 'TEST-PRT');
+    await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  };
+  const lrnOpen = async function () {
+    await p.goto(PAGE + '?view=learnings');
+    await p.waitForSelector('[data-folder]', { timeout: 20000 });
+    await lrnFind();
+  };
+  const lrnFolders = function () {
+    return p.evaluate(function () {
+      const box = document.getElementById('lrnFolders');
+      return (box.hidden ? [] : Array.prototype.slice.call(box.children))
+        .map(function (b) {
+          return b.dataset.folder + ' ' + (parseInt(b.querySelector('.bw-note')
+            .textContent, 10) || 0); }).join(', ');
+    });
+  };
+  const inFolder = function (docs, field, names) {
+    return names.map(function (n) {
+      return n + ' ' + docs.filter(function (d) { return d[field] === n; }).length;
+    }).join(', '); };
+  const SHELF4 = ['SOP', 'Policy', 'User Manual', 'New Process & Modification'];
+  const MODS = ['Common', 'MM', 'SD', 'PP', 'FI-CO'];
+
+  await db.query("UPDATE learn SET type = 'User Guideline' " +
+                 "WHERE file_id = 'TEST-PRT-2'");
+  let lDocs = (await serverShelf()).docs;
   await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForSelector('[data-folder]', { timeout: 20000 });
+  await p.waitForTimeout(400);
+  check('THE LIBRARY OPENS ON FOUR FOLDERS, with what is in each',
+        (await lrnFolders()).indexOf(inFolder(lDocs, 'type', SHELF4)) === 0 &&
+        !(await p.$('.lrn-card')), await lrnFolders());
+  await p.click('[data-folder="User Manual"]');
+  lDocs = lDocs.filter(function (d) { return d.type === 'User Manual'; });
+  check('  a User Guideline is in User Manual, and inside are the modules',
+        lDocs.some(function (d) { return d.id === 'TEST-PRT-2'; }) &&
+        await lrnFolders() === inFolder(lDocs, 'module', MODS),
+        await lrnFolders());
+  await p.click('[data-folder="MM"]');
+  lDocs = lDocs.filter(function (d) { return d.module === 'MM'; });
+  check('  INSIDE A MODULE ARE RMG AND MG',
+        await lrnFolders() === inFolder(lDocs, 'business', ['RMG', 'MG']),
+        await lrnFolders());
+  await p.click('[data-folder="RMG"]');
+  lDocs = lDocs.filter(function (d) { return d.business === 'RMG'; });
+  check('  and inside those the documents',
+        await lrnFolders() === '' &&
+        (await p.$$('.lrn-card')).length === lDocs.length &&
+        Boolean(await p.$('.lrn-card[data-id="TEST-PRT-2"]')));
+  await p.click('#lrnAdd');
+  check('  a new document goes in the folder that is open',
+        await p.evaluate(function () {
+          return ['type', 'module', 'business'].map(function (n) {
+            return document.querySelector('#modalBody [name="' + n + '"]').value;
+          }).join(); }) === 'User Manual,MM,RMG');
+  await p.keyboard.press('Escape');
+  await p.waitForTimeout(300);
+  await p.click('#lrnChips [data-to="1"]');
+  check('  each step of the way there goes back to it',
+        /^Common \d+, MM \d+/.test(await lrnFolders()) &&
+        (await p.$$('#lrnChips [data-to]')).length === 2, await lrnFolders());
+  await p.click('#lrnChips [data-to="0"]');
+  await p.click('[data-folder="SOP"]');
+  await p.click('[data-folder="Common"]');
+  check('  A DOCUMENT THAT IS NEITHER RMG NOR MG IS BESIDE THE TWO',
+        /^RMG \d+, MG \d+$/.test(await lrnFolders()) &&
+        Boolean(await p.$('.lrn-card[data-id="TEST-PRT-1"]')));
+  await db.query("UPDATE learn SET type = 'SOP' WHERE file_id = 'TEST-PRT-2'");
+
+  await lrnOpen();
   await p.waitForTimeout(400);
   let lrn = await shelfOf();
   let srv = await serverShelf();
+  const everyDoc = srv.count;
+  const mineOnly = function (d) { return d.title.indexOf('TEST-PRT') === 0; };
+  srv.docs = srv.docs.filter(mineOnly);
+  srv.count = srv.docs.length;
 
   check('the Learnings tab opens a page now, rather than saying it is coming',
         (await where(p)).dataPage === 'learnings' && lrn.cards.length > 0);
   check('THE LIBRARY IS WHAT THE SERVER SAYS IT IS',
-        lrn.library.n === String(srv.count) &&
+        lrn.library.n === String(everyDoc) &&
         lrn.cards.length === srv.count,
         JSON.stringify([lrn.library.n, srv.count, lrn.cards.length]));
   check('and the shelf starts on the library',
@@ -1102,8 +1178,7 @@ async function main() {
       type: 'SOP', module: 'MM', business: 'RMG'
     })
   });
-  await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await lrnOpen();
   await p.waitForTimeout(400);
 
   const marks = await p.evaluate(function (handId) {
@@ -1130,8 +1205,7 @@ async function main() {
                Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') },
     body: JSON.stringify({ id: HAND_ID })
   });
-  await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await lrnOpen();
   await p.waitForTimeout(400);
   lrn = await shelfOf();
   check('AND REMOVING IT PUTS THE LIBRARY BACK AS IT WAS',
@@ -1173,8 +1247,7 @@ async function main() {
   const OLD_DOC = DOCS[1];
   await db.query("UPDATE learn SET updated = '2020-01-10 10:00+06' " +
                  'WHERE file_id = $1', [OLD_DOC.file_id]);
-  await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await lrnOpen();
   await p.waitForTimeout(400);
   const updBtn = '[data-update="' + OLD_DOC.file_id + '"]';
   const covered = await p.evaluate(function (sel) {
@@ -1224,14 +1297,12 @@ async function main() {
   await db.query("DELETE FROM obj_log WHERE kind = 'LEARN' AND ref_id LIKE " +
                  "'TEST-PRT-%'");
   await open(p, 'USER');
-  await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await lrnOpen();
   check('  and nobody else has the button',
         await p.evaluate(function () {
           return document.querySelectorAll('[data-update]').length; }) === 0);
   await open(p, 'ADMIN');
-  await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await lrnOpen();
   await p.waitForTimeout(400);
 
   /*
@@ -1275,6 +1346,13 @@ async function main() {
   check('NEW DOCUMENT ASKS FOR A FILE AND NOT FOR A DRIVE LINK', lrnNoDrive);
   await p.fill('#modalBody [name="title"]', 'TEST-PRT zed manual');
   await p.click('#modalConfirm');
+  check('  nor is one added to no folder', await lrnSaid('It was not added') &&
+        /which folder/.test(await p.textContent('#modalBody')));
+  await p.click('#modalConfirm');
+  await p.waitForSelector('#lrnFile');
+  await p.selectOption('#modalBody [name="type"]', 'User Manual');
+  await p.selectOption('#modalBody [name="module"]', 'MM');
+  await p.click('#modalConfirm');
   check('  without one it says so', await lrnSaid('It was not added') &&
         /Choose the file/.test(await p.textContent('#modalBody')));
   await p.click('#modalConfirm');
@@ -1287,7 +1365,6 @@ async function main() {
         'the file', lrnKept === 'TEST-PRT zed manual' &&
         await p.inputValue('#modalBody [name="title"]') ===
           'TEST-PRT zed manual', lrnKept);
-  await p.selectOption('#modalBody [name="module"]', 'MM');
   let lrnBar = '';
   await p.route('**/api/learn/chunk', async function (route) {
     lrnBar = await p.textContent('.lrn-sending').catch(function () { return ''; });
@@ -1340,7 +1417,7 @@ async function main() {
         lrnPast + ' ' + lrnShows);
   await p.click('#lrnBack');
   await p.click('.lrn-shelf[data-shelf="library"]');
-  await p.waitForTimeout(300);
+  await lrnFind();
   await p.click('[data-remove="' + zedNew + '"]');
   const lrnWarned = await p.textContent('#modalBody');
   await p.click('#modalConfirm');
@@ -1353,8 +1430,7 @@ async function main() {
   await db.query('DELETE FROM learn_file WHERE file_id = $1', [zedId]);
   await db.query("DELETE FROM obj_log WHERE kind = 'LEARN' AND ref_id = ANY($1)",
                  [[zedId, zedNew]]);
-  await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await lrnOpen();
   await p.waitForTimeout(400);
 
   // =======================================================================
@@ -1386,9 +1462,9 @@ async function main() {
           function (b) { return b.textContent.replace(/\s+/g, ' ').trim(); }),
         lit: (document.querySelector('#lrnTree .lrn-folder.is-on') || {})
                .textContent,
-        litModule: (document.querySelector('#lrnTree .lrn-folder.is-on') || {})
+        litModule: (document.querySelector('#lrnTree .is-on') || {})
                      .getAttribute
-          ? document.querySelector('#lrnTree .lrn-folder.is-on')
+          ? document.querySelector('#lrnTree .is-on')
               .getAttribute('data-module')
           : null,
         files: document.querySelectorAll('#lrnFiles .lrn-file').length,
@@ -1477,7 +1553,7 @@ async function main() {
 
   const fileCount = r.files;
   check('All documents lists the whole shelf',
-        fileCount === srv.count, fileCount + ' of ' + srv.count);
+        fileCount === everyDoc, fileCount + ' of ' + everyDoc);
 
   const folders = await p.evaluate(function () {
     return document.querySelectorAll('#lrnTree .lrn-folder').length;
@@ -1536,7 +1612,7 @@ async function main() {
   await p.click('#lrnTree .lrn-folder.is-root');
   await p.waitForTimeout(250);
 
-  await p.click('#lrnFiles .lrn-file');
+  await p.click('#lrnFiles .lrn-file[data-id="TEST-PRT-1"]');
   await p.waitForTimeout(400);
   r = await reader();
   check('picking one from the list opens it',
@@ -1576,9 +1652,13 @@ async function main() {
   await p.click('.portal-tab[data-view="home"]');
   await p.waitForTimeout(400);
   await p.click('.portal-tab[data-view="learnings"]');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await p.waitForSelector('[data-folder]', { timeout: 20000 });
   await p.waitForTimeout(400);
   r = await reader();
+  check('  AT ITS FOLDERS, with nothing left in the search box',
+        /^SOP \d+, Policy \d+/.test(await lrnFolders()) &&
+        await p.inputValue('#lrnSearch') === '' && !(await p.$('.lrn-card')),
+        await lrnFolders());
   check('COMING BACK TO LEARNINGS SHOWS THE LIBRARY, not the document left ' +
         'open in the reader',
         r.open === false && r.libraryShown === true,
@@ -1593,10 +1673,9 @@ async function main() {
   lrn = await shelfOf();
   check('the search narrows the shelf, and says how far',
         lrn.cards.length === 1 && /TEST-PRT Monthly Close/.test(lrn.cards[0]) &&
-        lrn.tally === '1 of ' + srv.count,
+        lrn.tally === '1 of ' + everyDoc,
         JSON.stringify([lrn.cards, lrn.tally]));
-  await p.fill('#lrnSearch', '');
-  await p.waitForTimeout(250);
+  await lrnFind();
 
   /* ---- archiving ---- */
   /*
@@ -1663,6 +1742,7 @@ async function main() {
         thrown.length === 0, thrown.join(' | '));
 
   /* ---- the shelf ---- */
+  await p.fill('#lrnSearch', '');
   await p.click('.lrn-shelf[data-shelf="archived"]');
   await p.waitForTimeout(400);
   lrn = await shelfOf();
@@ -1729,12 +1809,12 @@ async function main() {
 
   /* ---- a viewer ---- */
   await open(p, 'USER');
-  await p.goto(PAGE + '?view=learnings');
-  await p.waitForSelector('.lrn-card', { timeout: 20000 });
+  await lrnOpen();
   await p.waitForTimeout(400);
   lrn = await shelfOf();
   check('A VIEWER READS THE WHOLE LIBRARY',
-        lrn.cards.length === (await serverShelf()).count,
+        lrn.library.n === String((await serverShelf()).count) &&
+        lrn.cards.length === (await serverShelf()).docs.filter(mineOnly).length,
         JSON.stringify(lrn.cards.length));
   check('AND IS OFFERED NO ARCHIVE BUTTON AT ALL',
         lrn.buttons.length === 0, JSON.stringify(lrn.buttons));
@@ -3685,6 +3765,52 @@ async function main() {
 
   check('a monthly objective has exactly one square, whatever month it is',
         ticked.squares === 1, JSON.stringify(ticked));
+
+  /*
+    ---- ONE NOTE FOR A PERIOD, on a daily role ----
+
+    The role is drawn as a daily one and the answer is given here, so nothing
+    of it is saved. objective-test.js has what the server does with it.
+  */
+  let manySent = null, manySays = { status: 400, contentType: 'application/json',
+    body: JSON.stringify({ ok: false, error: 'Zed says no.' }) };
+  await p.route('**/api/objectives/note-period', function (route) {
+    manySent = route.request().postDataJSON();
+    return route.fulfill(manySays); });
+  const manyOn = await p.evaluate(function (id) {
+    const S = window.__portalScreen, t = S.objTaskById(id);
+    const monthly = Boolean(document.querySelector('[data-obj-many]'));
+    t.frequency = 'Daily'; t.mine = true;
+    document.querySelector('[data-obj-close]').click();
+    document.querySelector('[data-obj-open="' + id + '"]').click();
+    document.querySelector('[data-obj-many]').click();
+    const d = new Date();
+    return { monthly: monthly,
+             today: document.querySelector('[data-obj-many-to]').value ===
+               S.OBJ.period + '-' + String(d.getDate()).padStart(2, '0') };
+  }, OBJ_ID);
+  await p.fill('[data-obj-many-from]', objSrv.periods[0] + '-05');
+  await p.fill('[data-obj-nbox]', 'Zed was away');
+  await p.click('[data-obj-many-keep]');
+  await p.waitForSelector('.obj-np-who.is-bad');
+  const manyKept = [await p.textContent('.obj-np-who.is-bad'),
+    await p.inputValue('[data-obj-nbox]'),
+    await p.inputValue('[data-obj-many-from]')].join('|');
+  manySays = { status: 200, contentType: 'application/json',
+               body: '{"ok":true,"marked":3}' };
+  await p.click('[data-obj-many-keep]');
+  await p.waitForSelector('[data-obj-many-from]', { state: 'detached' });
+  await p.waitForTimeout(900);
+  await p.unroute('**/api/objectives/note-period');
+  check('A DAILY ROLE HAS A DATE PERIOD, up to today, and a monthly one has not',
+        !manyOn.monthly && manyOn.today, JSON.stringify(manyOn));
+  check('  its two dates and its note are what is sent',
+        manySent.ref_id === OBJ_ID && manySent.note === 'Zed was away' &&
+        manySent.from === objSrv.periods[0] + '-05' &&
+        manySent.to > manySent.from, JSON.stringify(manySent));
+  check('  REFUSED, it says why and keeps what was typed',
+        manyKept === 'Zed says no.|Zed was away|' + objSrv.periods[0] + '-05',
+        manyKept);
 
   /*
     ---- THE NOTE IS WHAT TICKS IT, AND A CLICK ONLY OPENS THE NOTE ----
@@ -6672,7 +6798,8 @@ async function main() {
       made(10, { every: 6, on: { state: 'missed' } }),
       made(11, counted('RCA', 0, 'missed', '0 of 2', 'NUMBER')),
       made(12, counted('KPI', 0, 'pending', '')),
-      made(13, { every: 6 })];
+      made(13, Object.assign({ every: 6 }, counted('CROSS', 1, 'done',
+        '1 for the next quarter')))];
     S.renderObj(Object.assign({}, real, {
       plan: Object.assign({}, real.plan, { filled: true, count: 13,
                                            rows: rows.reverse() }) }));
@@ -6713,7 +6840,7 @@ async function main() {
         dn(7).won === 'Achieved is-l' && !dn(7).edge, JSON.stringify(dn(7)));
   check('  AND ONE THAT IS SHORT OF IT BY A HAIR DOES NOT SAY IT AT ALL',
         dn(1).won === '' && dn(1).pct === '99%' && !dn(1).edge &&
-        cards13.filter(function (c) { return c.won; }).length === 3,
+        cards13.filter(function (c) { return c.won; }).length === 4,
         JSON.stringify(dn(1)));
   const goes = function (no) { return dn(no).button + ' > ' + dn(no).goes; };
   check('EACH COUNTED ONE HAS THE WAY TO WHERE IT IS COUNTED, and no Record',
@@ -6722,14 +6849,17 @@ async function main() {
         goes(7) === 'View library > learnings',
         [goes(1), goes(2), goes(4), goes(7)].join(', '));
   check('  the others are recorded here, or updated once they have been',
-        [6, 10, 13].every(function (n) {
+        [6, 10].every(function (n) {
           return goes(n) === 'Record > opens'; }) &&
         goes(9) === 'Update > opens',
         [goes(6), goes(9)].join(', '));
   check('  THE PROJECTS AND THE ASSIGNMENTS HAVE ONE MARK AND A WAY THERE',
         goes(5) === 'View projects > projects' && dn(5).pct === '50%' &&
         goes(8) === 'View assignments > projects' && dn(5).pips === 1 && dn(8).pips === 1 &&
-        / Projects \u00b7 1 of 2 finished$/.test(dn(5).note),
+        goes(13) === 'View assignments > projects' &&
+        / Cross-Functional Assignments \u00b7 1 for the next quarter$/
+          .test(dn(13).note) &&
+        / Projects and Events \u00b7 1 of 2 finished$/.test(dn(5).note),
         [goes(5), goes(8), dn(5).note].join(', '));
   check('  and each says where its figure is from',
         dn(2).note === 'counted automatically from the RCA portal \u00b7 ' +
@@ -6779,10 +6909,15 @@ async function main() {
   };
   const wentTo = [await thereBy(1), await thereBy(2), await thereBy(7),
     await thereBy(8), await p.evaluate(function () {
+      return window.__portalScreen.PW.at; }),
+    await thereBy(5), await p.evaluate(function () {
+      return window.__portalScreen.PW.at || 'its circles'; }),
+    await thereBy(13), await p.evaluate(function () {
       return window.__portalScreen.PW.at; })];
   check('PRESSING ONE GOES TO THE ROLES, THE RCA PORTAL OR THE LIBRARY',
         wentTo.join() ===
-          'objective task,rca,learnings,projects,assignment', wentTo.join());
+          'objective task,rca,learnings,projects,departmental,projects,' +
+          'its circles,projects,cross', wentTo.join());
   const kpiMonth = objSrv.periods[0];
   await p.evaluate(function (m) { window.__portalScreen.OBJ.period = m; },
                    kpiMonth);

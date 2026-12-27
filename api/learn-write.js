@@ -77,8 +77,8 @@ function problemWith(fields) {
   if (String(f.title).trim().length > 300) {
     return 'That title is longer than 300 characters.';
   }
-  if (!known(f.type, content.learnTypeList())) {
-    return 'Pick what sort of document it is.';
+  if (!known(f.type, content.LEARN_FOLDERS)) {
+    return 'Pick which folder it goes in.';
   }
   if (!known(f.module, content.learnModuleList())) {
     return 'Pick which module it belongs to.';

@@ -146,7 +146,7 @@ async function main() {
           Object.assign({}, good, { title: '  ' }))));
   check('A TYPE THE LIBRARY DOES NOT USE IS REFUSED - a document filed ' +
         'under a type no chip matches is one nobody finds again',
-        /what sort of document/.test(write.problemWith(
+        /which folder/.test(write.problemWith(
           Object.assign({}, good, { type: 'Handbook' }))));
   check('and a module it does not use',
         /which module/.test(write.problemWith(

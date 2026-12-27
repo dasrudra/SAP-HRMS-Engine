@@ -391,17 +391,20 @@ async function remove(f, user) {
 
 
 /**
- * How each one that is to be finished stands, for the SMART objectives:
- * { kind, at, done, late }, where `at` is when it was entered and `late` is
- * when it was finished, if that was after the day it was due.
+ * How each one stands, for the SMART objectives: { kind, at, due, done, late },
+ * where `at` is when it was entered and `late` is when it was finished, if
+ * that was after the day it was due. An event is finished once it is over.
  */
 async function finished() {
+  const now = dayIs(new Date());
   return (await db.query(
-    `SELECT kind, status, due::text AS due, created_at, done_at FROM work_item
-      WHERE kind <> 'event'`)).map(function (r) {
+    `SELECT kind, status, starts::text AS starts, due::text AS due, created_at,
+            done_at FROM work_item`)).map(function (r) {
+    const event = r.kind === 'event';
     return { kind: r.kind, at: r.created_at.getTime(),
-             done: r.status === 'done',
-             late: finishedLate(r) ? r.done_at.getTime() : 0 };
+             due: r.due || (event && r.starts) || '',
+             done: standing(r, now).state === 'done',
+             late: !event && finishedLate(r) ? r.done_at.getTime() : 0 };
   });
 }
 

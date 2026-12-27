@@ -8,7 +8,7 @@
  *
  *   counted   from Unique Roles, the roles of the monthly closing among
  *             them, the RCA portal, the KPI Engine, the Learnings library, and
- *             the projects and assignments. Nobody types these.
+ *             the projects, events and assignments. Nobody types these.
  *   written   by hand, with a note: once a month, or once in three or six.
  *
  * NOTHING OF IT IS STORED. It is laid over the plan each time the plan is
@@ -64,7 +64,7 @@ const SMART = [
   { is: /go-to-market/, every: 6 },
   { is: /governance requirement/ },
   { is: /critical issue/, every: 6 },
-  { is: /coordination meeting/, every: 6,
+  { is: /coordination meeting/, from: 'CROSS', every: 6,
     was: /^conduct monthly coordination/,
     say: 'Establish regular coordination meetings with other TVL ' +
          'departments as needed.' }
@@ -247,20 +247,25 @@ function monthsOf(plan, periods) {
 /**
  * The projects or the assignments that were ENTERED in the six months:
  *
- *   { '2027-03': { all: 3, done: 2, lateN: 0, late: 0 } }
+ *   { '2027-03': { all: 3, done: 2, lateN: 0, late: 0, next: 1 } }
  *
  * All six are one entry, there from its first day and under its last month
  * like every entry of six. `late` is when the last one was finished that was
  * finished after it was due.
+ *
+ * ONE THAT IS DUE AFTER THE SIX MONTHS IS THE NEXT SIX MONTHS' TO FINISH. It
+ * is `next` and not one of `all`, unless it is finished already.
  */
 function entered(kinds) {
   return async function (months, periods) {
     if (!months.length) return {};          // they have not begun
-    const of = (await work.finished()).filter(function (w) {
+    const end = periods[periods.length - 1] + '-31';
+    const on = (await work.finished()).filter(function (w) {
       return kinds.indexOf(w.kind) !== -1 &&
              periods.indexOf(obj.objPeriodOf(new Date(w.at))) !== -1; });
+    const of = on.filter(function (w) { return w.done || !(w.due > end); });
     return { [periods[periods.length - 1]]: {
-      all: of.length,
+      all: of.length, next: on.length - of.length,
       done: of.filter(function (w) { return w.done; }).length,
       lateN: of.filter(function (w) { return w.late; }).length,
       late: Math.max.apply(null, [0].concat(of.map(function (w) {
@@ -276,8 +281,9 @@ function entered(kinds) {
   that has its own way of deciding it.
 */
 const READ = {
-  PROJECT: entered(['project']),
-  ASSIGNMENT: entered(['departmental', 'cross']),
+  PROJECT: entered(['project', 'event']),
+  ASSIGNMENT: entered(['departmental']),
+  CROSS: entered(['cross']),
 
   /** The RCAs written for each month, and when the last one needed was. */
   RCA: async function (months) {
@@ -405,28 +411,36 @@ function closing(tasks, log, periods, now) {
 }
 
 
+/* The ones that are to be finished, and what there is none of. */
+const FINISH = { PROJECT: 'projects or events', ASSIGNMENT: 'assignments',
+                 CROSS: 'assignments' };
+
 /**
  * The projects or the assignments of the six months.
  *
  * RED UNTIL EVERY ONE OF THEM IS FINISHED, while the six months run as well
  * as after them, with how many are as the percentage. Then it is green, or
  * yellow when any was finished after it was due. None entered is red too:
- * the objective is to finish them.
+ * the objective is to finish them. When all there is runs into the next six
+ * months, nothing is owed in these, and that is green.
  */
 function finishing(m, got) {
   const out = { value: 0, target: 100, fraction: 0, state: 'pending', at: 0,
                 says: '' };
   if (!got) return out;
+  const next = got.next ? got.next + ' for the next quarter' : '';
   if (!got.all) {
-    return Object.assign(out, { state: 'missed', says: 'no ' +
-      (m.auto === 'PROJECT' ? 'projects' : 'assignments') + ' added yet' });
+    return Object.assign(out, next
+      ? { state: 'done', fraction: 1, value: 100, says: next }
+      : { state: 'missed', says: 'no ' + FINISH[m.auto] + ' added yet' });
   }
   out.fraction = got.done / got.all;
   out.value = Math.floor(1000 * out.fraction) / 10;
   out.state = got.done < got.all ? 'missed' : got.lateN ? 'late' : 'done';
   out.at = out.state === 'late' ? got.late : 0;
   out.says = got.done + ' of ' + got.all + ' finished' +
-             (got.lateN ? ', ' + got.lateN + ' late' : '');
+             (got.lateN ? ', ' + got.lateN + ' late' : '') +
+             (next && ', ' + next);
   return out;
 }
 
@@ -442,7 +456,7 @@ function counted(m, period, now, auto) {
   const current = obj.objPeriodOf(now);
   const target = Number(m.target) || 1;
   const got = (auto || {})[m.auto];
-  if (m.auto === 'PROJECT' || m.auto === 'ASSIGNMENT') return finishing(m, got);
+  if (FINISH[m.auto]) return finishing(m, got);
   const roles = m.auto === 'UNIQUE_ROLES';
   // Nothing of the roles has come round yet, on the first of a month.
   if (period > current || !got || (roles && !got.due)) {

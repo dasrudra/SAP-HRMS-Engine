@@ -4754,7 +4754,7 @@ chk('  a changed row is not also counted as unchanged',
         'typed DONE 1 MONTH 6 settled',
         'typed NUMBER 7 QUARTER 1 open',
         'typed DONE 1 MONTH 6 settled',
-        'typed DONE 1 MONTH 6 settled']),
+        'CROSS PERCENT 100 MONTH 6 settled']),
       cHow.join(' | '));
   chk('  THE TWO THAT WERE RENAMED SAY THEIR NEW NAMES',
       c13[7].milestone ===
@@ -4802,7 +4802,8 @@ chk('  a changed row is not also counted as unchanged',
                auto: 'UNIQUE_ROLES' }])[0].auto === 'UNIQUE_ROLES');
   chk('  IT KNOWS WHICH OF THE SHEET\'S LINES THE PORTAL COUNTS',
       equal(SAID.filter(function (w) { return con.isCounted({ milestone: w }); }),
-            [SAID[0], SAID[1], SAID[2], SAID[3], SAID[4], SAID[6], SAID[7]]) &&
+            [SAID[0], SAID[1], SAID[2], SAID[3], SAID[4], SAID[6], SAID[7],
+             SAID[12]]) &&
       !con.isCounted({ milestone: 'Zed of its own', objective: 'Zed' }));
   const cHanded = cPlan(SAID);
   const cHandedWas = JSON.stringify(cHanded);
@@ -5027,9 +5028,9 @@ chk('  a changed row is not also counted as unchanged',
   const cSix = async function (rows, at) {
     wk.finished = async function () { return rows.map(function (r) {
       return { kind: r[0], at: new Date(r[1]).getTime(), done: r[2],
-               late: r[3] ? new Date(r[3]).getTime() : 0 }; }); };
+               late: r[3] ? new Date(r[3]).getTime() : 0, due: r[4] || '' }; }); };
     try {
-      const plan = con.connect(cPlan([SAID[4], SAID[7]]));
+      const plan = con.connect(cPlan([SAID[4], SAID[7], SAID[12]]));
       const got = await con.counts(plan, P6, at || cNow);
       return cAll(plan).map(function (m) {
         return con.entriesOf(m, cOld, P6, at || cNow, got).map(function (e) {
@@ -5039,16 +5040,32 @@ chk('  a changed row is not also counted as unchanged',
   const NOV = '2026-11-10T12:00:00', JAN = '2027-01-10T12:00:00';
   const s1 = await cSix([['project', NOV, true], ['project', JAN, false],
     ['project', '2026-09-10T12:00:00', false], ['departmental', NOV, true],
-    ['cross', NOV, true, '2026-12-02T12:00:00']], new Date(2027, 0, 15, 12));
+    ['cross', NOV, true, '2026-12-02T12:00:00'], ['cross', NOV, true]],
+    new Date(2027, 0, 15, 12));
   chk('THE SIX MONTHS ARE ONE ENTRY, red while a project of them is not ' +
       'finished, with its share',
       equal(s1[0], ['missed 50 1 of 2 finished']), JSON.stringify(s1[0]));
-  chk('  ALL FINISHED AND ONE OF THEM LATE IS YELLOW, both sorts of assignment',
-      equal(s1[1], ['late 100 2 of 2 finished, 1 late']), JSON.stringify(s1[1]));
+  chk('  ALL FINISHED AND ONE OF THEM LATE IS YELLOW, each sort of assignment ' +
+      'on its own objective',
+      equal(s1.slice(1), [['done 100 1 of 1 finished'],
+                          ['late 100 2 of 2 finished, 1 late']]),
+      JSON.stringify(s1.slice(1)));
   const s2 = await cSix([['project', NOV, true]]);
   chk('  ALL IN TIME IS GREEN, and none added is red',
       equal(s2, [['done 100 1 of 1 finished'],
+                 ['missed 0 no assignments added yet'],
                  ['missed 0 no assignments added yet']]), JSON.stringify(s2));
+  const s3 = await cSix([['project', NOV, false, '', '2027-05-20'],
+    ['event', NOV, false, '', '2027-04-01'],
+    ['departmental', NOV, false, '', '2027-05-20'],
+    ['departmental', NOV, false, '', '2027-03-31'],
+    ['cross', NOV, true, '', '2027-05-20'],
+    ['cross', NOV, false, '', '2027-04-20']]);
+  chk('ONE DUE AFTER THE SIX MONTHS IS FOR THE NEXT ONES AND STAYS GREEN',
+      equal(s3, [['done 100 2 for the next quarter'],
+                 ['missed 0 0 of 1 finished, 1 for the next quarter'],
+                 ['done 100 1 of 1 finished, 1 for the next quarter']]),
+      JSON.stringify(s3));
 
   const cBack = cOver('RCA', { '2026-10': rcas([inDec, inDec]),
                                '2026-11': rcas([inDec]) });
@@ -5377,6 +5394,86 @@ chk('  a changed row is not also counted as unchanged',
       closeIs.zed === '100',
       closeMark.status + ' ' + JSON.stringify([closeWas, closeIs]));
 
+  /*
+    ---- one note for every day of a period ----
+
+    From the first of the first month to today, with one day in it that has a
+    note of its own already.
+  */
+  await db.query(
+    `INSERT INTO obj_task (objective_id, objective_name, grp, kpi, frequency)
+     VALUES ('AAN-T2', 'Zed every day', 'ZED', false, 'Daily'),
+            ('AAN-T3', 'Zed every week', 'ZED', false, 'Weekly')`);
+  await db.query('INSERT INTO obj_task_owner VALUES ' +
+                 "('AAN-T2', $1, true, false), ('AAN-T3', $1, true, false)", [CN]);
+  const iso = function (d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+           '-' + String(d.getDate()).padStart(2, '0'); };
+  const DAY = 86400000, noon = new Date(); noon.setHours(12, 0, 0, 0);
+  const span = async function (body, role) {
+    return cPost('/api/objectives/note-period', Object.assign({ ref_id: 'AAN-T2',
+      from: KM[0] + '-01', to: iso(noon), note: 'Zed was away' }, body), role); };
+  await keepNote({ kind: 'TASK', ref_id: 'AAN-T2', period: KM[0], slot: 2,
+                   note: 'Zed own' }, CN);
+
+  const spanNo = [await span({ from: '' }), await span({ to: KM[0] + '-31' }),
+    await span({ from: iso(noon), to: KM[0] + '-01' }),
+    await span({ to: iso(new Date(noon.getTime() + DAY)) }),
+    await span({ note: '  ' }), await span({ from: '2020-01-01' }),
+    await span({ ref_id: 'AAN-T1' }), await span({ ref_id: 'AAN-T9' })]
+    .map(function (r) { return r.error; });
+  chk('A PERIOD WITH SOMETHING WRONG IN IT IS REFUSED, and says what',
+      spanNo[0] === 'Choose both dates.' && spanNo[1] === undefined &&
+      /ends before/.test(spanNo[2]) && /past today/.test(spanNo[3]) &&
+      /Write the note/.test(spanNo[4]) && /outside/.test(spanNo[5]) &&
+      /daily or a weekly/.test(spanNo[6]) && /no objective/.test(spanNo[7]),
+      spanNo.join(' | '));
+
+  const spanOk = await span({});
+  const spanSeen = {};
+  (await db.query("SELECT period, marks, marked_at, notes, owner_id FROM obj_log " +
+                  "WHERE ref_id = 'AAN-T2'")).forEach(function (r) {
+    spanSeen[r.period] = r; });
+  const spanWrong = [];
+  let spanDays = 0;
+  KM.filter(function (m) { return m <= iso(noon).slice(0, 7); })
+    .forEach(function (m) {
+      const r = spanSeen[m] || { marks: '', marked_at: {}, notes: {} };
+      const st = obj.objTaskState({ frequency: 'Daily' }, r.marks, m, noon,
+                                  r.marked_at);
+      obj.objWorkingDays(m).forEach(function (d, i) {
+        const day = m + '-' + String(d).padStart(2, '0');
+        const want = day > iso(noon) ? 'pending'
+          : day === iso(noon) ? 'done' : 'late';
+        const said = (r.notes[i] || {}).t;
+        const own = m === KM[0] && i === 2;
+        if (day <= iso(noon)) spanDays++;
+        if (st.cells[i].state !== want || said !== (want === 'pending'
+              ? undefined : own ? 'Zed own' : 'Zed was away') ||
+            r.owner_id !== CN) {
+          spanWrong.push(day + ' ' + st.cells[i].state + ' ' + said);
+        }
+      });
+    });
+  chk('ONE NOTE MARKS EVERY DAY OF A PERIOD: today green, those before it ' +
+      'yellow, and none after it', spanOk.ok && spanDays > 0 &&
+      !spanWrong.length, JSON.stringify(spanOk) + spanWrong.slice(0, 4).join());
+  chk('  A DAY THAT HAD ITS OWN NOTE KEEPS IT, and again there is nothing left',
+      spanSeen[KM[0]].notes[2].t === 'Zed own' &&
+      /marked already/.test((await span({})).error));
+  const wk1 = await span({ ref_id: 'AAN-T3', from: KM[0] + '-07',
+                           to: KM[0] + '-08' });
+  const wkRow = (await db.query("SELECT marks, notes FROM obj_log WHERE " +
+                                "ref_id = 'AAN-T3'"))[0];
+  chk('  a weekly role has the weeks those days are in',
+      wk1.marked === 2 && Object.keys(wkRow.notes).join() === '0,1',
+      JSON.stringify([wk1, wkRow]));
+  const spanTheirs = await keepPost('/api/objectives/note-period',
+    { ref_id: 'AAN-T2', from: KM[0] + '-01', to: KM[0] + '-05', note: 'Zed' },
+    '20995405');
+  chk('  and somebody else cannot do it for them', spanTheirs.status === 403,
+      spanTheirs.status + ' ' + JSON.stringify(spanTheirs.body));
+
   /* ---- and a project, from the day it is entered to when it is finished */
   await db.query(
     `INSERT INTO obj_plan (milestone_id, row_id, category, weight, objective,
@@ -5395,6 +5492,13 @@ chk('  a changed row is not also counted as unchanged',
   const projOn = await projSee();
   await cPost('/api/work/save', { id: projMade.item.id, status: 'done' });
   const projDone = await projSee();
+  const evMade = await cPost('/api/work/save', { kind: 'event',
+    title: 'Zed event', starts: '2026-10-05' });
+  const evOver = await projSee();
+  await cPost('/api/work/remove', { id: evMade.item.id }, 'ADMIN');
+  chk('AN EVENT IS ON OBJECTIVE 5 TOO, finished once it is over',
+      evOver.all === projDone.all + 1 && evOver.done === projDone.done + 1,
+      JSON.stringify([projDone, evOver]));
   await cPost('/api/work/remove', { id: projMade.item.id }, 'ADMIN');
   const projGone = await projSee();
   chk('A PROJECT IS ON OBJECTIVE 5 FROM THE DAY IT IS ENTERED, red until it ' +

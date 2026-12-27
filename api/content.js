@@ -85,6 +85,21 @@ const LEARN_TYPES = [
 ];
 const LEARN_FALLBACK_TYPE = 'Document';
 
+/**
+ * The four folders of the library, which are the types a document can have.
+ * What the Drive folder called a User Guideline is a User Manual here.
+ */
+const LEARN_FOLDERS = [
+  { name: 'SOP',                        accent: 0 },
+  { name: 'Policy',                     accent: 2 },
+  { name: 'User Manual',                accent: 1 },
+  { name: 'New Process & Modification', accent: 3 }
+];
+function learnFolder(type) {
+  const t = String(type || '').trim() || LEARN_FALLBACK_TYPE;
+  return t === 'User Guideline' ? 'User Manual' : t;
+}
+
 const LEARN_MODULES = [
   { match: 'common', name: 'Common', accent: 3 },
   { match: 'mm',     name: 'MM',     accent: 0 },
@@ -1172,7 +1187,7 @@ async function readLearn(options) {
 
     return {
       title: String(r.title).trim(),
-      type: String(r.type || '').trim() || LEARN_FALLBACK_TYPE,
+      type: learnFolder(r.type),
       module: String(r.module || '').trim(),
       business: String(r.business || '').trim(),
       kind: String(r.kind || '').trim() || 'file',
@@ -1208,9 +1223,18 @@ async function readLearn(options) {
     };
   });
 
+  // Anything filed as something else has a folder too, or nobody finds it.
+  const folders = LEARN_FOLDERS.slice();
+  docs.forEach(function (d) {
+    if (!folders.some(function (f) { return f.name === d.type; })) {
+      folders.push({ name: d.type, accent: 3 });
+    }
+  });
+
   return {
     docs: docs,
-    types: learnTypeList(),
+    types: folders,
+    folders: LEARN_FOLDERS,
     modules: learnModuleList(),
     businesses: LEARN_BUSINESS,
     count: docs.length,
@@ -1238,7 +1262,7 @@ module.exports = {
     definitions follow, for the same reason.
   */
   rcaMonthOf, rcaMonths, rcaByMonth,
-  LEARN_TYPES, LEARN_MODULES,
+  LEARN_TYPES, LEARN_MODULES, LEARN_FOLDERS,
   LEARN_BUSINESS, LEARN_FALLBACK_TYPE, LEARN_FRESH_DAYS,
   shortDate, idStamp,
   faqEntries,
