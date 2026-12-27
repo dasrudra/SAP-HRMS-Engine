@@ -2379,17 +2379,17 @@
   /*
     EVERY SECTION'S HEADING IS THE SAME DARK GREEN BAR, on every screen, so
     where one ends and the next begins is seen and not read. The card
-    is edged and lit in the same colour under the pointer. The two charts on
-    Comparison have it as well; those on KPI 1 and KPI 2 are plain.
+    is edged and lit in the same colour under the pointer. A chart's title
+    is plain.
 
     Inside .view, because the sign-in card is the login page's and not this.
   */
   .view { --h1: #0d4d48; --h2: #096a62; }
-  .view .card:has(> .card-head):hover, #view-compare .chart-card:hover {
+  .view .card:has(> .card-head):hover {
     border-color: var(--h2);
     box-shadow: 0 16px 34px -16px var(--h2), 0 0 0 1px var(--h2);
   }
-  .view .card-head, #view-compare .chart-head {
+  .view .card-head {
     position: relative; overflow: hidden; color: #fff;
     border-bottom: 1px solid transparent;
     background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
@@ -2400,19 +2400,16 @@
     min-height: 40px; padding: 5px 18px;
     font-size: 11.5px; letter-spacing: .09em;
   }
-  #view-compare .chart-head { padding: 9px 18px; align-items: center; }
-  #view-compare .chart-head h2 { font-size: 13.5px; margin-bottom: 1px; color: #fff; }
-  #view-compare .chart-head p { color: rgba(255, 255, 255, .86); }
   .view .card-head::before { background: #fff; }
-  .view .card-head > *, #view-compare .chart-head > * { position: relative; z-index: 1; }
+  .view .card-head > * { position: relative; z-index: 1; }
   /* A light that crosses the bar when the pointer comes onto it. */
-  .view .card-head::after, #view-compare .chart-head::after {
+  .view .card-head::after {
     content: ''; position: absolute; top: 0; bottom: 0; left: -30%; width: 22%;
     background: linear-gradient(100deg, rgba(255, 255, 255, 0),
       rgba(255, 255, 255, .30), rgba(255, 255, 255, 0));
     transform: skewX(-18deg); pointer-events: none; opacity: 0;
   }
-  .view .card-head:hover, #view-compare .chart-head:hover {
+  .view .card-head:hover {
     color: #fff; padding-left: 24px;
     background: linear-gradient(95deg, var(--h1) 0%, var(--h2) 100%);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4),
@@ -2421,7 +2418,7 @@
   .view .card-head:hover::before {
     height: 18px; box-shadow: 0 0 10px rgba(255, 255, 255, .9);
   }
-  .view .card-head:hover::after, #view-compare .chart-head:hover::after {
+  .view .card-head:hover::after {
     animation: headSweep .8s ease;
   }
   @keyframes headSweep {
@@ -2436,7 +2433,7 @@
     background: #fff; color: var(--h2); border-color: #fff;
   }
   @media (prefers-reduced-motion: reduce) {
-    .view .card-head:hover::after, #view-compare .chart-head:hover::after {
+    .view .card-head:hover::after {
       animation: none;
     }
   }

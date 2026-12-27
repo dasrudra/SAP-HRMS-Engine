@@ -106,7 +106,7 @@ async function main() {
     /* and every heading on it is the one green bar */
     const bars = await page.evaluate(function () {
       return [].map.call(
-        document.querySelectorAll('.view .card-head, #view-compare .chart-head'),
+        document.querySelectorAll('.view .card-head'),
         function (h) {
           const t = h.querySelector('h2') || h;
           return getComputedStyle(h).backgroundImage + getComputedStyle(t).color;
@@ -118,8 +118,8 @@ async function main() {
                          'rgb(9, 106, 98) 100%)rgb(255, 255, 255)'; }),
           JSON.stringify(bars));
 
-    /* but the charts of KPI 1 and KPI 2 keep a plain title */
-    if (/^kpi/.test(screen.file)) {
+    /* but a chart keeps a plain title */
+    if (/^(kpi|compare)/.test(screen.file)) {
       const plain = await page.evaluate(function () {
         return [].map.call(document.querySelectorAll('.chart-head'),
           function (h) { return getComputedStyle(h).backgroundImage; });
