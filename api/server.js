@@ -5985,6 +5985,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 })();
 
 app.listen(PORT, HOST, function () {
+  require('./dhaka-link').watch();
   const lan = lanAddresses();
   console.log('');
   console.log('  TVL-EAS is running.');
