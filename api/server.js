@@ -1500,6 +1500,13 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       // How far along each person is, for everybody.
       everyone: everyone,
 
+      // And every unique role there is, for everybody to look up. What it is
+      // and nothing else: not whose, and not how it stands.
+      roles: tasks.tasks.filter(function (t) { return !t.kpi; })
+        .map(function (t) {
+          return { id: t.id, name: t.name, frequency: t.frequency,
+                   group: t.group, area: t.area }; }),
+
       /*
         ---- and whose roles can be opened, for an admin and nobody else ----
 
@@ -2202,6 +2209,10 @@ app.post(['/api/objectives/tick-milestone', '/api/objectives/record-milestone'],
 
   The permission depends on the kind: the SMART objectives are everybody's,
   and a unique role needs the same rule as ticking it.
+
+  A NOTE THAT WAS WRITTEN FOR A PERIOD OF DAYS IS ONE NOTE. Changed on any of
+  them it is changed on all of them, and taken away it takes every mark it
+  made. Notes of one period were first written by one person at one moment.
 */
 const NOTE_MAX = 1000;             // Config.gs OBJECTIVE.NOTE_MAX
 
@@ -2303,6 +2314,24 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
     let saved = null;
     let noteMarks = null;
+    let shared = null;               // the note as it was, of a unique role
+    const at = Date.now();
+    const twinsIn = function (notes) {
+      return Object.keys(notes || {}).filter(function (k) {
+        return shared && shared.made && notes[k].made === shared.made &&
+               notes[k].id === shared.id;
+      });
+    };
+    const again = function (was) {
+      return Object.assign({}, was, {
+        t: text, by: me.name, id: me.id, at: at,
+        /*
+          WHEN IT WAS FIRST WRITTEN SURVIVES AN EDIT. "Saved on the 3rd,
+          edited on the 9th" is a different account of a month from
+          "saved on the 9th", and only the first one is true.
+        */
+        made: (was && was.made) || at, n: ((was && was.n) || 0) + 1 });
+    };
     await objWrite.writeObjLog(period, kind, row, function (had) {
       const notes = {};
       const hadNotes = (had && had.notes) || {};
@@ -2310,7 +2339,9 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
       const key = String(slot);
       const before = notes[key];
-      const at = Date.now();
+      if (task) shared = before || null;
+      const keys = [key].concat(twinsIn(notes).filter(function (k) {
+        return k !== key; }));
 
       /*
         IT IS EVERYBODY'S, SO TWO PEOPLE CAN BE WRITING IT AT ONCE. The page
@@ -2342,20 +2373,9 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
         throw err;
       }
 
-      if (!text) {
-        delete notes[key];
-      } else {
-        notes[key] = {
-          t: text, by: me.name, id: me.id, at: at,
-          /*
-            WHEN IT WAS FIRST WRITTEN SURVIVES AN EDIT. "Saved on the 3rd,
-            edited on the 9th" is a different account of a month from
-            "saved on the 9th", and only the first one is true.
-          */
-          made: (before && before.made) || at,
-          n: ((before && before.n) || 0) + 1
-        };
-      }
+      keys.forEach(function (k) {
+        if (text) notes[k] = again(notes[k]); else delete notes[k];
+      });
       saved = notes[key] || null;
 
       /*
@@ -2400,9 +2420,10 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       else if (figure !== undefined) fields.value = figure;
       if (smart && smart.auto) return fields;
 
-      const marks = obj.objMarksSet(
-        obj.objMarksRead(had ? had.marks : '', slots), slot,
-        text ? obj.OBJ_DONE : obj.OBJ_PENDING);
+      const marks = keys.reduce(function (m, k) {
+        return obj.objMarksSet(m, Number(k),
+                               text ? obj.OBJ_DONE : obj.OBJ_PENDING);
+      }, obj.objMarksRead(had ? had.marks : '', slots));
 
       const markedAt = {};
       const hadTimes = (had && had.marked_at) || {};
@@ -2410,11 +2431,36 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
         const n = Number(hadTimes[k]);
         if (n > 0) markedAt[String(Number(k))] = n;
       });
-      if (text) markedAt[key] = at; else delete markedAt[key];
+      keys.forEach(function (k) {
+        if (text) markedAt[k] = at; else delete markedAt[k]; });
 
       noteMarks = { marks: marks, markedAt: markedAt };
       return Object.assign(fields, noteMarks);
     }, { name: me.name, id: me.id }, noteOwner, others, months);
+
+    // And on the days of it that are in another month.
+    for (const p of (shared && shared.made ? periods : [])) {
+      if (p === period) continue;
+      const there = (await db.query(
+        `SELECT notes FROM obj_log WHERE period = $1 AND kind = $2
+            AND ref_id = $3 AND owner_id = $4`, [p, kind, ref, noteOwner]))[0];
+      if (!there || !twinsIn(there.notes).length) continue;
+      await objWrite.writeObjLog(p, kind, ref, function (had) {
+        const notes = Object.assign({}, had.notes);
+        const markedAt = Object.assign({}, had.marked_at);
+        let marks = obj.objMarksRead(had.marks,
+                                     obj.objSlotCount(p, task.frequency));
+        const keys = twinsIn(notes);
+        keys.forEach(function (k) {
+          if (text) { notes[k] = again(notes[k]); markedAt[k] = at; }
+          else { delete notes[k]; delete markedAt[k]; }
+          marks = obj.objMarksSet(marks, Number(k),
+                                  text ? obj.OBJ_DONE : obj.OBJ_PENDING);
+        });
+        return { notes: notes, markedAt: markedAt, marks: marks,
+                 noteSlot: Number(keys[0]) || 0 };
+      }, { name: me.name, id: me.id }, noteOwner);
+    }
 
     /*
       AND THE REPLY CARRIES THE SQUARE'S NEW COLOUR.
@@ -2531,6 +2577,7 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
     }
 
     let there = 0, marked = 0;
+    const at = Date.now();           // one moment, because it is one note
     for (const p of periods.filter(function (x) {
       return x >= from.slice(0, 7) && x <= to.slice(0, 7); })) {
       const first = p === from.slice(0, 7) ? Number(from.slice(8)) : 1;
@@ -2555,9 +2602,9 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
           const free = slots.filter(function (i) {
             return marks.charAt(i) !== obj.OBJ_DONE && !notes[i]; });
           if (!free.length) throw none;
-          const at = Date.now();
           free.forEach(function (i) {
-            notes[i] = { t: text, by: me.name, id: me.id, at: at, made: at, n: 1 };
+            notes[i] = { t: text, by: me.name, id: me.id, at: at, made: at,
+                         n: 1, from: from, to: to };
             markedAt[i] = at;
             marks = obj.objMarksSet(marks, i, obj.OBJ_DONE);
           });

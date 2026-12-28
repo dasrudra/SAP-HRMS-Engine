@@ -1193,6 +1193,11 @@
         <div class="obj-stats tiles" id="objStats"></div>
 
         <div class="obj-listhead">
+          <div class="obj-pick obj-who" id="objWho" role="group"
+               aria-label="What is listed" hidden>
+            <button type="button" data-who="people">Everyone</button>
+            <button type="button" data-who="roles">All Unique Roles</button>
+          </div>
           <!--
             The month being recorded against. It is a picker and not just a
             heading because a milestone is closed off after the month ends -
@@ -5103,6 +5108,23 @@
   }
 
 
+  /** Whether Everyone has been turned over to the list of every role. */
+  function objOfRoles() {
+    return OBJ.sheet === 'all' && OBJ.roles === true;
+  }
+
+
+  /** Every unique role there is, to be read. */
+  function objRolesList(list) {
+    return list.map(function (t) {
+      return '<div class="obj-card is-role">' +
+        '<div class="obj-card-s">' + escapeHtml(t.id) + '</div>' +
+        '<div class="obj-card-t">' + escapeHtml(t.name) + '</div>' +
+        objChips(t) + '</div>';
+    }).join('');
+  }
+
+
   function renderObj(data) {
     const sub = document.getElementById('objSub');
     if (sub) {
@@ -5153,6 +5175,14 @@
       if (tab) tab.hidden = !t[2];
       if (count) count.textContent = t[2] ? t[2].rows.length : '';
     });
+
+    byId('objWho').hidden = OBJ.sheet !== 'all';
+    byId('objWho').querySelectorAll('button').forEach(function (b) {
+      const on = (b.dataset.who === 'roles') === objOfRoles();
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    byId('view-objective').classList.toggle('is-roles', objOfRoles());
 
     objLens();
     renderObjStats(data);
@@ -5525,7 +5555,8 @@
       and those tabs are lists of people - a module chip there would read
       as a filter and do nothing, which is worse than not being offered.
     */
-    if (objOfPeople()) { box.innerHTML = ''; return; }
+    if (objOfPeople() && !objOfRoles()) { box.innerHTML = ''; return; }
+    const listed = (objOfRoles() ? data.roles : data.tasks.list) || [];
 
     /*
       ON THE SMART OBJECTIVE SIDE THE CHIPS FILTER BY WEIGHT.
@@ -5567,19 +5598,19 @@
     }
 
     const counts = {};
-    (data.tasks.list || []).forEach(function (t) {
+    listed.forEach(function (t) {
       counts[t.group] = (counts[t.group] || 0) + 1;
     });
 
     let html = '<button class="obj-filter' +
-      (OBJ.group === 'ALL' ? ' is-on' : '') + '" data-group="ALL">All<i>' + data.tasks.count + '</i></button>';
+      (OBJ.group === 'ALL' ? ' is-on' : '') + '" data-group="ALL">All<i>' + listed.length + '</i></button>';
 
     // EAS first, when there is one to put first - it is the only chip most
     // people ever press. It says EAS rather than Mine because on this page
     // "mine" is whatever module is against your name, and for the
     // department head that is nearly all ninety, which is not a personal
     // list by any reading.
-    const mine = (data.tasks.list || []).filter(function (t) { return t.mine; });
+    const mine = listed.filter(function (t) { return t.mine; });
     if (mine.length) {
       html += '<button class="obj-filter' +
         (OBJ.group === 'MINE' ? ' is-on' : '') + '" data-group="MINE">EAS<i>' + mine.length + '</i></button>';
@@ -5620,7 +5651,7 @@
       saying "due in December". Those are a real thing to want to look at.
     */
     const freqs = {};
-    (data.tasks.list || []).forEach(function (t) {
+    listed.forEach(function (t) {
       const f = String(t.frequency || '').trim();
       if (f) freqs[f] = (freqs[f] || 0) + 1;
     });
@@ -6167,7 +6198,7 @@
 
 
   function objDrawList(box, data) {
-    if (OBJ.sheet === 'all') {
+    if (OBJ.sheet === 'all' && !objOfRoles()) {
       box.innerHTML = renderObjEveryone(data);
       return;
     }
@@ -6210,7 +6241,7 @@
     }
 
     // ---- the ninety ----
-    if (!data.tasks.filled) {
+    if (!data.tasks.filled && !objOfRoles()) {
       box.innerHTML = '<div class="obj-empty"><strong>' +
         'The Unique Roles sheet is empty</strong><span>' +
         'Copy A1:L91 from the Objective_Unique Roles sheet of the workbook ' +
@@ -6221,7 +6252,8 @@
     // Module and frequency NARROW each other - one chip at a time within
     // each row, but the two rows combine. "The daily FI checks" is a real
     // list; "SD or Weekly" is not a question anybody asks.
-    const list = (data.tasks.list || []).filter(function (t) {
+    const list = ((objOfRoles() ? data.roles : data.tasks.list) || [])
+      .filter(function (t) {
       if (OBJ.freq !== 'ALL' &&
           String(t.frequency || '').trim() !== OBJ.freq) return false;
       if (OBJ.group === 'ALL') return true;
@@ -6236,6 +6268,7 @@
       return;
     }
 
+    if (objOfRoles()) { box.innerHTML = objRolesList(list); return; }
     box.innerHTML = list.map(function (t) {
       return (t.id === OBJ.openId) ? objTaskOpen(t, data) : objTaskCard(t, data);
     }).join('');
@@ -6960,7 +6993,9 @@
       '<div class="obj-np-f">' +
         '<span class="obj-np-who" data-obj-nsay>' + who + '</span>' +
         (opts.mine
-          ? '<button class="obj-btn" data-obj-note-edit>Edit</button>'
+          ? (smart ? '' : '<button class="obj-btn is-off" data-obj-note-off>' +
+              'Remove</button>') +
+            '<button class="obj-btn" data-obj-note-edit>Edit</button>'
           : '') +
       '</div>' +
     '</div>';
@@ -7249,7 +7284,7 @@
           ? objManyPanel()
           : openNote
           ? objNotePanel({
-              label: objSlotLabel(t.frequency, openNote.slot, data.period, data),
+              label: objNoteOn(t, openNote.slot, data),
               note: notes[String(openNote.slot)] || null,
               mine: Boolean(t.mine)
             })
@@ -7322,6 +7357,34 @@
     }
     n.busy = false;
     if (OBJ.data) renderObjList(OBJ.data);
+  }
+
+
+  /** The places in the month that carry the same note of a period as this. */
+  function objNoteTwins(notes, note) {
+    return Object.keys(notes || {}).filter(function (k) {
+      return note && note.made && notes[k].made === note.made &&
+             notes[k].id === note.id;
+    }).map(Number).sort(function (a, b) { return a - b; });
+  }
+
+
+  /** What the open note is on: its day, or its whole period. */
+  function objNoteOn(t, slot, data) {
+    const note = (t.notes || {})[String(slot)];
+    const on = objNoteTwins(t.notes, note);
+    if (!note || (on.length < 2 && !note.from)) {
+      return objSlotLabel(t.frequency, slot, data.period, data);
+    }
+    // One written before the dates were kept says the days it is on.
+    const day = function (i) {
+      const work = (data.days || {}).work || [];
+      return data.period + '-' + String(
+        String(t.frequency).toUpperCase() === 'WEEKLY' ? i * 7 + 1 : work[i])
+        .padStart(2, '0'); };
+    const from = pwDate(note.from || day(on[0]));
+    const to = pwDate(note.to || day(on[on.length - 1]));
+    return from === to ? from : from + ' to ' + to;
   }
 
 
@@ -7505,14 +7568,18 @@
   }
 
 
-  /** Takes the mark off the SMART entry that is open, and its note with it. */
+  /** Takes away the mark that is open, and its note with it. */
   async function objUnmark() {
     const n = OBJ.note;
-    const m = n && objSmartById(n.ref);
-    if (!m || n.busy) return;
+    if (!n || n.busy) return;
+    const task = n.kind === 'TASK' ? objTaskById(n.ref) : null;
+    const m = task || objSmartById(n.ref);
+    if (!m) return;
     const yes = await easDialog.confirm({
-      title: 'Remove this mark?',
-      subtitle: objEntryName(objMonthOf(m, n.period)),
+      title: task && objNoteTwins(task.notes, objNoteAt(n)).length > 1
+        ? 'Remove all marks of this period?' : 'Remove this mark?',
+      subtitle: task ? objNoteOn(task, n.slot, OBJ.data)
+        : objEntryName(objMonthOf(m, n.period)),
       body: objNoteAt(n) ? '<p>Its note goes with it.</p>' : '',
       confirmLabel: 'Remove mark',
       tone: 'danger'
@@ -7535,8 +7602,10 @@
     const task = objTaskById(n.ref);
     if (!task) return;
     task.notes = task.notes || {};
-    if (note) task.notes[String(n.slot)] = note;
-    else delete task.notes[String(n.slot)];
+    objNoteTwins(task.notes, objNoteAt(n)).concat(n.slot).forEach(function (k) {
+      if (note) task.notes[String(k)] = note;
+      else delete task.notes[String(k)];
+    });
   }
 
 
@@ -7852,6 +7921,13 @@
       OBJ.note = null;
       renderObjFilters(OBJ.data);
       renderObjList(OBJ.data);
+    });
+
+    byId('objWho').addEventListener('click', function (e) {
+      const to = e.target.closest('[data-who]');
+      if (!to || !OBJ.data) return;
+      objTurn(to.dataset.who === 'roles');
+      renderObj(OBJ.data);
     });
 
     document.getElementById('objTabPlan')
@@ -8672,10 +8748,19 @@
       body.getBoundingClientRect();
       body.classList.add(by > 0 ? 'is-next' : 'is-prev');
     }
+    if (OBJ.roles) objTurn(false);
     OBJ.openId = '';
     OBJ.note = null;
     if (OBJ.data) renderObj(OBJ.data);
     objLiveBeat();
+  }
+
+
+  /** Between Everyone and the list of roles, each with its filters clear. */
+  function objTurn(roles) {
+    OBJ.roles = roles;
+    OBJ.group = 'ALL';
+    OBJ.freq = 'ALL';
   }
 
 
@@ -8903,7 +8988,7 @@
     const words = PW.find.toLowerCase().split(/\s+/).filter(Boolean);
     const rank = { active: 0, planned: 1, hold: 2, done: 3 };
     const shown = all.filter(function (it) {
-      const hay = [it.title, it.about, it.place, it.departments]
+      const hay = [it.title, it.about, it.place, it.departments, it.others]
         .concat(pwOn(it).map(function (id) { return pwPerson(id).name; }))
         .join(' ').toLowerCase();
       return fits(it, PW.show) && words.every(function (w) {
@@ -9050,6 +9135,7 @@
           ? pwWhen(it.doneAt) : '') +
         pwFact('Place', escapeHtml(it.place)) +
         pwFact('Departments', escapeHtml(it.departments)) +
+        pwFact('From other departments', escapeHtml(it.others)) +
         pwFact('Added by', escapeHtml(pwPerson(it.by).name)) + '</div>' +
       (it.about ? '<p class="pw-about">' + escapeHtml(it.about) + '</p>' : '') +
       (pwOn(it).length ? '<div class="pw-sec"><h3>People</h3>' +
@@ -9232,7 +9318,7 @@
     const k = PW_KIND[kind], event = kind === 'event';
     const me = PW.data.me;
     const v = it || { title: '', about: '', status: '', starts: '', due: '',
-      place: '', departments: '', people: [],
+      place: '', departments: '', others: '', people: [],
       lead: pwPerson(me).module === undefined ? '' : me };
     PW.form = { id: it ? it.id : 0, kind: kind, was: it ? v : null };
     PW.files.form = [];
@@ -9270,6 +9356,9 @@
           Object.keys(PW_STATE).map(function (s) {
             return '<option value="' + s + '">' + PW_STATE[s] + '</option>';
           }).join('') + '</select>')) + '</div>' +
+      (kind === 'cross' ? box('People from other departments', input('others',
+        'maxlength="1000" placeholder="Names, with a comma between them"'))
+        : '') +
       '<div class="pw-pickers"><span class="pw-l">People on it</span>' +
         '<input type="search" id="pwPeopleFind" placeholder="Find a name" ' +
           'aria-label="Find a name"><div class="pw-names">' +

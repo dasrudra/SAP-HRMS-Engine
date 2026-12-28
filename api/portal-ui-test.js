@@ -3812,6 +3812,47 @@ async function main() {
         manyKept === 'Zed says no.|Zed was away|' + objSrv.periods[0] + '-05',
         manyKept);
 
+  /* ---- and a note that is on several days says so, and goes as one ---- */
+  const together = await p.evaluate(async function (id) {
+    const S = window.__portalScreen, t = S.objTaskById(id);
+    const was = { frequency: t.frequency, notes: t.notes, mine: t.mine,
+                  open: t.open };
+    const wait = function (ms) {
+      return new Promise(function (r) { setTimeout(r, ms); }); };
+    const note = function (m) {
+      return { t: 'Zed ' + m, by: 'Zed', id: 'Z', at: m, made: m, n: 1 }; };
+    const again = function () {
+      document.querySelector('[data-obj-close]').click();
+      document.querySelector('[data-obj-open="' + id + '"]').click(); };
+    const out = {};
+    const read = async function (slot) {
+      document.querySelector('[data-obj-tick="' + id + '"][data-slot="' + slot +
+                             '"]').click();
+      await wait(500);
+      out['on' + slot] = document.querySelector('.obj-np-h span').textContent;
+      document.querySelector('[data-obj-note-off]').click();
+      await wait(100);
+      out['ask' + slot] = document.getElementById('modalTitle').textContent;
+      document.getElementById('modalCancel').click();
+      await wait(100);
+    };
+    Object.assign(t, { frequency: 'Weekly', slots: 4, open: 4, states: 'yyyy',
+                       mine: true,
+                       notes: { 0: note(5), 1: note(5), 2: note(6) } });
+    again();
+    await read(0);
+    await read(2);
+    Object.assign(t, was, { slots: 1, states: '.' });
+    S.objShowSheet('task');
+    document.querySelector('[data-obj-open="' + id + '"]').click();
+    return out;
+  }, OBJ_ID);
+  check('A NOTE OF A PERIOD SAYS ITS DATES AND IS REMOVED AS ONE',
+        /^1 \w+ \d+ to 8 \w+ \d+$/.test(together.on0) &&
+        together.ask0 === 'Remove all marks of this period?' &&
+        /^Week 3/.test(together.on2) && together.ask2 === 'Remove this mark?',
+        JSON.stringify(together));
+
   /*
     ---- THE NOTE IS WHAT TICKS IT, AND A CLICK ONLY OPENS THE NOTE ----
 
@@ -6629,6 +6670,30 @@ async function main() {
   await p.evaluate(function () { window.__portalScreen.showView('objective'); });
   await p.waitForTimeout(1200);
   await p.click('#objTabAll');
+  await p.click('#objWho [data-who="roles"]');
+  const rolesOf = function () {
+    return p.evaluate(function () {
+      const v = document.getElementById('view-objective');
+      return { rows: v.querySelectorAll('.obj-card.is-role').length,
+               buttons: v.querySelectorAll('#objList button').length,
+               stats: v.querySelector('.obj-stats').offsetHeight,
+               month: v.querySelector('.obj-month').offsetHeight,
+               all: window.__portalScreen.OBJ.data.roles.length,
+               daily: window.__portalScreen.OBJ.data.roles.filter(function (t) {
+                 return t.frequency === 'Daily'; }).length };
+    }); };
+  const rolesAll = await rolesOf();
+  check('EVERYONE TURNS OVER TO ALL THE UNIQUE ROLES, a list and nothing else',
+        rolesAll.rows > 0 && rolesAll.rows === rolesAll.all &&
+        rolesAll.buttons + rolesAll.stats + rolesAll.month === 0,
+        JSON.stringify(rolesAll));
+  if (rolesAll.daily) {
+    await p.click('#objFilters [data-freq="Daily"]');
+    check('  its chips narrow it', (await rolesOf()).rows === rolesAll.daily);
+  }
+  await p.click('#objWho [data-who="people"]');
+  check('  and back to the people', (await rolesOf()).rows === 0 &&
+        Boolean(await p.$('#objList table')) && (await rolesOf()).month > 0);
   await p.waitForSelector('.obj-all-tb').catch(function () { /* below */ });
 
   const asViewer = await p.evaluate(function () {

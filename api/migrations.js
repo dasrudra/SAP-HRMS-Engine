@@ -68,6 +68,7 @@ const neededColumns = {
   'knowledge_file.preview_bytes': 'db\\30-knowledge-preview.sql',
   'obj_task.owner_mg': 'db\\31-objective-roles.sql',
   'obj_log.owner_id': 'db\\31-objective-roles.sql',
+  'work_item.others': 'db\\37-work-others.sql',
   'obj_plan.tracked_by': 'db\\32-objective-track.sql',
   'obj_plan.source_note': 'db\\32-objective-track.sql',
   'obj_plan.details': 'db\\32-objective-track.sql'

@@ -3725,15 +3725,14 @@
   }
 
   /* ---------------- the band ---------------- */
-  /* The same dark green as the heading bars of every other screen. */
   .obj-band {
     position: relative; overflow: hidden;
     padding: 26px 0 28px;
     background:
       radial-gradient(880px 320px at 86% -45%,
-        rgba(45, 212, 191, .30) 0%, rgba(45, 212, 191, 0) 72%),
-      linear-gradient(95deg, #0d4d48 0%, #096a62 100%);
-    box-shadow: 0 14px 34px -22px rgba(9, 77, 72, .9);
+        rgba(96, 165, 250, .28) 0%, rgba(96, 165, 250, 0) 72%),
+      linear-gradient(95deg, #0a2150 0%, #10397f 100%);
+    box-shadow: 0 14px 34px -22px rgba(10, 33, 80, .9);
   }
   .obj-band::after {
     content: ''; position: absolute; left: 0; right: 0; bottom: 0;
@@ -4140,6 +4139,19 @@
     flex-wrap: wrap;
   }
   .obj-month { display: flex; align-items: center; gap: 4px; }
+  /* Everyone, or the list of every unique role, which has no month. */
+  .obj-who { width: 290px; }
+  .obj-who[hidden] { display: none; }
+  .obj-pick.obj-who button.is-on {
+    background: var(--ob-accent); border-color: var(--ob-accent);
+  }
+  .obj.is-roles .obj-stats, .obj.is-roles .obj-month { display: none; }
+  .obj-card.is-role {
+    grid-template-columns: 74px minmax(0, 1fr) auto;
+    gap: 14px; padding: 12px 18px; margin-bottom: 7px;
+  }
+  .obj-card.is-role .obj-card-s { margin: 0; font-weight: 700; }
+  .obj-card.is-role .obj-meta { margin: 0; }
   .obj-month b {
     font-size: 15px; font-weight: 620; min-width: 132px; text-align: center;
   }
@@ -4903,6 +4915,7 @@
     /* Out of the second column with it, or the rule above keeps that
        column open and the words are left with half of the phone. */
     .obj-card > .obj-acts { grid-column: 1; }
+    .obj-card.is-role { grid-template-columns: minmax(0, 1fr); gap: 6px; }
     /* minmax(0, ...) or the month asks for ten squares across, whatever
        the phone has, and the last of them end up outside the card. */
     .obj-up-body { grid-template-columns: minmax(0, 1fr); gap: 18px; }

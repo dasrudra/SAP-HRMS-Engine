@@ -232,6 +232,25 @@ async function page() {
     await p.click('[data-pw-go=cross]');
     check('the way back names where it goes',
           (await p.textContent('#pwBackTo')) === 'Assignment');
+    await p.click('#pwNew');
+    await p.fill('[name=title]', 'ZZWORK with other departments');
+    await p.fill('[name=others]', 'Zed Outsider, Zoe Outsider');
+    await p.click('#pwFormGo');
+    await p.waitForSelector('.pw-facts');
+    check('ON A CROSS-FUNCTIONAL ONE PEOPLE FROM OUTSIDE ARE TYPED BY NAME',
+          /Zed Outsider, Zoe Outsider/.test(await p.textContent('.pw-facts')));
+    const outside = (await db.query("SELECT item_id, others FROM work_item " +
+      "WHERE title = 'ZZWORK with other departments'"))[0];
+    await save(LEAD, { id: outside.item_id, status: 'active' });
+    check('and they stay when something else is changed',
+          (await db.query('SELECT others FROM work_item WHERE item_id = $1',
+                          [outside.item_id]))[0].others ===
+            'Zed Outsider, Zoe Outsider');
+    await db.query('DELETE FROM work_item WHERE item_id = $1', [outside.item_id]);
+    await p.goto(p.url());
+    await p.waitForSelector('[data-pw-go=assignment]');
+    await p.click('[data-pw-go=assignment]');
+    await p.click('[data-pw-go=cross]');
     await p.click('#pwBack');
     await p.click('#pwBack');
     check('and leads out again', (await texts(p, '.pw-pick')).length === 3);

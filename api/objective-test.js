@@ -5429,6 +5429,10 @@ chk('  a changed row is not also counted as unchanged',
       /daily or a weekly/.test(spanNo[6]) && /no objective/.test(spanNo[7]),
       spanNo.join(' | '));
 
+  // October was taken above, as a period of its own. This is all of it as one.
+  await db.query("DELETE FROM obj_log WHERE ref_id = 'AAN-T2'");
+  await keepNote({ kind: 'TASK', ref_id: 'AAN-T2', period: KM[0], slot: 2,
+                   note: 'Zed own' }, CN);
   const spanOk = await span({});
   const spanSeen = {};
   (await db.query("SELECT period, marks, marked_at, notes, owner_id FROM obj_log " +
@@ -5461,6 +5465,50 @@ chk('  a changed row is not also counted as unchanged',
   chk('  A DAY THAT HAD ITS OWN NOTE KEEPS IT, and again there is nothing left',
       spanSeen[KM[0]].notes[2].t === 'Zed own' &&
       /marked already/.test((await span({})).error));
+  /* ---- and that one note is changed, and taken away, as one ---- */
+  const spanIs = async function () {
+    const out = {};
+    (await db.query("SELECT period, marks, notes, marked_at FROM obj_log " +
+                    "WHERE ref_id = 'AAN-T2'")).forEach(function (r) {
+      Object.keys(r.notes).forEach(function (k) {
+        const said = r.notes[k].t;
+        out[said] = (out[said] || 0) + 1;
+        if (r.marks.charAt(Number(k)) !== 'Y' ||
+            Number(r.marked_at[k]) !== r.notes[k].at) out.wrong = r.period + k;
+      });
+      out.marks = (out.marks || 0) + (r.marks.match(/Y/g) || []).length;
+    });
+    return out;
+  };
+  const spanMonths = Object.keys(spanSeen).length;
+  await keepNote({ kind: 'TASK', ref_id: 'AAN-T2', period: KM[0], slot: 4,
+                   note: 'Zed changed' }, CN);
+  const spanNew = await spanIs();
+  chk('A PERIOD\'S NOTE CHANGED ON ONE DAY IS CHANGED ON ALL, in every month, ' +
+      'and nowhere else', spanMonths > 0 && !spanNew.wrong &&
+      spanNew['Zed changed'] === spanDays - 1 && spanNew['Zed own'] === 1 &&
+      !spanNew['Zed was away'], JSON.stringify([spanMonths, spanNew]));
+  await keepNote({ kind: 'TASK', ref_id: 'AAN-T2', period: KM[0], slot: 2,
+                   note: 'Zed own two' }, CN);
+  chk('  a day with its own note is changed by itself',
+      (await spanIs())['Zed changed'] === spanDays - 1);
+  await keepNote({ kind: 'TASK', ref_id: 'AAN-T2', period: KM[0], slot: 6,
+                   note: '' }, CN);
+  const spanGone = await spanIs();
+  chk('  TAKEN AWAY ON ONE DAY IT UNMARKS THEM ALL, and leaves that one',
+      spanGone['Zed own two'] === 1 && spanGone.marks === 1 &&
+      Object.keys(spanGone).length === 2, JSON.stringify(spanGone));
+
+  /* ---- every unique role there is, for anybody to look up ---- */
+  const allRoles = await screen(CN, 'USER');
+  chk('EVERYBODY IS SENT THE LIST OF ALL THE ROLES, and only what they are',
+      allRoles.roles.length === (await db.query(
+        'SELECT count(*)::int AS n FROM obj_task WHERE NOT kpi'))[0].n &&
+      allRoles.roles.length > allRoles.tasks.count &&
+      allRoles.roles.every(function (r) {
+        return Object.keys(r).join() === 'id,name,frequency,group,area'; }),
+      JSON.stringify(allRoles.roles[0]));
+
   const wk1 = await span({ ref_id: 'AAN-T3', from: KM[0] + '-07',
                            to: KM[0] + '-08' });
   const wkRow = (await db.query("SELECT marks, notes FROM obj_log WHERE " +

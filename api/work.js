@@ -87,7 +87,7 @@ function finishedLate(r) {
 
 const ITEM = `SELECT item_id, kind, title, about, lead_id, status,
     starts::text AS starts, due::text AS due, place, departments,
-    created_by, created_at, done_at FROM work_item`;
+    others, created_by, created_at, done_at FROM work_item`;
 
 /** All of them, or the one, the way the page draws them. */
 async function read(user, id) {
@@ -116,7 +116,8 @@ async function read(user, id) {
     return Object.assign({
       id: r.item_id, kind: r.kind, title: r.title, about: r.about,
       lead: r.lead_id, people: on, starts: r.starts, due: r.due,
-      place: r.place, departments: r.departments, by: r.created_by,
+      place: r.place, departments: r.departments, others: r.others,
+      by: r.created_by,
       doneAt: r.done_at, updates: said.n, files: said.files, at: said.at,
       steps: steps.filter(of).map(function (s) {
         return { id: s.step_id, title: s.title, due: s.due,
@@ -241,6 +242,8 @@ async function save(f, user) {
     const due = dateOf(pick('due', w.due));
     const place = text(pick('place', w.place));
     const departments = text(pick('departments', w.departments));
+    // The names of whoever is on it from outside EAS, as they were typed.
+    const others = text(pick('others', w.others));
     const people = list(pick('people', w.people)).map(text)
       .filter(function (p, i, all) {
         return p && p !== lead && all.indexOf(p) === i; });
@@ -248,7 +251,7 @@ async function save(f, user) {
     if (!title) return no('Give it a title.');
     if (title.length > 200) return no('Keep the title under 200 letters.');
     if (about.length > 10000 || place.length > 300 ||
-        departments.length > 300) {
+        departments.length > 300 || others.length > 1000) {
       return no('That is too long to keep.');
     }
     if (!STATUS[status]) return no('That is not a status.');
@@ -263,14 +266,15 @@ async function save(f, user) {
       return no('Somebody on it is not in the EAS team.');
     }
 
-    const row = [title, about, lead, status, starts, due, place, departments];
+    const row = [title, about, lead, status, starts, due, place, departments,
+                 others];
     let id = was && was.item_id;
     const said = [];
     if (!was) {
       id = (await client.query(
         `INSERT INTO work_item (title, about, lead_id, status, starts, due,
-           place, departments, kind, created_by, done_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+           place, departments, others, kind, created_by, done_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
                  CASE WHEN $4 = 'done' THEN now() END) RETURNING item_id`,
         row.concat([kind, user.employeeId]))).rows[0].item_id;
       said.push('Added this ' + CALLED[kind]);
@@ -279,8 +283,9 @@ async function save(f, user) {
         `UPDATE work_item SET title = $1, about = $2, lead_id = $3,
            done_at = CASE WHEN $4 <> 'done' THEN NULL
                           ELSE coalesce(done_at, now()) END,
-           status = $4, starts = $5, due = $6, place = $7, departments = $8
-         WHERE item_id = $9`, row.concat([id]));
+           status = $4, starts = $5, due = $6, place = $7, departments = $8,
+           others = $9
+         WHERE item_id = $10`, row.concat([id]));
       if (status !== was.status) {
         said.push('Status changed from ' + STATUS[was.status] + ' to ' +
                   STATUS[status]);
@@ -290,10 +295,10 @@ async function save(f, user) {
                   ' changed from ' + saidDate(was.due) + ' to ' + saidDate(due));
       }
       const same = [was.title, was.about, was.lead_id, was.starts, was.place,
-                    was.departments, was.people.filter(function (p) {
+                    was.departments, was.others, was.people.filter(function (p) {
                       return p !== lead; }).sort()];
       if (JSON.stringify(same) !== JSON.stringify(
-            [title, about, lead, starts, place, departments,
+            [title, about, lead, starts, place, departments, others,
              people.slice().sort()])) {
         said.push('Details changed');
       }
