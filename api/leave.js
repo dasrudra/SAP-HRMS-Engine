@@ -73,9 +73,10 @@ const LIMIT = { EL: 16, CL: 10, SL: 14 };
   figure for next year grows with every upload until December is in.
 
   A figure somebody knows, in person.elKnown, wins over the sum. And 2025's
-  workdays are not to be had, so 2026 is worked out from its own instead;
-  LIMIT.EL is only for somebody with no workdays in 2026 either. From 2027,
-  no workdays the year before is no earned leave.
+  workdays are not to be had, so what anybody else had for 2026 is NOT KNOWN,
+  and null says so: what they took is shown, and no balance. 2026's own
+  workdays are 2027's leave and nothing to do with it. From 2027, no workdays
+  the year before is no earned leave.
 
   Casual and sick leave are the same for everybody, with no pro-rata. A
   joining date still decides who a bulk entry reaches, and one that is not
@@ -92,9 +93,8 @@ function earnedFrom(days) {
 function workdaysBehind(person, year) {
   const worked = person && person.workdays || {};
   if ((person && person.elKnown || {})[year] !== undefined) return null;
-  const from = [year - 1].concat(year === FIRST_YEAR ? [year] : [])
-    .filter(function (y) { return worked[y] !== undefined; })[0];
-  return from === undefined ? null : { days: worked[from], year: from };
+  return worked[year - 1] === undefined ? null
+    : { days: worked[year - 1], year: year - 1 };
 }
 
 /**
@@ -252,7 +252,7 @@ function entitlement(person, key, year) {
     if (known !== undefined) return known;
     const from = workdaysBehind(person, year);
     if (from) return earnedFrom(from.days);
-    return year <= FIRST_YEAR ? LIMIT.EL : 0;
+    return year <= FIRST_YEAR ? null : 0;      // null: nobody knows it
   }
   if (key === 'CL') return LIMIT.CL;
   if (key === 'SL') return LIMIT.SL;
@@ -374,13 +374,14 @@ function position(person, rows, year, extra) {
       fromHalfDays: key === 'CL' ? use.halfFromCasual
                   : (key === 'EL' ? use.halfFromEarned : 0),
       spent: spent,
-      left: round1(allowed - spent),
-      negative: round1(allowed - spent) < 0
+      left: allowed === null ? null : round1(allowed - spent),
+      negative: allowed !== null && round1(allowed - spent) < 0
     };
   });
 
-  const allowed = round1(lines.reduce(function (s, l) { return s + l.allowed; }, 0));
-  const spent = round1(lines.reduce(function (s, l) { return s + l.spent; }, 0));
+  /* Everything taken; and what is left of the allowances that are known. */
+  const sum = function (f) {
+    return round1(lines.reduce(function (s, l) { return s + (l[f] || 0); }, 0)); };
 
   return {
     employeeId: person && (person.employee_id || person.id) || '',
@@ -390,7 +391,8 @@ function position(person, rows, year, extra) {
       return { key: key, name: nameOf(key), short: shortOf(key),
                unit: unitOf(key), total: use.counted[key] };
     }),
-    totals: { allowed: allowed, spent: spent, left: round1(allowed - spent) },
+    totals: { allowed: sum('allowed'), spent: sum('spent'), left: sum('left'),
+              partial: lines.some(function (l) { return l.allowed === null; }) },
 
     /*
       No earnedNotYet and no joiningDateMissing. Both existed to explain a

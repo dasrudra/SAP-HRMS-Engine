@@ -196,6 +196,71 @@ function parseRoles(text) {
 
 
 /**
+ * What each role is shown as: { 'OJT-068': 'OJT-064' }. `stored` is in order.
+ */
+function numbered(stored) {
+  const out = {};
+  const first = /^(.*?)(\d+)$/.exec(stored.length ? stored[0].objective_id : '');
+  stored.forEach(function (s, i) {
+    out[s.objective_id] = !first ? s.objective_id
+      : first[1] + String(Number(first[2]) + i).padStart(first[2].length, '0');
+  });
+  return out;
+}
+
+
+/**
+ * Puts each row of the file under the id its role already has.
+ *
+ * A ROLE IS KNOWN BY ITS NAME AND GROUP, AND ONLY THEN BY ITS NUMBER. What
+ * people have marked is filed under the id, so a workbook whose numbers were
+ * closed up after a row was taken out would otherwise hand every mark after
+ * the gap to the role below. In a workbook like that a number means the one
+ * on the screen, and a new role gets one nothing was ever filed under.
+ *
+ * `used` is every id there has been, retired ones too.
+ */
+function align(rows, stored, used) {
+  const key = function (name, group) {
+    return headingKey(cell(name)) + '|' + headingKey(cell(group)); };
+  const count = function (keys) {
+    const n = {};
+    keys.forEach(function (k) { n[k] = (n[k] || 0) + 1; });
+    return n; };
+  const inFile = count(rows.map(function (r) { return key(r.name, r.group); }));
+  const onRecord = count(stored.map(function (s) {
+    return key(s.objective_name, s.grp); }));
+  const byName = {};
+  stored.forEach(function (s) {
+    byName[key(s.objective_name, s.grp)] = s.objective_id; });
+
+  const found = rows.map(function (r) {
+    const k = key(r.name, r.group);
+    return inFile[k] === 1 && onRecord[k] === 1 ? byName[k] : null; });
+  if (rows.every(function (r, i) { return !found[i] || found[i] === r.id; })) {
+    return rows;
+  }
+
+  const taken = {};
+  found.forEach(function (id) { if (id) taken[id] = true; });
+  const shown = numbered(stored);
+  const byShown = {};
+  Object.keys(shown).forEach(function (id) { byShown[shown[id]] = id; });
+  let last = 0;
+  (used || []).concat(Object.keys(shown)).forEach(function (id) {
+    last = Math.max(last, Number((/^OJT-(\d+)$/.exec(id) || [])[1]) || 0); });
+
+  return rows.map(function (r, i) {
+    let id = found[i];
+    if (!id && byShown[r.id] && !taken[byShown[r.id]]) id = byShown[r.id];
+    if (!id) id = 'OJT-' + String(++last).padStart(3, '0');
+    taken[id] = true;
+    return Object.assign({}, r, { id: id, no: r.id });
+  });
+}
+
+
+/**
  * What the workbook would change.
  *
  *   { added: [...], changed: [{id, name, fields:[{field, from, to}]}],
@@ -213,6 +278,7 @@ function parseRoles(text) {
 function compareRoles(parsed, stored) {
   const have = {};
   (stored || []).forEach(function (s) { have[s.objective_id] = s; });
+  const shown = numbered(stored || []);
 
   const added = [];
   const changed = [];
@@ -241,7 +307,8 @@ function compareRoles(parsed, stored) {
 
   (parsed.rows || []).forEach(function (r) {
     const s = have[r.id];
-    if (!s) { added.push({ id: r.id, name: r.name, group: r.group }); return; }
+    if (!s) { added.push({ id: r.id, no: r.no || r.id, name: r.name,
+                         group: r.group }); return; }
 
     const fields = [];
     COMPARED.forEach(function (f) {
@@ -252,7 +319,9 @@ function compareRoles(parsed, stored) {
       }
     });
 
-    if (fields.length) changed.push({ id: r.id, name: r.name, fields: fields });
+    if (fields.length) {
+      changed.push({ id: r.id, no: shown[r.id], name: r.name, fields: fields });
+    }
     else same++;
   });
 
@@ -261,7 +330,8 @@ function compareRoles(parsed, stored) {
   const removed = (stored || [])
     .filter(function (s) { return !inFile[s.objective_id]; })
     .map(function (s) {
-      return { id: s.objective_id, name: s.objective_name, group: s.grp };
+      return { id: s.objective_id, no: shown[s.objective_id],
+               name: s.objective_name, group: s.grp };
     });
 
   return { added: added, changed: changed, removed: removed, same: same };
@@ -767,7 +837,7 @@ function trackOver(track, smart) {
 
 
 module.exports = { NEED, FIELD, COMPARED, headingKey, cell,
-                   parseRoles, compareRoles,
+                   parseRoles, compareRoles, numbered, align,
                    SMART_NEED, SMART_FIELD, SMART_COMPARED, BREAK,
                    lines, smartKey, headingRow,
                    parseSmart, TRACK_NEED, parseTrack, trackOver,

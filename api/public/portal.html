@@ -5118,7 +5118,7 @@
   function objRolesList(list) {
     return list.map(function (t) {
       return '<div class="obj-card is-role">' +
-        '<div class="obj-card-s">' + escapeHtml(t.id) + '</div>' +
+        '<div class="obj-card-s">' + escapeHtml(t.no) + '</div>' +
         '<div class="obj-card-t">' + escapeHtml(t.name) + '</div>' +
         objChips(t) + '</div>';
     }).join('');
@@ -6050,7 +6050,7 @@
     const last = notes.length ? t.notes[notes[0]] : null;
 
     const inside = '<span class="ovs-w"><span class="ovs-id">' +
-        escapeHtml(t.id) + '</span><b>' + escapeHtml(t.name) + '</b>' +
+        escapeHtml(t.no) + '</span><b>' + escapeHtml(t.name) + '</b>' +
         objChips(t) + '</span>' +
       '<span class="ovs-s">' + objStrip(t, data) + objStripSays(t, data) +
       '</span>' +
@@ -7137,7 +7137,7 @@
     return '<div class="obj-card">' +
       '<div>' +
         '<div class="obj-card-s" style="margin:0 0 4px;font-weight:700;' +
-          'letter-spacing:.3px">' + escapeHtml(t.id) + '</div>' +
+          'letter-spacing:.3px">' + escapeHtml(t.no) + '</div>' +
         '<div class="obj-card-t">' + escapeHtml(t.name) + '</div>' +
         objChips(t) +
       '</div>' +
@@ -7248,7 +7248,7 @@
       '<div class="obj-up-head">' +
         '<div>' +
           '<div class="obj-card-s" style="margin:0 0 4px;font-weight:700;' +
-            'letter-spacing:.3px">' + escapeHtml(t.id) + '</div>' +
+            'letter-spacing:.3px">' + escapeHtml(t.no) + '</div>' +
           '<div class="obj-card-t">' + escapeHtml(t.name) + '</div>' +
           '<div class="obj-meta">' +
             '<span class="obj-freq" data-f="' + escapeHtml(freq) + '">' +
@@ -8599,12 +8599,12 @@
     };
 
     show('Added', look.added, function (r) {
-      return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+      return '<li><code>' + escapeHtml(r.no) + '</code> ' +
              escapeHtml(r.name) + '</li>';
     });
 
     show('Corrected', look.changed, function (r) {
-      return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+      return '<li><code>' + escapeHtml(r.no) + '</code> ' +
              escapeHtml(r.name) + '<br><span class="obj-book-dif">' +
              r.fields.map(function (f) {
                return escapeHtml(f.field) + ': ' +
@@ -8626,7 +8626,7 @@
         'record &#x2014; they are not in this file</div>');
       bits.push('<ul class="obj-book-rows is-gone">' +
         look.removed.map(function (r) {
-          return '<li><code>' + escapeHtml(r.id) + '</code> ' +
+          return '<li><code>' + escapeHtml(r.no) + '</code> ' +
                  escapeHtml(r.name) + '</li>';
         }).join('') + '</ul>');
       bits.push('<p class="obj-book-note">What was already ticked against ' +
@@ -11357,19 +11357,23 @@
         know whether it was out of 20 or 40.
       */
       '<div class="lvs-big">' +
-        '<div><div class="lvs-lab">Days left</div>' +
+        '<div><div class="lvs-lab">' + (pos.totals.partial
+          ? 'Casual + sick left' : 'Days left') + '</div>' +
           '<div class="lvs-n' + (pos.totals.left < 0 ? ' is-neg' : '') + '">' +
             leaveNum(pos.totals.left) + '</div></div>' +
         '<div class="lvs-of"><div class="lvs-lab">Days used</div>' +
           '<b>' + leaveNum(pos.totals.spent) + '</b>' +
-          '<div class="lvs-sub">of ' + leaveNum(pos.totals.allowed) + '</div></div>' +
+          (pos.totals.partial ? '' : '<div class="lvs-sub">of ' +
+            leaveNum(pos.totals.allowed) + '</div>') + '</div>' +
       '</div>';
 
     html += '<div class="lvs-rows">' + pos.lines.map(function (l) {
       const pct = l.allowed > 0
         ? Math.min(100, (l.spent / l.allowed) * 100)
         : (l.spent > 0 ? 100 : 0);
-      const over = l.spent > l.allowed;
+      // What nobody knows the size of has only what was taken out of it.
+      const known = l.allowed !== null;
+      const over = known && l.spent > l.allowed;
       /*
         AND EACH ROW THE SAME WAY ROUND AS THE HEADLINE ABOVE IT.
 
@@ -11379,8 +11383,9 @@
         taken" is two screens stapled together, and the reader has to
         work out which is which every time.
       */
-      let brk = 'allowance <b>' + leaveNum(l.allowed) + '</b> &#x2212; taken <b>' +
-                leaveNum(l.spent) + '</b>';
+      let brk = (known
+        ? 'allowance <b>' + leaveNum(l.allowed) + '</b> &#x2212; taken <b>' +
+          leaveNum(l.spent) + '</b>' : '');
       if (l.fromHalfDays > 0) {
         brk += ' &#x2212; half-days <b>' + leaveNum(l.fromHalfDays) + '</b>';
       }
@@ -11391,9 +11396,11 @@
         '<div class="lvs-row-t"><span class="lvs-row-n">' +
           escapeHtml(l.name) + '</span>' +
           '<span class="lvs-row-v' + (l.negative ? ' is-neg' : '') + '">' +
-            leaveNum(l.left) + '</span>' +
-          '<span class="lvs-row-of">left of ' + leaveNum(l.allowed) + '</span></div>' +
-        '<div class="lvs-bar"><i style="width:' + pct.toFixed(1) +
+            leaveNum(known ? l.left : l.spent) + '</span>' +
+          '<span class="lvs-row-of">' + (known
+            ? 'left of ' + leaveNum(l.allowed) : 'taken') + '</span></div>' +
+        '<div class="lvs-bar"' + (known ? '' : ' style="visibility:hidden"') +
+          '><i style="width:' + pct.toFixed(1) +
           '%;background:' + (over ? '#d03b3b' : (LEAVE_HUE[l.key] || '#2563eb')) +
           '"></i></div>' +
         '<div class="lvs-brk">' + brk + '</div>' +

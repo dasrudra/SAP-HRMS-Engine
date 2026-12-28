@@ -457,6 +457,27 @@ chk('A MISSING OBJECTIVE IS LISTED, NEVER DELETED QUIETLY',
     diff.removed.map(r => r.id).join(',') === 'ZZT-009',
     JSON.stringify(diff.removed));
 
+/* ---- the numbers people see have no gap, and a mark never moves ---- */
+const gapped = ['OJT-062', 'OJT-063', 'OJT-068', 'OJT-069'].map(function (id, i) {
+  return { objective_id: id, objective_name: 'Zed role ' + i, grp: 'FI' }; });
+const seen4 = book.numbered(gapped);
+chk('ROLES ARE NUMBERED IN ORDER WITH NO GAP',
+    Object.values(seen4).join() === 'OJT-062,OJT-063,OJT-064,OJT-065',
+    JSON.stringify(seen4));
+const asKept = gapped.map(function (s) {
+  return { id: s.objective_id, name: s.objective_name, group: 'FI' }; });
+chk('  a workbook with the old numbers is read as it is',
+    book.align(asKept, gapped, []) === asKept);
+const closed = asKept.map(function (r) {
+  return Object.assign({}, r, { id: seen4[r.id] }); });
+closed[2] = Object.assign({}, closed[2], { name: 'Zed renamed' });
+closed.push({ id: 'OJT-066', name: 'Zed new', group: 'FI' });
+const put4 = book.align(closed, gapped, ['OJT-096']).map(function (r) {
+  return r.id; });
+chk('  ONE WITH THE GAP CLOSED UP LEAVES EVERY ROLE ITS OWN MARKS, and a new ' +
+    'one gets a number never used', put4.join() ===
+    'OJT-062,OJT-063,OJT-068,OJT-069,OJT-097', put4.join());
+
 const edited = JSON.parse(JSON.stringify(sheet));
 edited.rows[0].owner = 'Fenwick / Marshal';
 const diff2 = book.compareRoles(edited, stored);
@@ -5506,7 +5527,7 @@ chk('  a changed row is not also counted as unchanged',
         'SELECT count(*)::int AS n FROM obj_task WHERE NOT kpi'))[0].n &&
       allRoles.roles.length > allRoles.tasks.count &&
       allRoles.roles.every(function (r) {
-        return Object.keys(r).join() === 'id,name,frequency,group,area'; }),
+        return Object.keys(r).join() === 'id,no,name,frequency,group,area'; }),
       JSON.stringify(allRoles.roles[0]));
 
   const wk1 = await span({ ref_id: 'AAN-T3', from: KM[0] + '-07',

@@ -83,12 +83,22 @@ check('A PART UP TO A HALF IS A HALF DAY, and a part over a half a whole one',
 check('THIS YEAR\'S WORKDAYS ARE NEXT YEAR\'S LEAVE',
       leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2027) === 14.5 &&
       leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2028) === 0);
-check('2025\'s, once recorded, take the place of the 16 of 2026',
+check('2025\'s, once recorded, are the leave of 2026',
       leave.entitlement({ workdays: { 2025: 240 } }, 'EL', 2026) === 13.5);
-check('2026 ALONE USES ITS OWN WORKDAYS, because 2025\'s are not to be had',
-      leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2026) === 14.5 &&
-      leave.entitlement({}, 'EL', 2026) === 16 &&
+check('WITHOUT THEM 2026 IS NOT KNOWN, and its own workdays are not used',
+      leave.entitlement({ workdays: { 2026: 260 } }, 'EL', 2026) === null &&
+      leave.entitlement({}, 'EL', 2026) === null &&
       leave.entitlement({ workdays: { 2027: 260 } }, 'EL', 2027) === 0);
+const open26 = leave.position({ workdays: { 2026: 242 } },
+  [{ leave_type: 'EL', qty: 15, status: 'Approved', date_from: '2026-05-01' },
+   { leave_type: 'SL', qty: 4, status: 'Approved', date_from: '2026-06-01' }],
+  2026);
+check('  so what was taken is said and no balance, never one under nought',
+      open26.lines[0].spent === 15 && open26.lines[0].left === null &&
+      open26.lines[0].negative === false && open26.lines[0].earned === null &&
+      open26.totals.partial && open26.totals.spent === 19 &&
+      open26.totals.allowed === 24 && open26.totals.left === 20,
+      JSON.stringify(open26.totals));
 check('A FIGURE THAT IS KNOWN WINS, for its own year only',
       leave.entitlement({ workdays: { 2026: 257 }, elKnown: { 2026: 1 } },
                         'EL', 2026) === 1 &&

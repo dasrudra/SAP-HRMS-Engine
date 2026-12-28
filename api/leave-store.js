@@ -295,18 +295,19 @@ async function summary(year) {
 
   /* the three allowances, team-wide */
   const allowances = leave.ALLOWANCE_TYPES.map(function (key) {
-    let allowed = 0, spent = 0;
+    let allowed = 0, spent = 0, known = true;
     counted.forEach(function (e) {
       const line = e.position.lines.filter(function (l) { return l.key === key; })[0];
+      if (line.allowed === null) known = false;
       allowed += line.allowed;
       spent += line.spent;
     });
     return {
       key: key,
       name: leave.nameOf(key),
-      allowed: leave.round1(allowed),
+      allowed: known ? leave.round1(allowed) : null,
       spent: leave.round1(spent),
-      left: leave.round1(allowed - spent),
+      left: known ? leave.round1(allowed - spent) : null,
       perPerson: leave.LIMIT[key]
     };
   });

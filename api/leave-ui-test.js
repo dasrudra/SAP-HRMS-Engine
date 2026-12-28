@@ -787,7 +787,8 @@ async function main() {
        the claim - otherwise this passes when there are no bars at all. */
     check('  each saying how much is left of how much',
           s0.caps.length === 3 &&
-          s0.caps.every(function (c) { return /left of/.test(c.value); }),
+          s0.caps.every(function (c, i) {
+            return /left of/.test(c.value) || (!i && / taken/.test(c.value)); }),
           JSON.stringify(s0.caps.map(function (c) { return c.value; })));
 
     /*
@@ -1062,7 +1063,9 @@ async function main() {
           JSON.stringify(subParts));
 
     const figOf = function (label) {
-      const hit = s0.figs.filter(function (f) { return f.label === label; })[0];
+      const hit = s0.figs.filter(function (f) {
+        return f.label.replace('CL + SL ', '').replace(/^left$/, 'days left') ===
+               label; })[0];
       return hit ? hit.n : NaN;
     };
     check('THREE FIGURES: days left, used, allowance',
@@ -1088,7 +1091,7 @@ async function main() {
     */
     const bigFig = s0.figs.filter(function (f) { return f.big; });
     check('  and the big one - the only one most people read - is "days left"',
-          bigFig.length === 1 && bigFig[0].label === 'days left',
+          bigFig.length === 1 && /^(days|CL \+ SL) left$/.test(bigFig[0].label),
           JSON.stringify(s0.figs.map(function (f) {
             return (f.big ? 'BIG ' : '') + f.label; })));
 
@@ -1099,8 +1102,12 @@ async function main() {
       thing whose whole job is to add up. The same subtraction is on
       screen here, so the same check is made here.
     */
+    /* an earned leave nobody knows the size of is in used and nowhere else */
+    const openEl = s0.meters.filter(function (m) { return !m.of; })
+      .reduce(function (n, m) {
+        return n + Number(String(m.left).replace(/[^\d.-]/g, '')); }, 0);
     check('THEY BALANCE: allowance - used = days left',
-          near(figOf('allowance') - figOf('used'), figOf('days left')),
+          near(figOf('allowance') - figOf('used') + openEl, figOf('days left')),
           figOf('allowance') + ' - ' + figOf('used') + ' != ' +
           figOf('days left'));
 
@@ -1110,7 +1117,7 @@ async function main() {
       disagreement. Guarded on there being meters at all: "the three
       totals match the sum of no meters" is satisfied by 0 === 0.
     */
-    const meterSum = s0.meters.reduce(function (a, m) {
+    const meterSum = s0.meters.filter(function (m) { return m.of; }).reduce(function (a, m) {
       return { allowed: a.allowed + Number(m.of),
                left: a.left + Number(String(m.left).replace(/[^\d.-]/g, '')) };
     }, { allowed: 0, left: 0 });
@@ -1203,9 +1210,9 @@ async function main() {
       each is the bug.
     */
     const bigLabel = (bigFig[0] || {}).label;
-    const wantWord = bigLabel === 'days left' ? 'Taken' : 'Left';
+    const wantWord = / left$/.test(bigLabel) ? 'Taken' : 'Left';
     const outOfStep = s0.meters.filter(function (m) {
-      return m.brk.indexOf(wantWord) === -1;
+      return m.of && m.brk.indexOf(wantWord) === -1;
     });
     check('  AND THE METERS LEAD WITH THE SAME FIGURE THE BAND DOES',
           s0.meters.length === 3 && outOfStep.length === 0,
@@ -1223,7 +1230,7 @@ async function main() {
       cancellation can satisfy.
     */
     const offBalance = s0.meters.filter(function (m) {
-      return !near(Number(m.spent) + Number(m.left), Number(m.of));
+      return m.of && !near(Number(m.spent) + Number(m.left), Number(m.of));
     });
     check('  and each meter balances on its own: used + left = allowance',
           s0.meters.length === 3 && offBalance.length === 0,
@@ -2027,8 +2034,9 @@ async function main() {
         on first, so it is the one that must not be a day out.
       */
       const bandLeft = spilled.figs
-        .filter(function (f) { return f.label === 'days left'; })[0];
-      const metersLeft = spilled.meters.reduce(function (a, m) {
+        .filter(function (f) { return / left$/.test(f.label); })[0];
+      const metersLeft = spilled.meters.filter(function (m) {
+        return m.of; }).reduce(function (a, m) {
         return a + Number(String(m.left).replace(/[^\d.-]/g, ''));
       }, 0);
       check('  and the band at the top agrees with the meters',
@@ -2106,7 +2114,8 @@ async function main() {
       line down by three, whatever it started at.
     */
     const byThree = moved.moves.filter(function (m) {
-      return Math.abs(m.from - m.to - 3) < 0.001;
+      return Math.abs((/ taken$/.test(m.name) ? m.to - m.from
+                                              : m.from - m.to) - 3) < 0.001;
     });
     check('TYPING A QUANTITY SHOWS WHAT THE ROW WOULD DO',
           /would change/i.test(moved.peek) && byThree.length === 1,

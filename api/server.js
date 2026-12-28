@@ -1099,7 +1099,7 @@ function objTaskRow(t, entry, want, now, mine) {
   const state = obj.objTaskState(t, entry ? entry.marks : '', want, now,
                                  entry ? entry.markedAt : null);
   return {
-    id: t.id, category: t.category, name: t.name, group: t.group,
+    id: t.id, no: t.no, category: t.category, name: t.name, group: t.group,
     area: t.area, kpi: t.kpi, description: t.description,
     target: t.target, frequency: t.frequency,
     marks: state.marks, slots: state.slots, elapsed: state.elapsed,
@@ -1504,7 +1504,7 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       // and nothing else: not whose, and not how it stands.
       roles: tasks.tasks.filter(function (t) { return !t.kpi; })
         .map(function (t) {
-          return { id: t.id, name: t.name, frequency: t.frequency,
+          return { id: t.id, no: t.no, name: t.name, frequency: t.frequency,
                    group: t.group, area: t.area }; }),
 
       /*

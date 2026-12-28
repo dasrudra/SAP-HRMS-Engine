@@ -328,6 +328,14 @@ async function smartLook(smartText, trackText) {
 }
 
 
+/** The rows under the ids their roles already have. See align(). */
+async function aligned(rows, stored) {
+  const used = await db.query(
+    "SELECT DISTINCT ref_id FROM obj_log WHERE kind = 'TASK'");
+  return book.align(rows, stored, used.map(function (r) { return r.ref_id; }));
+}
+
+
 /**
  * What this workbook would change. Writes nothing.
  *
@@ -349,6 +357,7 @@ async function look(sheets) {
 
   const stored = await db.query(
     'SELECT ' + COLUMNS + ' FROM obj_task ORDER BY objective_id');
+  parsed.rows = await aligned(parsed.rows, stored);
   const diff = book.compareRoles(parsed, stored);
 
   const roster = await db.query(
@@ -510,7 +519,8 @@ async function adopt(sheets, who, expect) {
 
   const text = given.roles;
   const parsed = text ? book.parseRoles(text) : { rows: [] };
-  const rows = parsed.rows;
+  const rows = !parsed.rows.length ? [] : await aligned(parsed.rows,
+    await db.query('SELECT ' + COLUMNS + ' FROM obj_task ORDER BY objective_id'));
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');

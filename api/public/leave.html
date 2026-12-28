@@ -764,10 +764,13 @@
 
     document.getElementById('lvCaps').innerHTML =
       s.allowances.map(function (a) {
-        const width = Math.max(6, (a.allowed / scale) * 100);
-        const fill = a.allowed > 0 ? Math.min(100, (a.spent / a.allowed) * 100) : 0;
+        /* a year whose allowance nobody knows has only what was taken */
+        const known = a.allowed !== null;
+        const width = Math.max(6, ((known ? a.allowed : a.spent) / scale) * 100);
+        const fill = !known ? (a.spent ? 100 : 0)
+          : a.allowed > 0 ? Math.min(100, (a.spent / a.allowed) * 100) : 0;
         const pct = a.allowed > 0 ? Math.round((a.spent / a.allowed) * 100) : 0;
-        const over = a.spent > a.allowed;
+        const over = known && a.spent > a.allowed;
         /*
           THE WORDS LINE UP; ONLY THE BARS ARE RAGGED. That is the whole
           of what was wrong here.
@@ -798,17 +801,20 @@
         return '<div class="lv-cap">' +
           '<div class="lv-cap-lab">' +
             '<span class="lv-cap-n">' + escapeHtml(a.name) + '</span>' +
-            '<span class="lv-cap-v"><b>' + num(a.left) + '</b> left of ' +
-            num(a.allowed) + '</span>' +
-            '<span class="lv-cap-p' + (over ? ' is-over' : '') + '">' +
-            pct + '% used</span>' +
+            (known
+              ? '<span class="lv-cap-v"><b>' + num(a.left) + '</b> left of ' +
+                num(a.allowed) + '</span>' +
+                '<span class="lv-cap-p' + (over ? ' is-over' : '') + '">' +
+                pct + '% used</span>'
+              : '<span class="lv-cap-v"><b>' + num(a.spent) +
+                '</b> taken</span>') +
           '</div>' +
           '<div class="lv-cap-rail">' +
             '<div class="lv-cap-t" style="width:' + width.toFixed(1) + '%">' +
               '<i class="' + (over ? 'is-over' : '') + '" style="width:' +
                 fill.toFixed(1) + '%;background:' + HUE[a.key] + '"></i>' +
               '<title>' + escapeHtml(a.name) + ': ' + num(a.spent) +
-              ' of ' + num(a.allowed) + ' days used</title>' +
+              (known ? ' of ' + num(a.allowed) : '') + ' days used</title>' +
             '</div>' +
           '</div>' +
         '</div>';
@@ -1354,16 +1360,19 @@
           nothing until you know whether it is one taken or one left.
         */
         '<div class="lv-fig is-big' + (show.totals.left < 0 ? ' is-neg' : '') +
-          '"><b>' + num(show.totals.left) + '</b><span>days left</span></div>' +
+          '"><b>' + num(show.totals.left) + '</b><span>' +
+          (show.totals.partial ? 'CL + SL left' : 'days left') + '</span></div>' +
         '<div class="lv-fig"><b>' + num(show.totals.spent) +
           '</b><span>used</span></div>' +
         '<div class="lv-fig"><b>' + num(show.totals.allowed) +
-          '</b><span>allowance</span></div>' +
+          '</b><span>' + (show.totals.partial ? 'CL + SL ' : '') +
+          'allowance</span></div>' +
       '</div>' +
     '</div>';
 
     html += '<div class="lv-meters">' + (show.lines || []).map(function (l) {
-      const over = l.spent > l.allowed;
+      const known = l.allowed !== null;
+      const over = known && l.spent > l.allowed;
       const fill = l.allowed > 0 ? Math.min(100, (l.spent / l.allowed) * 100)
                                  : (l.spent > 0 ? 100 : 0);
       /*
@@ -1377,11 +1386,13 @@
         the reader work out which is which on every line.
       */
       const brk = [];
-      brk.push('<span>Allowance <b>' + num(l.allowed) + '</b></span>');
+      if (known) {
+        brk.push('<span>Allowance <b>' + num(l.allowed) + '</b></span>');
+      }
       if (l.earned) {
         brk.push('<span>Workdays: <b>' + num(l.earned.days) + '</b></span>');
       }
-      brk.push('<span>Taken <b>' + num(l.spent) + '</b></span>');
+      if (known) brk.push('<span>Taken <b>' + num(l.spent) + '</b></span>');
       if (l.key === 'CL' && l.fromHalfDays > 0) {
         brk.push('<span>Half-days <b>' + num(l.fromHalfDays) + '</b></span>');
       }
@@ -1393,9 +1404,11 @@
         '<div class="lv-meter-t"><span class="lv-meter-n">' +
           escapeHtml(l.name) + '</span>' +
           '<span class="lv-meter-v' + (l.negative ? ' is-neg' : '') + '">' +
-            num(l.left) + '</span>' +
-          '<span class="lv-meter-of">left of ' + num(l.allowed) + '</span></div>' +
-        '<div class="lv-meter-bar"><i class="' + (over ? 'is-over' : '') +
+            num(known ? l.left : l.spent) + '</span>' +
+          '<span class="lv-meter-of">' + (known
+            ? 'left of ' + num(l.allowed) : 'taken') + '</span></div>' +
+        '<div class="lv-meter-bar"' + (known ? '' : ' style="visibility:hidden"') +
+          '><i class="' + (over ? 'is-over' : '') +
           '" style="width:' + fill.toFixed(1) + '%;background:' +
           HUE[l.key] + '"></i></div>' +
         '<div class="lv-meter-brk">' + brk.join('') + '</div>' +
@@ -1416,7 +1429,11 @@
       const moves = [];
       (after.lines || []).forEach(function (l, i) {
         const was = who.lines[i];
-        if (was && l.left !== was.left) {
+        if (was && l.allowed === null && l.spent !== was.spent) {
+          moves.push('<span class="lv-move">' + escapeHtml(l.name) +
+            ' taken <b>' + num(was.spent) + '</b>' +
+            '<i>&#x2192;</i><b class="lv-would">' + num(l.spent) + '</b></span>');
+        } else if (was && l.left !== was.left) {
           moves.push('<span class="lv-move">' + escapeHtml(l.name) +
             ' <b>' + num(was.left) + '</b>' +
             '<i>&#x2192;</i><b class="lv-would">' + num(l.left) + '</b></span>');
@@ -1733,7 +1750,7 @@
           SL: line('SL').spent || 0,
           HD: count('HD'), LWP: count('LWP'),
           LA: count('LA'), EE: count('EE'),
-          ELof: line('EL').allowed || 0,
+          ELof: line('EL').allowed,
           spent: p.totals.spent, left: p.totals.left, allowed: p.totals.allowed
         };
       })
@@ -1802,7 +1819,8 @@
           (r.active ? '' : ' \u00b7 left') + '</span></td>' +
         '<td>' + escapeHtml(r.module) + '</td>' +
         n(r.EL) + n(r.CL) + n(r.SL) + n(r.HD) + n(r.LWP) + n(r.LA) + n(r.EE) +
-        n(r.ELof) +
+        (r.ELof === null ? '<td class="lv-num is-nil">&#x2013;</td>'
+                         : n(r.ELof)) +
         '<td class="lv-num"><b>' + num(r.spent) + '</b></td>' +
         '<td class="lv-num' + (r.left < 0 ? ' is-over' : '') + '">' +
           num(r.left) + '</td>' +

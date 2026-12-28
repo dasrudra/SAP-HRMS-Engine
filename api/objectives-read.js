@@ -15,6 +15,7 @@
 
 const db = require('./db');
 const group = require('./objective-group');
+const book = require('./objective-book');
 
 
 /**
@@ -102,6 +103,10 @@ async function readObjPlan() {
  * kpi is already a boolean in the table - see the long note in
  * 06-objectives.sql. objProgressAll filters with `!t.kpi`, and storing the
  * words "Yes"/"No" instead would exclude all ninety.
+ *
+ * `no` is the number people are shown: the roles in order, counted on from
+ * the first, with no gap where one was retired. `id` is what everything
+ * recorded is filed under, and that never changes.
  */
 async function readObjTasks() {
   const rows = await db.query(`
@@ -112,10 +117,12 @@ async function readObjTasks() {
      ORDER BY objective_id`);
 
   const groups = [];
+  const no = book.numbered(rows);
   const tasks = rows.map(function (r) {
     if (groups.indexOf(r.grp) === -1) groups.push(r.grp);
     return {
       id: r.objective_id,
+      no: no[r.objective_id],
       category: r.category || '',
       name: r.objective_name,
       group: r.grp,
