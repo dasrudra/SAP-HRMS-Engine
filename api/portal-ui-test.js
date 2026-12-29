@@ -3781,6 +3781,7 @@ async function main() {
     const S = window.__portalScreen, t = S.objTaskById(id);
     const monthly = Boolean(document.querySelector('[data-obj-many]'));
     t.frequency = 'Daily'; t.mine = true;
+    t.others = [{ id: 'ZA', name: 'Zed Arif' }, { id: 'ZB', name: 'Zed Bina' }];
     document.querySelector('[data-obj-close]').click();
     document.querySelector('[data-obj-open="' + id + '"]').click();
     document.querySelector('[data-obj-many]').click();
@@ -3791,8 +3792,14 @@ async function main() {
   }, OBJ_ID);
   await p.fill('[data-obj-many-from]', objSrv.periods[0] + '-05');
   await p.fill('[data-obj-nbox]', 'Zed was away');
+  await p.click('[data-obj-for-open]');
+  await p.check('[data-obj-for][value="ZB"]');
+  const forSays = await p.textContent('.obj-for summary b');
   await p.click('[data-obj-many-keep]');
   await p.waitForSelector('.obj-np-who.is-bad');
+  const forKept = await p.isChecked('[data-obj-for][value="ZB"]') &&
+    !(await p.isChecked('[data-obj-for][value="ZA"]')) &&
+    await p.isVisible('[data-obj-for][value="ZA"]');
   const manyKept = [await p.textContent('.obj-np-who.is-bad'),
     await p.inputValue('[data-obj-nbox]'),
     await p.inputValue('[data-obj-many-from]')].join('|');
@@ -3802,8 +3809,11 @@ async function main() {
   await p.waitForSelector('[data-obj-many-from]', { state: 'detached' });
   await p.waitForTimeout(900);
   await p.unroute('**/api/objectives/note-period');
-  check('A DAILY ROLE HAS A DATE PERIOD, up to today, and a monthly one has not',
-        !manyOn.monthly && manyOn.today, JSON.stringify(manyOn));
+  check('A ROLE HAS A DATE PERIOD, up to today, and a monthly one has it too',
+        manyOn.monthly && manyOn.today, JSON.stringify(manyOn));
+  check('  ON BEHALF OF names who is chosen, sends them, and keeps the choice',
+        forSays === 'Zed Bina' && forKept && manySent.for.join() === 'ZB',
+        JSON.stringify([forSays, forKept, manySent.for]));
   check('  its two dates and its note are what is sent',
         manySent.ref_id === OBJ_ID && manySent.note === 'Zed was away' &&
         manySent.from === objSrv.periods[0] + '-05' &&

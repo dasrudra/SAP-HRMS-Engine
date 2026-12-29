@@ -4149,8 +4149,9 @@ chk('  a changed row is not also counted as unchanged',
                         figuresOf(card.month)];
         const same = card.roles.length === own.length &&
           card.roles.every(function (t, i) {
-            return equal(Object.assign({}, t, { mine: 0 }),
-                         Object.assign({}, own[i], { mine: 0 })); });
+            // Their own tab also names who else has the role.
+            return equal(Object.assign({}, t, { mine: 0, others: 0 }),
+                         Object.assign({}, own[i], { mine: 0, others: 0 })); });
         why = equal(three3[0], three3[1]) && equal(three3[0], three3[2]) &&
               same ? '' : per + ' ' + id + ' ' + JSON.stringify(three3) +
                           ' ' + same;
@@ -5441,13 +5442,13 @@ chk('  a changed row is not also counted as unchanged',
     await span({ from: iso(noon), to: KM[0] + '-01' }),
     await span({ to: iso(new Date(noon.getTime() + DAY)) }),
     await span({ note: '  ' }), await span({ from: '2020-01-01' }),
-    await span({ ref_id: 'AAN-T1' }), await span({ ref_id: 'AAN-T9' })]
+    await span({ for: ['20995405'] }), await span({ ref_id: 'AAN-T9' })]
     .map(function (r) { return r.error; });
   chk('A PERIOD WITH SOMETHING WRONG IN IT IS REFUSED, and says what',
       spanNo[0] === 'Choose both dates.' && spanNo[1] === undefined &&
       /ends before/.test(spanNo[2]) && /past today/.test(spanNo[3]) &&
       /Write the note/.test(spanNo[4]) && /outside/.test(spanNo[5]) &&
-      /daily or a weekly/.test(spanNo[6]) && /no objective/.test(spanNo[7]),
+      /same role/.test(spanNo[6]) && /no objective/.test(spanNo[7]),
       spanNo.join(' | '));
 
   // October was taken above, as a period of its own. This is all of it as one.
@@ -5537,6 +5538,113 @@ chk('  a changed row is not also counted as unchanged',
   chk('  a weekly role has the weeks those days are in',
       wk1.marked === 2 && Object.keys(wkRow.notes).join() === '0,1',
       JSON.stringify([wk1, wkRow]));
+
+  /* ---- on behalf of: three people on one daily role, and one monthly ---- */
+  const FA = '20995411', FB = '20995412';
+  await db.query("INSERT INTO team (employee_id, full_name) VALUES " +
+    "($1, 'Zed Arif'), ($2, 'Zed Bina') ON CONFLICT DO NOTHING", [FA, FB]);
+  await db.query(
+    `INSERT INTO obj_task (objective_id, objective_name, grp, kpi, frequency)
+     VALUES ('AAN-T4', 'Zed for all', 'ZED', false, 'Daily'),
+            ('AAN-T5', 'Zed monthly for all', 'ZED', false, 'Monthly')`);
+  for (const t of ['AAN-T4', 'AAN-T5']) {
+    for (const w of [CN, FA, FB]) {
+      await db.query('INSERT INTO obj_task_owner VALUES ($1, $2, true, false)',
+                     [t, w]);
+    }
+  }
+  const has = async function (ref) {
+    const out = {};
+    (await db.query("SELECT period, owner_id, marks, notes, marked_at FROM " +
+      "obj_log WHERE ref_id = $1 ORDER BY period", [ref])).forEach(function (r) {
+      Object.keys(r.notes).forEach(function (k) {
+        const n = r.notes[k];
+        (out[r.owner_id] = out[r.owner_id] || []).push(r.period + '/' + k + ' ' +
+          n.t + ' ' + r.marks.charAt(k) + (Number(r.marked_at[k]) === n.at)); });
+      if ((r.marks.match(/Y/g) || []).length !== Object.keys(r.notes).length) {
+        out.wrong = r.owner_id; }
+    });
+    return out; };
+  const on4 = async function (slot, note, extra, who) {
+    return keepPost('/api/objectives/note', Object.assign({ kind: 'TASK',
+      ref_id: 'AAN-T4', period: KM[0], slot: slot, note: note }, extra),
+      who || CN); };
+  const said = function (slot, t) { return KM[0] + '/' + slot + ' ' + t + ' Ytrue'; };
+
+  const forRow = (await screen(CN, 'USER')).tasks.list.filter(function (t) {
+    return t.id === 'AAN-T4'; })[0];
+  chk('A ROLE SAYS WHO ELSE HAS IT, and not the reader',
+      forRow.others.map(function (o) { return o.id + o.name; }).join() ===
+      FA + 'Zed Arif,' + FB + 'Zed Bina', JSON.stringify(forRow.others));
+
+  await on4(1, 'Bina own', {}, FB);
+  await on4(1, 'Zed did it', { for: [FA, FB] });
+  const for1 = await has('AAN-T4');
+  const forLeft = (await on4(1, 'Zed did it', { for: [FA, FB] })).body.left;
+  chk('A NOTE ON BEHALF OF SOMEBODY MARKS THEIRS WITH THE SAME NOTE AND TIME',
+      !for1.wrong && for1[FA].join() === said(1, 'Zed did it') &&
+      for1[CN].join() === said(1, 'Zed did it'), JSON.stringify(for1));
+  chk('  AND NEVER WRITES OVER WHAT SOMEBODY MARKED THEMSELVES, and says so',
+      for1[FB].join() === said(1, 'Bina own') &&
+      forLeft.join() === 'Zed Bina', JSON.stringify([for1[FB], forLeft]));
+  await on4(1, 'Zed again', {});
+  const for2 = await has('AAN-T4');
+  await on4(2, 'Two', { for: [FA] });
+  await on4(2, 'Two', { for: [FB] });
+  const for3 = await has('AAN-T4');
+  chk('  changed, it is changed on theirs', !for2.wrong &&
+      for2[FA].join() === said(1, 'Zed again'), JSON.stringify(for2));
+  chk('  and somebody taken off it is unmarked, somebody added is marked',
+      !for3.wrong && for3[FA].length === 1 &&
+      for3[FB].indexOf(said(2, 'Two')) !== -1, JSON.stringify(for3));
+  await on4(1, 'Arif now', {}, FA);
+  await on4(1, '', {});
+  await on4(2, '', {});
+  const for4 = await has('AAN-T4');
+  chk('  REMOVED, IT IS REMOVED FROM THEIRS, but not one they made their own',
+      !for4.wrong && !for4[CN] && for4[FA].join() === said(1, 'Arif now') &&
+      for4[FB].join() === said(1, 'Bina own'), JSON.stringify(for4));
+  chk('  and only somebody with the same role can be chosen',
+      (await on4(3, 'No', { for: ['20995405'] })).status === 400 &&
+      !(await has('AAN-T4'))[CN]);
+
+  const forSpan = await span({ ref_id: 'AAN-T4', from: KM[0] + '-01',
+    to: KM[0] + '-10', for: [FA, FB], note: 'Zed week' });
+  const for5 = await has('AAN-T4');
+  const forDays = obj.objWorkingDays(KM[0]).filter(function (d) {
+    return d <= 10; }).length;
+  await on4(0, '', {});
+  const for6 = await has('AAN-T4');
+  chk('A PERIOD ON BEHALF OF OTHERS MARKS EVERY DAY THEY HAD LEFT',
+      !for5.wrong && for5[CN].length === forDays &&
+      for5[FA].length === forDays && for5[FB].length === forDays &&
+      for5[FB].indexOf(said(1, 'Bina own')) !== -1 &&
+      forSpan.marked === forDays * 3 - 2, JSON.stringify([forSpan, for5]));
+  chk('  and goes from all of them as one', !for6.wrong && !for6[CN] &&
+      for6[FA].length === 1 && for6[FB].length === 1, JSON.stringify(for6));
+
+  const monthsNow = KM.filter(function (m) { return m <= iso(noon).slice(0, 7); });
+  await span({ ref_id: 'AAN-T5', for: [FA], note: 'Zed months' });
+  const forM = await has('AAN-T5');
+  await keepNote({ kind: 'TASK', ref_id: 'AAN-T5', period: KM[0], slot: 0,
+                   note: 'Zed months two' }, CN);
+  const forM2 = await has('AAN-T5');
+  const eachMonth = function (t) { return monthsNow.map(function (m) {
+    return m + '/0 ' + t + ' Ytrue'; }).join(); };
+  chk('A MONTHLY ROLE HAS A PERIOD TOO: every month in it, for everybody chosen',
+      !forM.wrong && forM[CN].join() === eachMonth('Zed months') &&
+      forM[FA].join() === eachMonth('Zed months') && !forM[FB],
+      JSON.stringify(forM));
+  chk('  and changed in one month it is changed in all, on theirs too',
+      forM2[CN].join() === eachMonth('Zed months two') &&
+      forM2[FA].join() === eachMonth('Zed months two'), JSON.stringify(forM2));
+  await db.query("DELETE FROM obj_log WHERE ref_id IN ('AAN-T4', 'AAN-T5')");
+  await db.query("DELETE FROM obj_task_owner WHERE objective_id IN " +
+                 "('AAN-T4', 'AAN-T5')");
+  await db.query("DELETE FROM obj_task WHERE objective_id IN " +
+                 "('AAN-T4', 'AAN-T5')");
+  await db.query('DELETE FROM team WHERE employee_id IN ($1, $2)', [FA, FB]);
+
   const spanTheirs = await keepPost('/api/objectives/note-period',
     { ref_id: 'AAN-T2', from: KM[0] + '-01', to: KM[0] + '-05', note: 'Zed' },
     '20995405');

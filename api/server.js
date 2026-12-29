@@ -1388,10 +1388,17 @@ app.get('/api/objectives', requireAuth, async function (req, res) {
       work, and an admin has some. Everybody else's roles are the Overall
       tab, one person at a time.
     */
+    const named = await require('./objective-roles').ownersOf();
     const taskList = visible.map(function (t) {
-      return objTaskRow(
+      const row = objTaskRow(
         t, log.byKey[obj.objLogKey(want, obj.OBJ_KIND_TASK, t.id)], want, now,
         objWrite.objMayTick(me, t));
+      // Who else has a role of theirs, for marking it on their behalf.
+      row.others = !(me.owns && me.owns[t.id]) ? []
+        : (named[t.id] || []).filter(function (o) {
+            return o.employeeId !== me.id; })
+          .map(function (o) { return { id: o.employeeId, name: o.fullName }; });
+      return row;
     });
 
     res.json({
@@ -2312,6 +2319,34 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
     const others = smart
       ? smart.ids.filter(function (id) { return id !== row; }) : [];
 
+    /*
+      WHO ELSE IT IS FOR. A page from before this was asked says nothing, and
+      then it stays for whoever it was for.
+    */
+    let people = [], left = [], wasOn = null;
+    if (task && noteOwner) {
+      const mine = (await objWrite.squaresOf(ref, [me.id]))[me.id] || {};
+      wasOn = ((mine[period] || {}).notes || {})[String(slot)] || null;
+      const own = Boolean(wasOn && wasOn.id === me.id);
+      people = !text ? [] : await objWrite.behalfOf(me, ref,
+        body.for !== undefined ? body.for
+          : own ? (wasOn.for || []).map(function (p) { return p.id; }) : []);
+      const theirs = await objWrite.squaresOf(ref,
+        people.map(function (p) { return p.id; }));
+      const days = {};
+      Object.keys(own ? mine : {}).forEach(function (p) {
+        days[p] = objWrite.twinsOf(mine[p].notes, wasOn); });
+      if (!own) days[period] = [String(slot)];
+      left = people.filter(function (p) {
+        const has = theirs[p.id] || {};
+        return !Object.keys(has).some(function (m) {
+          return own && objWrite.twinsOf(has[m].notes, wasOn).length; }) &&
+          !Object.keys(days).some(function (m) {
+            return objWrite.freeOf(has[m], days[m]).length; });
+      });
+      people = people.filter(function (p) { return left.indexOf(p) === -1; });
+    }
+
     let saved = null;
     let noteMarks = null;
     let shared = null;               // the note as it was, of a unique role
@@ -2330,7 +2365,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
           edited on the 9th" is a different account of a month from
           "saved on the 9th", and only the first one is true.
         */
-        made: (was && was.made) || at, n: ((was && was.n) || 0) + 1 });
+        made: (was && was.made) || at, n: ((was && was.n) || 0) + 1 },
+        task ? { for: people } : {});
     };
     await objWrite.writeObjLog(period, kind, row, function (had) {
       const notes = {};
@@ -2462,6 +2498,9 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       }, { name: me.name, id: me.id }, noteOwner);
     }
 
+    // And on the squares of whoever it is for.
+    if (noteOwner) await objWrite.carryNote(task, me, wasOn, saved, people);
+
     /*
       AND THE REPLY CARRIES THE SQUARE'S NEW COLOUR.
 
@@ -2479,6 +2518,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       return res.json({
         ok: true, kind: kind, id: ref, period: period, slot: slot,
         note: saved,
+        // Marked for themselves already, so left as they were.
+        left: left.map(function (p) { return p.name; }),
         marks: state.marks, slots: state.slots, elapsed: state.elapsed,
         done: state.done, missed: state.missed, silent: state.silent,
         marked: state.marked, late: state.late,
@@ -2538,6 +2579,9 @@ async function roleToNote(me, ref) {
 
   A DAY THAT IS MARKED IS LEFT AS IT IS. Writing over it would lose its note,
   and turn a green day yellow.
+
+  A role that is monthly has each month the period touches. And `for` is who
+  else it is on behalf of: the days they have not marked are marked too.
 */
 app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
   try {
@@ -2572,11 +2616,10 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
     }
     const task = role.task;
     const freq = String(task.frequency).toUpperCase();
-    if (freq !== 'DAILY' && freq !== 'WEEKLY') {
-      return bad('Only a daily or a weekly role has days to choose.');
-    }
+    const owner = objWrite.objTickOwner(me, task);
+    const asked = await objWrite.behalfOf(me, task.id, body.for);
 
-    let there = 0, marked = 0;
+    const want = {};                 // the places in each month
     const at = Date.now();           // one moment, because it is one note
     for (const p of periods.filter(function (x) {
       return x >= from.slice(0, 7) && x <= to.slice(0, 7); })) {
@@ -2585,40 +2628,36 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
       const days = obj.objWorkingDays(p);
       const slots = [];
       for (let i = 0; i < obj.objSlotCount(p, task.frequency); i++) {
-        const a = freq === 'DAILY' ? days[i] : i * 7 + 1;
-        const b = freq === 'DAILY' ? days[i] : i * 7 + 7;
-        if (a <= last && b >= first) slots.push(i);
+        const a = freq === 'DAILY' ? days[i] : freq === 'WEEKLY' ? i * 7 + 1 : 1;
+        const b = freq === 'DAILY' ? days[i] : freq === 'WEEKLY' ? i * 7 + 7 : 31;
+        if (a <= last && b >= first) slots.push(String(i));
       }
-      there += slots.length;
-      if (!slots.length) continue;
+      if (slots.length) want[p] = slots;
+    }
+    const months = Object.keys(want);
+    if (!months.length) return bad('There is nothing to mark in that period.');
 
-      const none = new Error('nothing to write');
-      try {
-        await objWrite.writeObjLog(p, obj.OBJ_KIND_TASK, task.id, function (had) {
-          const all = obj.objSlotCount(p, task.frequency);
-          const notes = Object.assign({}, had && had.notes);
-          const markedAt = Object.assign({}, had && had.marked_at);
-          let marks = obj.objMarksRead(had ? had.marks : '', all);
-          const free = slots.filter(function (i) {
-            return marks.charAt(i) !== obj.OBJ_DONE && !notes[i]; });
-          if (!free.length) throw none;
-          free.forEach(function (i) {
-            notes[i] = { t: text, by: me.name, id: me.id, at: at, made: at,
-                         n: 1, from: from, to: to };
-            markedAt[i] = at;
-            marks = obj.objMarksSet(marks, i, obj.OBJ_DONE);
-          });
-          marked += free.length;
-          return { notes: notes, markedAt: markedAt, marks: marks,
-                   noteSlot: free[0] };
-        }, { name: me.name, id: me.id }, objWrite.objTickOwner(me, task));
-      } catch (err) {
-        if (err !== none) throw err;
+    const has = await objWrite.squaresOf(task.id, [owner].concat(
+      asked.map(function (p) { return p.id; })));
+    const room = function (id) {
+      return months.some(function (m) {
+        return objWrite.freeOf((has[id] || {})[m], want[m]).length; }); };
+    const people = asked.filter(function (p) { return room(p.id); });
+    const note = { t: text, by: me.name, id: me.id, at: at, made: at, n: 1,
+                   from: from, to: to, for: people };
+
+    let marked = 0;
+    for (const id of [owner].concat(people.map(function (p) { return p.id; }))) {
+      for (const m of months) {
+        marked += await objWrite.putNote(m, task, id,
+          { name: me.name, id: me.id }, note,
+          function (had) { return objWrite.freeOf(had, want[m]); });
       }
     }
-    if (!there) return bad('There is no working day in that period.');
-    if (!marked) return bad('Every day in that period is marked already.');
-    res.json({ ok: true, marked: marked });
+    if (!marked) return bad('Everything in that period is marked already.');
+    const left = asked.filter(function (p) { return people.indexOf(p) === -1; })
+      .map(function (p) { return p.name; });
+    res.json({ ok: true, marked: marked, left: left });
   } catch (err) {
     fail(res, err, 'could not save that note');
   }

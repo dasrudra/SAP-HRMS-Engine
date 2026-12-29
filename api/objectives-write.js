@@ -323,5 +323,138 @@ async function moveObjLog(client, to, from, alike) {
 }
 
 
+/*
+  ---------------------------------------------------------------------------
+  ON BEHALF OF - one person's note, on the squares of others on the same role
+  ---------------------------------------------------------------------------
+
+  Where one of a module does the work for everybody named on it, their note is
+  put on the others' squares too: the same words, the same time and so the
+  same colour. It keeps the name of whoever wrote it, and says who it is for.
+
+  It stays one note, the way the note of a period does. Changed or taken away
+  by its writer it is changed or taken away on all of them. Changed by one of
+  the others it becomes theirs, and the writer's no longer reaches it.
+
+  A SQUARE SOMEBODY HAS MARKED FOR THEMSELVES IS NEVER WRITTEN OVER.
+*/
+
+/** The people asked for, as [{ id, name }], or an Error to be shown. */
+async function behalfOf(me, ref, ids) {
+  const asked = [].concat(ids || []).map(String).filter(function (id, i, all) {
+    return id !== String(me.id) && all.indexOf(id) === i; });
+  if (!asked.length) return [];
+  const named = await db.query(
+    `SELECT o.employee_id AS id, t.full_name AS name
+       FROM obj_task_owner o JOIN team t ON t.employee_id = o.employee_id
+      WHERE o.objective_id = $1 AND o.employee_id = ANY($2)
+      ORDER BY t.full_name`, [ref, asked]);
+  if (named.length !== asked.length || !me.owns || !me.owns[ref]) {
+    const err = new Error('You can only choose people who have this same ' +
+                          'role. Press Ctrl+F5 and choose again.');
+    err.said = true;
+    throw err;
+  }
+  return named;
+}
+
+
+/** What people have on one role, in every month: { id: { period: row } }. */
+async function squaresOf(ref, ids) {
+  const out = {};
+  (await db.query(
+    `SELECT period, owner_id, marks, notes FROM obj_log
+      WHERE kind = $1 AND ref_id = $2 AND owner_id = ANY($3)`,
+    [obj.OBJ_KIND_TASK, ref, ids])).forEach(function (r) {
+    (out[r.owner_id] = out[r.owner_id] || {})[r.period] = r; });
+  return out;
+}
+
+
+/** Those of `slots` that nobody has marked or written on yet. */
+function freeOf(row, slots) {
+  return slots.filter(function (k) {
+    return !row || (String(row.marks || '').charAt(Number(k)) !== obj.OBJ_DONE &&
+                    !(row.notes || {})[k]); });
+}
+
+
+/** The places a note is on: the ones first written by one person at once. */
+function twinsOf(notes, note) {
+  return Object.keys(notes || {}).filter(function (k) {
+    return note && note.made && notes[k].made === note.made &&
+           notes[k].id === note.id; });
+}
+
+
+/**
+ * Puts `note` on some squares of one person's month, or takes it off them.
+ * `pick` is given the row under the lock and says which. Returns how many.
+ */
+async function putNote(period, task, owner, who, note, pick) {
+  const none = new Error('nothing to write');
+  let n = 0;
+  try {
+    await writeObjLog(period, obj.OBJ_KIND_TASK, task.id, function (had) {
+      const keys = pick(had);
+      if (!keys.length) throw none;
+      const notes = Object.assign({}, had && had.notes);
+      const markedAt = Object.assign({}, had && had.marked_at);
+      let marks = obj.objMarksRead(had ? had.marks : '',
+                                   obj.objSlotCount(period, task.frequency));
+      keys.forEach(function (k) {
+        if (note) { notes[k] = note; markedAt[k] = note.at; }
+        else { delete notes[k]; delete markedAt[k]; }
+        marks = obj.objMarksSet(marks, Number(k),
+                                note ? obj.OBJ_DONE : obj.OBJ_PENDING);
+      });
+      n = keys.length;
+      return { notes: notes, markedAt: markedAt, marks: marks,
+               noteSlot: Number(keys[0]) };
+    }, who, owner);
+  } catch (err) {
+    if (err !== none) throw err;
+  }
+  return n;
+}
+
+
+/**
+ * After somebody has saved or removed their own note: the same on everybody
+ * it is for. `was` is the note before, `note` is it now or null, and `people`
+ * is who it is for now.
+ */
+async function carryNote(task, me, was, note, people) {
+  const who = { name: me.name, id: me.id };
+  const like = { made: (note || was || {}).made, id: me.id };
+  const ids = people.map(function (p) { return p.id; });
+  const all = await squaresOf(task.id, (await db.query(
+    'SELECT employee_id AS id FROM obj_task_owner WHERE objective_id = $1',
+    [task.id])).map(function (r) { return r.id; }).concat(me.id));
+  const own = all[me.id] || {};
+
+  for (const id of Object.keys(all).concat(ids).filter(function (x, i, list) {
+    return x !== me.id && list.indexOf(x) === i; })) {
+    const theirs = all[id] || {};
+    const on = Object.keys(theirs).filter(function (p) {
+      return twinsOf(theirs[p].notes, like).length; });
+    const keep = note && ids.indexOf(id) !== -1;
+    for (const p of on) {
+      await putNote(p, task, id, who, keep ? note : null, function (had) {
+        return twinsOf(had && had.notes, like); });
+    }
+    if (!keep || on.length) continue;
+    for (const p of Object.keys(own)) {
+      const days = twinsOf(own[p].notes, like);
+      if (days.length) {
+        await putNote(p, task, id, who, note, function (had) {
+          return freeOf(had, days); });
+      }
+    }
+  }
+}
+
+
 module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog,
+                   behalfOf, squaresOf, freeOf, twinsOf, putNote, carryNote,
                    moveObjLog, ROLE_RANK };

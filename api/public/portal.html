@@ -6953,6 +6953,7 @@
             : 'Why this one could not be recorded, or what was checked. ' +
               'Anybody looking at this square will see it.') +
           '">' + escapeHtml(text) + '</textarea>' +
+        objForPick(n) +
         '<div class="obj-np-f">' +
           '<span class="obj-np-who' + (n.said ? ' is-bad' : '') +
             '" data-obj-nsay>' +
@@ -6985,6 +6986,9 @@
     if (note.n > 1) {
       who += ' &middot; edited ' + (note.n === 2 ? 'once' : (note.n - 1) +
         ' times') + (note.at ? ', last on ' + objDayStamp(note.at) : '');
+    }
+    if ((note.for || []).length) {
+      who += ' &middot; on behalf of ' + escapeHtml(objForNames(note.for));
     }
 
     return '<div class="obj-np">' + head +
@@ -7267,7 +7271,7 @@
             '&middot; double-click to change a note</i></label>' +
           '<div class="obj-days">' + cells + '</div>' +
           objNoteCount(notes) +
-          (t.mine && (freq === 'DAILY' || freq === 'WEEKLY')
+          (t.mine
             ? '<button class="obj-btn obj-many" data-obj-many="' +
               escapeHtml(t.id) + '">Date period</button>' : '') +
         '</div>' +
@@ -7311,7 +7315,7 @@
   function objOpenMany(ref) {
     const p = OBJ.data.period, now = OBJ.data.current;
     const d = new Date();
-    OBJ.note = { kind: 'MANY', ref: ref, from: '', draft: '', said: '',
+    OBJ.note = { kind: 'MANY', ref: ref, from: '', draft: '', said: '', for: [],
       to: p + '-' + String(p === now ? d.getDate() : OBJ.data.days.count)
         .padStart(2, '0') };
     renderObjList(OBJ.data);
@@ -7329,8 +7333,9 @@
       '<div class="obj-many-d">' + day('from', 'From') + day('to', 'To') +
       '</div>' +
       '<textarea class="obj-np-in" rows="4" maxlength="1000" data-obj-nbox ' +
-        'placeholder="One note for every day of the period that is not marked ' +
-        'yet">' + escapeHtml(n.draft) + '</textarea>' +
+        'placeholder="One note for everything in the period that is not ' +
+        'marked yet">' + escapeHtml(n.draft) + '</textarea>' +
+      objForPick(n) +
       '<div class="obj-np-f">' +
         '<span class="obj-np-who' + (n.said ? ' is-bad' : '') + '">' +
           escapeHtml(n.said || 'Your name and the time are saved with it') +
@@ -7348,15 +7353,55 @@
     n.said = '';
     renderObjList(OBJ.data);
     try {
-      await post('/api/objectives/note-period',
-        { ref_id: n.ref, from: n.from, to: n.to, note: n.draft });
+      const done = await post('/api/objectives/note-period',
+        { ref_id: n.ref, from: n.from, to: n.to, note: n.draft, for: n.for });
       if (OBJ.note === n) OBJ.note = null;
+      objForLeft(done);
       await loadObjective(OBJ.period, true);
     } catch (err) {
       n.said = String(err && err.message || err);
     }
     n.busy = false;
     if (OBJ.data) renderObjList(OBJ.data);
+  }
+
+
+  /**
+   * ON BEHALF OF: who else on the same role the note is for. The server puts
+   * it on their squares with the same colour, and leaves any they have marked
+   * for themselves.
+   */
+  function objForPick(n) {
+    const all = n.kind === 'PLAN' ? [] : (objTaskById(n.ref) || {}).others || [];
+    if (!all.length) return '';
+    const on = n.for || [];
+    return '<details class="obj-for"' + (n.forOpen ? ' open' : '') + '>' +
+      '<summary data-obj-for-open><span>On behalf of</span><b>' +
+        escapeHtml(objForSays(n)) + '</b></summary>' +
+      '<div>' + all.map(function (p) {
+        return '<label><input type="checkbox" data-obj-for value="' +
+          escapeHtml(p.id) + '"' + (on.indexOf(p.id) === -1 ? '' : ' checked') +
+          '>' + escapeHtml(p.name) + '</label>'; }).join('') +
+      '</div></details>';
+  }
+
+  function objForNames(people) {
+    return people.map(function (p) { return p.name; }).join(', ');
+  }
+
+  function objForSays(n) {
+    return objForNames(((objTaskById(n.ref) || {}).others || [])
+      .filter(function (p) { return (n.for || []).indexOf(p.id) !== -1; })) ||
+      'Select';
+  }
+
+  /** Whoever was chosen and had marked it already. */
+  function objForLeft(done) {
+    const left = (done && done.left) || [];
+    if (left.length) {
+      objWarn(left.join(', ') + (left.length === 1 ? ' has' : ' have') +
+              ' marked it already, so nothing was changed there.');
+    }
   }
 
 
@@ -7477,6 +7522,9 @@
     n.value = undefined;
     n.seen = note ? note.at : 0;
     n.said = '';
+    // Somebody else's note becomes your own when you change it, and for you.
+    n.for = note && note.id === OBJ.data.me.id
+      ? (note.for || []).map(function (p) { return p.id; }) : [];
   }
 
 
@@ -7507,6 +7555,7 @@
     // figure too: none this month.
     const smart = n.kind === 'PLAN' ? objSmartById(n.ref) : null;
     if (smart) sent.seen = n.seen;
+    else sent.for = n.for || [];
     if (remove) sent.remove = true;
     else if (smart && objTyped(smart)) sent.value = objFigure(smart, n);
 
@@ -7521,6 +7570,7 @@
         n.busy = false;
         n.editing = false;
         objKeepNote(n, fresh || {});
+        objForLeft(fresh);
         // Removed, so the box is empty and ready for another.
         if (OBJ.note === n && !objNoteAt(n)) objEditNote();
         /*
@@ -7575,12 +7625,17 @@
     const task = n.kind === 'TASK' ? objTaskById(n.ref) : null;
     const m = task || objSmartById(n.ref);
     if (!m) return;
+    const note = objNoteAt(n) || {};
+    const also = task && note.id === OBJ.data.me.id ? note.for || [] : [];
     const yes = await easDialog.confirm({
-      title: task && objNoteTwins(task.notes, objNoteAt(n)).length > 1
+      title: task && (objNoteTwins(task.notes, note).length > 1 ||
+                      note.from !== note.to)
         ? 'Remove all marks of this period?' : 'Remove this mark?',
       subtitle: task ? objNoteOn(task, n.slot, OBJ.data)
         : objEntryName(objMonthOf(m, n.period)),
-      body: objNoteAt(n) ? '<p>Its note goes with it.</p>' : '',
+      body: (objNoteAt(n) ? '<p>Its note goes with it.</p>' : '') +
+        (also.length ? '<p>It is removed for ' +
+          escapeHtml(objForNames(also)) + ' too.</p>' : ''),
       confirmLabel: 'Remove mark',
       tone: 'danger'
     });
@@ -7770,6 +7825,12 @@
           OBJ.note[k] = e.target.value;
         }
       });
+      if (e.target.matches('[data-obj-for]') && OBJ.note) {
+        OBJ.note.for = Array.from(list.querySelectorAll('[data-obj-for]:checked'))
+          .map(function (c) { return c.value; });
+        list.querySelector('.obj-for summary b').textContent =
+          objForSays(OBJ.note);
+      }
     });
 
     list.addEventListener('click', function (e) {
@@ -7828,6 +7889,10 @@
         renderObjList(OBJ.data);
         return;
       }
+
+      // Open or shut, it stays so when the list is drawn again.
+      const whom = e.target.closest('[data-obj-for-open]');
+      if (whom) { OBJ.note.forOpen = !whom.parentNode.open; return; }
 
       const many = e.target.closest('[data-obj-many]');
       if (many) { objOpenMany(many.getAttribute('data-obj-many')); return; }
