@@ -323,6 +323,78 @@ async function moveObjLog(client, to, from, alike) {
 }
 
 
+/**
+ * A role that was daily is weekly now, or the like: moves what is marked to
+ * the squares its days fall in. Inside the caller's transaction.
+ *
+ * A mark is kept by its place in the month, and the places mean something
+ * else afterwards: the fifth square was the fifth working day and is the
+ * fifth week. Where several land on one square it is marked from the first of
+ * them and keeps all their notes. A mark that stood for a week or a month
+ * goes to the day it was made on, or to the last of the days it stood for.
+ */
+async function refitLog(client, ref, from, to) {
+  const kind = function (f) {
+    const k = String(f || '').trim().toUpperCase();
+    return k === 'DAILY' || k === 'WEEKLY' ? k : ''; };
+  const was = kind(from), is = kind(to);
+  if (was === is) return;
+
+  const rows = (await client.query(
+    `SELECT period, owner_id, marks, marked_at, notes FROM obj_log
+      WHERE kind = $1 AND ref_id = $2 FOR UPDATE`,
+    [obj.OBJ_KIND_TASK, ref])).rows;
+  for (const r of rows) {
+    const times = r.marked_at || {}, said = r.notes || {};
+    const work = obj.objWorkingDays(r.period);
+    const end = obj.objDaysInMonth(r.period);
+    const size = function (f) {
+      return Math.max(1, obj.objSlotCount(r.period, f)); };
+
+    const dayOf = function (slot) {
+      if (was === 'DAILY') return work[slot] || end;
+      const first = was ? slot * 7 + 1 : 1;
+      const last = was ? Math.min(end, first + 6) : end;
+      const at = new Date(Number(times[slot]) || 0);
+      const day = at.getDate();
+      return obj.objPeriodOf(at) === r.period && day >= first && day <= last
+        ? day : last;
+    };
+    const slotOf = function (day) {
+      if (is === 'WEEKLY') return Math.floor((day - 1) / 7);
+      if (!is) return 0;
+      return Math.max(0,
+        work.filter(function (d) { return d <= day; }).length - 1);
+    };
+
+    const had = obj.objMarksRead(r.marks || '', size(from));
+    let marks = obj.objMarksRead('', size(to));
+    const markedAt = {}, notes = {};
+    for (let i = 0; i < had.length; i++) {
+      const mark = had.charAt(i), note = said[i];
+      if (mark === obj.OBJ_PENDING && !note) continue;
+      const k = slotOf(dayOf(i)), at = Number(times[i]) || 0;
+      if (mark !== obj.OBJ_PENDING && marks.charAt(k) !== obj.OBJ_DONE) {
+        marks = obj.objMarksSet(marks, k, mark);
+      }
+      if (at) markedAt[k] = Math.min(at, markedAt[k] || at);
+      if (note) {
+        const old = notes[k] ? String(notes[k].t) : '';
+        notes[k] = Object.assign({}, note, {
+          t: !old ? note.t
+            : old.split(' / ').indexOf(note.t) !== -1 ? old
+            : old + ' / ' + note.t });
+      }
+    }
+    await client.query(
+      `UPDATE obj_log SET marks = $5, marked_at = $6, notes = $7
+        WHERE kind = $1 AND ref_id = $2 AND period = $3 AND owner_id = $4`,
+      [obj.OBJ_KIND_TASK, ref, r.period, r.owner_id, marks,
+       JSON.stringify(markedAt), JSON.stringify(notes)]);
+  }
+}
+
+
 /*
   ---------------------------------------------------------------------------
   ON BEHALF OF - one person's note, on the squares of others on the same role
@@ -457,4 +529,4 @@ async function carryNote(task, me, was, note, people) {
 
 module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog,
                    behalfOf, squaresOf, freeOf, twinsOf, putNote, carryNote,
-                   moveObjLog, ROLE_RANK };
+                   moveObjLog, refitLog, ROLE_RANK };

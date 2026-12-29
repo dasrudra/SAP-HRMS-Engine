@@ -252,12 +252,17 @@ function propose(shortNames, roster, confirmed) {
 }
 
 
-/** Every short name the workbook's two responsible columns mention. */
+/**
+ * Every short name the workbook's Responsible Person column mentions.
+ *
+ * THAT COLUMN AND NOT THE ONE FOR MG. The second repeats some of the first,
+ * and where it spells one of them differently it named somebody else.
+ */
 function namesInTasks(tasks) {
   const out = [];
   const seen = {};
   (tasks || []).forEach(function (t) {
-    splitNames(t.owner).concat(splitNames(t.owner_mg)).forEach(function (n) {
+    splitNames(t.owner).forEach(function (n) {
       if (!seen[n]) { seen[n] = true; out.push(n); }
     });
   });
@@ -268,8 +273,8 @@ function namesInTasks(tasks) {
 /**
  * Rebuild obj_task_owner from obj_task and obj_person.
  *
- * REBUILT AND NOT PATCHED. The two responsible columns are the truth; this
- * table is a join of them with the name map, kept only so the page can ask
+ * REBUILT AND NOT PATCHED. The Responsible Person column is the truth; this
+ * table is a join of it with the name map, kept only so the page can ask
  * "whose is this" without parsing six names out of a cell on every
  * request. Patching it would make it a second place the truth lives, and
  * the two would drift the first time a name changed in the sheet.
@@ -278,7 +283,7 @@ function namesInTasks(tasks) {
  */
 async function rebuildOwners() {
   const tasks = await db.query(
-    'SELECT objective_id, area, owner, owner_mg FROM obj_task ORDER BY objective_id');
+    'SELECT objective_id, area, owner FROM obj_task ORDER BY objective_id');
   const map = await db.query(
     'SELECT short_name, employee_id FROM obj_person WHERE employee_id IS NOT NULL');
 
@@ -286,29 +291,9 @@ async function rebuildOwners() {
   map.forEach(function (m) { idOf[m.short_name] = m.employee_id; });
 
   /*
-    objective -> employee -> WHICH SIDE OF THE BUSINESS THEY DO IT FOR.
-
-    Area decides, and the MG column divides. Take OJT-005: area RMG/MG,
-    Responsible Person "Osman / Lincoln / Mosharraf / Muhib / Jafar /
-    Mahfuzur", Responsible Person [MG] "Muhib / Jafar / Mahfuzur". Those
-    three are the MG side and the other three are the RMG side - they are
-    not six people doing both.
-
-      area MG            everyone named is MG
-      area RMG           everyone named is RMG
-      area RMG/MG
-        MG column empty  everyone in Responsible Person does both sides
-        MG column named  those names are MG; the rest of Responsible
-                         Person is RMG
-
-    THIS REPLACES "WHERE THE NAME WAS WRITTEN", which was wrong. It
-    flagged Muhib as both RMG and MG on OJT-005 because he appears in
-    both columns - and the whole point of the MG column is to say he is
-    only one of them. On the 46 RMG/MG rows that leave the MG column
-    empty it also said RMG when both sides are meant.
-
-    A row whose area says neither keeps the old reading, so an area
-    nobody has thought of yet loses nothing.
+    WHOEVER IS IN RESPONSIBLE PERSON, AND NOBODY ELSE. The side of the
+    business is the row's own area: both where it says both, and RMG where it
+    says neither.
   */
   const pairs = [];
   const missing = {};
@@ -319,44 +304,11 @@ async function rebuildOwners() {
     const onMG = /\bMG\b/.test(area);
     const onRMG = /\bRMG\b/.test(area);
 
-    const note = function (cell, rmg, mg) {
-      splitNames(cell).forEach(function (n) {
-        const id = idOf[n];
-        if (!id) { missing[n] = (missing[n] || 0) + 1; return; }
-        if (!flags[id]) flags[id] = { rmg: false, mg: false };
-        if (rmg) flags[id].rmg = true;
-        if (mg) flags[id].mg = true;
-      });
-    };
-
-    const mgNames = splitNames(t.owner_mg);
-
-    if (onRMG && onMG) {
-      if (mgNames.length) {
-        /*
-          The MG column is the dividing line. Written first, so that a
-          name in both columns ends up MG and not both: the plain column
-          is then read as "everyone else", which is what it means on a
-          row that bothers to name an MG side.
-        */
-        note(t.owner_mg, false, true);
-        splitNames(t.owner).forEach(function (n) {
-          if (mgNames.indexOf(n) >= 0) return;
-          note(n, true, false);
-        });
-      } else {
-        note(t.owner, true, true);
-      }
-    } else if (onMG) {
-      note(t.owner, false, true);
-      note(t.owner_mg, false, true);
-    } else if (onRMG) {
-      note(t.owner, true, false);
-      note(t.owner_mg, true, false);
-    } else {
-      note(t.owner, true, false);
-      note(t.owner_mg, false, true);
-    }
+    splitNames(t.owner).forEach(function (n) {
+      const id = idOf[n];
+      if (!id) { missing[n] = (missing[n] || 0) + 1; return; }
+      flags[id] = { rmg: onRMG || !onMG, mg: onMG };
+    });
     Object.keys(flags).forEach(function (id) {
       pairs.push([t.objective_id, id, flags[id].rmg, flags[id].mg]);
     });
@@ -368,15 +320,24 @@ async function rebuildOwners() {
     pair cannot be built. If one ever is, that is a bug worth a loud primary
     key violation, not a silent update that hides it.
   */
-  await db.query('DELETE FROM obj_task_owner');
-  if (pairs.length) {
-    await db.query(
-      `INSERT INTO obj_task_owner (objective_id, employee_id, in_rmg, in_mg)
-       SELECT * FROM unnest($1::text[], $2::text[], $3::boolean[], $4::boolean[])`,
-      [pairs.map(function (p) { return p[0]; }),
-       pairs.map(function (p) { return p[1]; }),
-       pairs.map(function (p) { return p[2]; }),
-       pairs.map(function (p) { return p[3]; })]);
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('LOCK TABLE obj_task_owner IN SHARE ROW EXCLUSIVE MODE');
+    await client.query('DELETE FROM obj_task_owner');
+    if (pairs.length) {
+      await client.query(
+        `INSERT INTO obj_task_owner (objective_id, employee_id, in_rmg, in_mg)
+         SELECT * FROM unnest($1::text[], $2::text[], $3::boolean[], $4::boolean[])`,
+        [0, 1, 2, 3].map(function (i) {
+          return pairs.map(function (p) { return p[i]; }); }));
+    }
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
   }
 
   return {

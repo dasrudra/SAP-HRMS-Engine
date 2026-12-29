@@ -6025,6 +6025,11 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 app.listen(PORT, HOST, function () {
   require('./dhaka-link').watch();
+  /* Who has which role is worked out from the sheet's own column, so a change
+     to how that is read holds from the first start and not the next upload. */
+  require('./objective-roles').rebuildOwners().catch(function (e) {
+    console.error('  The unique roles could not be shared out: ' + e.message);
+  });
   const lan = lanAddresses();
   console.log('');
   console.log('  TVL-EAS is running.');

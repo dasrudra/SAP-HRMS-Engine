@@ -478,6 +478,19 @@ chk('  ONE WITH THE GAP CLOSED UP LEAVES EVERY ROLE ITS OWN MARKS, and a new ' +
     'one gets a number never used', put4.join() ===
     'OJT-062,OJT-063,OJT-068,OJT-069,OJT-097', put4.join());
 
+/* ---- one taken out, the numbers closed up, and one said another way ---- */
+const worded = ['Zed stock check every morning', 'Zed gate pass follow up',
+                'Zed open order report for buyers', 'Zed price upload'
+  ].map(function (n, i) {
+    return { objective_id: 'OJT-06' + (i + 1), objective_name: n, grp: 'FI' }; });
+const cut = [['OJT-061', 'Zed stock check every morning'],
+             ['OJT-062', 'Zed open orders report for buyers'],
+             ['OJT-063', 'Zed price upload']].map(function (r) {
+  return { id: r[0], name: r[1], group: 'FI' }; });
+const put3 = book.align(cut, worded, []).map(function (r) { return r.id; });
+chk('A REWORDED ROLE KEEPS ITS OWN MARKS, not those of the one taken out',
+    put3.join() === 'OJT-061,OJT-063,OJT-064', put3.join());
+
 const edited = JSON.parse(JSON.stringify(sheet));
 edited.rows[0].owner = 'Fenwick / Marshal';
 const diff2 = book.compareRoles(edited, stored);
@@ -538,9 +551,6 @@ chk('  a changed row is not also counted as unchanged',
     ZZT-011  area MG      - but the person is in the PLAIN column
     ZZT-012  area RMG/MG  - and the MG column is empty
     ZZT-013  area RMG/MG  - the same person in BOTH columns
-
-    If the flags were ever read off `area` instead of off the columns,
-    the first two would come back wrong and the check below would fail.
   */
   const FIX = [
     ['ZZT-011', 'MG',     'Marshal',          ''],
@@ -616,38 +626,15 @@ chk('  a changed row is not also counted as unchanged',
       ORDER BY objective_id, employee_id`, [OID + '%']);
   const at = (o, e) => owners.filter(r => r.objective_id === o && r.employee_id === e)[0];
 
-  /*
-    A PERSON NAMED IN BOTH COLUMNS IS ONE ROW, NOT TWO. A key that
-    included the column would give them two sets of squares for one piece
-    of work, and the Sum tab would count them twice. This half survives
-    every change to what the flags MEAN, which is why it is now asserted
-    apart from the side rule below.
-  */
+  /* The MG column repeats a name and adds nothing. The side is the area's. */
   const both = owners.filter(r => r.objective_id === 'ZZT-013' && r.employee_id === '20995004');
   chk('SOMEBODY NAMED IN BOTH COLUMNS IS STILL ONE ROW',
       both.length === 1, JSON.stringify(both));
-
-  /*
-    AND THE AREA DECIDES WHICH SIDE, NOT WHICH COLUMN HAPPENED TO NAME
-    THEM. This used to read the other way round - "the flags come from
-    the columns, not from the area" - and it failed the moment the rule
-    was corrected, which is what should happen to a test that describes
-    an implementation rather than a requirement. The four shapes are
-    driven in full further down; these are here because this fixture
-    already has three of them.
-
-      ZZT-011  area MG, named in the plain column        -> MG
-      ZZT-012  area RMG/MG with the MG column empty      -> both sides
-      ZZT-013  area RMG/MG, Marsh named in the MG column -> MG only
-  */
-  chk('  AND THE AREA DECIDES THE SIDE, NOT THE COLUMN',
+  chk('  AND THE AREA DECIDES THE SIDE',
       !!at('ZZT-011', '20995005') &&
       at('ZZT-011', '20995005').in_rmg === false &&
       at('ZZT-011', '20995005').in_mg === true &&
-      !!at('ZZT-012', '20995001') &&
-      at('ZZT-012', '20995001').in_rmg === true &&
-      at('ZZT-012', '20995001').in_mg === true &&
-      both[0].in_rmg === false && both[0].in_mg === true,
+      both[0].in_rmg === true && both[0].in_mg === true,
       JSON.stringify(owners
         .map(r => r.objective_id + ':' + r.employee_id +
                   (r.in_rmg ? ' rmg' : '') + (r.in_mg ? ' mg' : ''))));
@@ -1987,6 +1974,24 @@ chk('  a changed row is not also counted as unchanged',
     `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, value, status)
      VALUES ($1, 'TASK', 'ZZB-003', $2, 'Y', 0, '')`, [PERIOD, BK[0]]);
 
+  /* And on the two that stay. The first is monthly here and weekly there. */
+  const madeAt = new Date(2026, 10, 10, 11).getTime();
+  const own1 = { t: 'Zed monthly', by: 'Zed', id: BK[0], at: madeAt,
+                 made: madeAt, n: 1 };
+  for (const ref of ['ZZB-001', 'ZZB-002']) {
+    await db.query(
+      `INSERT INTO obj_log (period, kind, ref_id, owner_id, marks, value,
+                            status, marked_at, notes)
+       VALUES ('2026-11', 'TASK', $1, $2, 'Y', 0, '', $3, $4)`,
+      [ref, BK[0], JSON.stringify({ 0: madeAt }), JSON.stringify({ 0: own1 })]);
+  }
+  const logOf = async function (ref) {
+    return (await db.query(
+      `SELECT marks, marked_at, notes FROM obj_log
+        WHERE ref_id = $1 AND owner_id = $2 AND period = '2026-11'`,
+      [ref, BK[0]]))[0]; };
+  const log2 = JSON.stringify(await logOf('ZZB-002'));
+
   const lookB = await adopt.look(sheetB);
   /*
     NAMED, NOT COUNTED.
@@ -2072,6 +2077,33 @@ chk('  a changed row is not also counted as unchanged',
         'ZZB-001,ZZB-002,ZZB-004' &&
       haveB[0].frequency === 'Weekly',
       JSON.stringify(haveB));
+
+  chk('  WHAT IS MARKED STAYS MARKED, to the letter',
+      JSON.stringify(await logOf('ZZB-002')) === log2, log2);
+  const inWeek = await logOf('ZZB-001');
+  chk('  AND A ROLE THAT IS WEEKLY NOW HAS ITS MARK IN THE WEEK IT WAS MADE',
+      inWeek.marks === '.Y...' && Number(inWeek.marked_at[1]) === madeAt &&
+      inWeek.notes[1].t === 'Zed monthly', JSON.stringify(inWeek));
+
+  /* daily to weekly and back: Sun 1 and Tue 3 are one week, Sun 8 the next */
+  await db.query(
+    `UPDATE obj_log SET marks = 'Y.Y...Y', marked_at = $2, notes = $3
+      WHERE ref_id = 'ZZB-002' AND owner_id = $1 AND period = '2026-11'`,
+    [BK[0], JSON.stringify({ 0: 100, 2: 300, 6: 700 }), JSON.stringify({
+      0: Object.assign({}, own1, { t: 'one' }),
+      2: Object.assign({}, own1, { t: 'two' }),
+      6: Object.assign({}, own1, { t: 'one' }) })]);
+  await write.refitLog(db.pool, 'ZZB-002', 'Daily', 'Weekly');
+  const dw = await logOf('ZZB-002');
+  chk('  DAYS OF ONE WEEK BECOME ONE MARK WITH BOTH NOTES',
+      dw.marks === 'YY...' && dw.notes[0].t === 'one / two' &&
+      dw.notes[1].t === 'one' && Number(dw.marked_at[0]) === 100,
+      JSON.stringify(dw));
+  await write.refitLog(db.pool, 'ZZB-002', 'Weekly', 'Daily');
+  const wd = await logOf('ZZB-002');
+  chk('  and back again nothing that was marked is lost',
+      wd.marks.replace(/[.]/g, '') === 'YY' &&
+      Object.keys(wd.notes).length === 2, JSON.stringify(wd));
 
   /*
     THE ONE THAT MATTERS. obj_log has no foreign key to obj_task on
@@ -2339,46 +2371,24 @@ chk('  a changed row is not also counted as unchanged',
   };
 
   const sa = await sides('ZZT-SA');
-  chk('RMG/MG WITH AN MG COLUMN: THOSE NAMES ARE MG, THE REST ARE RMG',
-      sa.Sidra === 'R' && sa.Sidwell === 'M' && sa.Sidonie === 'M',
+  chk('ONLY RESPONSIBLE PERSON IS COUNTED: both sides where the area says both',
+      sa.Sidra === 'RM' && sa.Sidwell === 'RM' && sa.Sidonie === 'RM',
       JSON.stringify(sa));
-
-  /*
-    THE ONE THAT WAS WRONG. Sidwell and Sidonie are in BOTH columns, as
-    Muhib, Jafar and Mahfuzur are on OJT-005. Reading the columns as
-    "where the name was written" gave them 'RM' - both sides - which is
-    the opposite of what naming an MG side means.
-  */
-  chk('  and a name in both columns is MG, not both',
-      sa.Sidwell === 'M' && sa.Sidonie === 'M',
-      JSON.stringify({ Sidwell: sa.Sidwell, Sidonie: sa.Sidonie }));
-
   const sb = await sides('ZZT-SB');
-  chk('RMG/MG WITH NO MG COLUMN: EVERYBODY DOES BOTH SIDES',
+  chk('  the same with the MG column blank',
       sb.Sidra === 'RM' && sb.Sidwell === 'RM' && !sb.Sidonie,
       JSON.stringify(sb));
-
   const sc = await sides('ZZT-SC');
-  chk('AN MG OBJECTIVE IS MG WHICHEVER COLUMN NAMED THE PERSON',
-      sc.Sidra === 'M' && sc.Sidwell === 'M',
-      JSON.stringify(sc));
-
+  chk('  SOMEBODY ONLY IN THE MG COLUMN DOES NOT GET THE ROLE',
+      sc.Sidra === 'M' && !sc.Sidwell, JSON.stringify(sc));
   const sd = await sides('ZZT-SD');
-  chk('AND AN RMG OBJECTIVE IS RMG',
-      sd.Sidra === 'R' && sd.Sidwell === 'R',
-      JSON.stringify(sd));
-
-  /*
-    AND AN AREA NOBODY HAS THOUGHT OF YET LOSES NOBODY. The fallback is
-    the old reading - plain column RMG, MG column MG - which is a guess,
-    but a guess that still puts both people on the objective. Dropping
-    them would take the objective off their screen entirely, and the
-    first anyone would know of a new area word is the work going quiet.
-  */
+  chk('  an RMG role is RMG',
+      sd.Sidra === 'R' && sd.Sidwell === 'R', JSON.stringify(sd));
   const se = await sides('ZZT-SE');
-  chk('AN AREA THE RULE DOES NOT KNOW STILL NAMES BOTH PEOPLE',
-      se.Sidra === 'R' && se.Sidwell === 'M',
-      JSON.stringify(se));
+  chk('  and an area nobody expected still has its person',
+      se.Sidra === 'R' && !se.Sidwell, JSON.stringify(se));
+  chk('  and the MG column asks nobody who a name is',
+      roles.namesInTasks([{ owner: 'Zed', owner_mg: 'Zedson' }]).join() === 'Zed');
 
 
   // =========================================================================

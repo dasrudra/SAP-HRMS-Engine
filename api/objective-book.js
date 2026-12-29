@@ -58,7 +58,7 @@ const FIELD = {
 /* The fields compared row against row to decide whether anything changed. */
 const COMPARED = ['closing', 'category', 'name', 'group', 'area', 'kpi',
                   'description', 'target', 'method', 'frequency',
-                  'owner', 'ownerMg', 'tcodesRmg', 'tcodesMg', 'remarks'];
+                  'owner', 'tcodesRmg', 'tcodesMg', 'remarks'];
 
 
 /*
@@ -209,6 +209,18 @@ function numbered(stored) {
 }
 
 
+/** How much of two names is the same words: 0 is none of it, 1 is all. */
+function alike(a, b) {
+  const words = function (t) {
+    return headingKey(cell(t)).split(/[^a-z0-9]+/).filter(function (w, i, all) {
+      return w && all.indexOf(w) === i; }); };
+  const x = words(a), y = words(b);
+  if (!x.length || !y.length) return 0;
+  return 2 * x.filter(function (w) { return y.indexOf(w) !== -1; }).length /
+         (x.length + y.length);
+}
+
+
 /**
  * Puts each row of the file under the id its role already has.
  *
@@ -217,6 +229,9 @@ function numbered(stored) {
  * closed up after a row was taken out would otherwise hand every mark after
  * the gap to the role below. In a workbook like that a number means the one
  * on the screen, and a new role gets one nothing was ever filed under.
+ *
+ * ONE THAT WAS REWORDED IS FOUND BY THE WORDS IT KEPT, before its number is
+ * tried. With rows taken out as well, that number belongs to another role.
  *
  * `used` is every id there has been, retired ones too.
  */
@@ -243,7 +258,27 @@ function align(rows, stored, used) {
 
   const taken = {};
   found.forEach(function (id) { if (id) taken[id] = true; });
+
   const shown = numbered(stored);
+  const close = [];
+  rows.forEach(function (r, i) {
+    if (found[i]) return;
+    stored.forEach(function (s) {
+      if (taken[s.objective_id]) return;
+      const like = alike(r.name, s.objective_name);
+      const same = headingKey(cell(r.group)) === headingKey(cell(s.grp));
+      if (like >= (same ? 0.6 : 0.8)) {
+        close.push({ i: i, id: s.objective_id, like: like +
+          (same ? 1 : 0) + (shown[s.objective_id] === r.id ? 0.01 : 0) });
+      }
+    });
+  });
+  close.sort(function (a, b) { return b.like - a.like; }).forEach(function (c) {
+    if (found[c.i] || taken[c.id]) return;
+    found[c.i] = c.id;
+    taken[c.id] = true;
+  });
+
   const byShown = {};
   Object.keys(shown).forEach(function (id) { byShown[shown[id]] = id; });
   let last = 0;

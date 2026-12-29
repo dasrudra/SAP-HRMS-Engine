@@ -58,14 +58,10 @@ function values(r) {
 
 
 /*
-  namesInTasks reads the database's spelling - owner, owner_mg - because
-  that is what it is normally handed. A parsed row calls the second one
-  ownerMg, so the sheet's rows are lent the other spelling to be read.
+  Whoever is in the Responsible Person column. See namesInTasks.
 */
 function namesInSheet(rows) {
-  return roles.namesInTasks((rows || []).map(function (r) {
-    return { owner: r.owner, owner_mg: r.ownerMg };
-  }));
+  return roles.namesInTasks(rows);
 }
 
 
@@ -567,6 +563,12 @@ async function adopt(sheets, who, expect) {
       'INSERT INTO obj_task (' + COLUMNS + ') VALUES ' + holes.join(', ') +
       ' ON CONFLICT (objective_id) DO UPDATE SET ' + sets, flat);
 
+    for (const c of now.changed) {
+      const f = c.fields.filter(function (x) {
+        return x.field === 'frequency'; })[0];
+      if (f) await write.refitLog(client, c.id, f.from, f.to);
+    }
+
     const gone = now.removed.map(function (r) { return r.id; });
     if (gone.length) {
       await client.query(
@@ -796,7 +798,7 @@ async function confirmMany(pairs, who) {
  * The to-do list: every name the sheet carries, and where it stands.
  */
 async function nameList() {
-  const tasks = await db.query('SELECT owner, owner_mg FROM obj_task');
+  const tasks = await db.query('SELECT owner FROM obj_task');
   const seen = roles.namesInTasks(tasks);
   const roster = await db.query(
     'SELECT employee_id, full_name FROM team WHERE is_active = true');
