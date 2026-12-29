@@ -5639,6 +5639,22 @@ chk('  a changed row is not also counted as unchanged',
   await keepNote({ kind: 'TASK', ref_id: 'AAN-T5', period: KM[0], slot: 0,
                    note: 'Zed months two' }, CN);
   const forM2 = await has('AAN-T5');
+  /* the month that is running, so on time for whoever does the work */
+  const last = monthsNow[monthsNow.length - 1];
+  const seenBy = async function (who) {
+    const r = await (await fetch(B + '/api/objectives?period=' + last, {
+      headers: { Authorization: 'Bearer ' + auth.signToken(who, 'USER') } })).json();
+    return r.tasks.list.filter(function (t) { return t.id === 'AAN-T5'; })[0]
+      .states; };
+  const col1 = [await seenBy(CN), await seenBy(FA)];
+  const colAsk = { kind: 'TASK', ref_id: 'AAN-T5', period: last, slot: 0 };
+  const colMade = (await keepNote(Object.assign({ note: 'Arif did it' },
+                                                colAsk), FA)).body.states;
+  const col2 = [await seenBy(CN), await seenBy(FA)];
+  chk('ON BEHALF OF SOMEBODY IT IS GREEN FOR WHO DID IT AND YELLOW FOR THEM',
+      col1.join() === 'y,l', col1.join());
+  chk('  and green for them once they write on it themselves',
+      colMade === 'y' && col2.join() === 'y,y', colMade + ' ' + col2.join());
   const eachMonth = function (t) { return monthsNow.map(function (m) {
     return m + '/0 ' + t + ' Ytrue'; }).join(); };
   chk('A MONTHLY ROLE HAS A PERIOD TOO: every month in it, for everybody chosen',
@@ -5654,6 +5670,34 @@ chk('  a changed row is not also counted as unchanged',
   await db.query("DELETE FROM obj_task WHERE objective_id IN " +
                  "('AAN-T4', 'AAN-T5')");
   await db.query('DELETE FROM team WHERE employee_id IN ($1, $2)', [FA, FB]);
+
+  const colour = function (freq, y, m, d, h, times, when) {
+    return obj.objStateChars(obj.objTaskState({ frequency: freq },
+      times ? 'Y' : '', KM[1], when || new Date(2027, 2, 1),
+      times === undefined ? null
+        : Object.assign({ 0: new Date(y, m, d, h).getTime() }, times)).cells)
+      .charAt(0); };
+  /* November 2026: its first week is 1 to 7, and Monday is the 9th */
+  chk('A MONTHLY ROLE IS GREEN UNTIL THE 10TH OF THE NEXT MONTH, then yellow',
+      KM[1] === '2026-11' && colour('Monthly', 2026, 11, 10, 23, {}) === 'y' &&
+      colour('Monthly', 2026, 11, 11, 0, {}) === 'l');
+  chk('  A WEEKLY ONE UNTIL THE MONDAY AFTER THE WEEK',
+      colour('Weekly', 2026, 10, 9, 23, {}) === 'y' &&
+      colour('Weekly', 2026, 10, 10, 0, {}) === 'l');
+  chk('  and a daily one on its day, as before',
+      colour('Daily', 2026, 10, 1, 23, {}) === 'y' &&
+      colour('Daily', 2026, 10, 2, 0, {}) === 'l');
+  const blank = function (freq, y, m, d) {
+    return colour(freq, 0, 0, 0, 0, undefined, new Date(y, m, d, 12)); };
+  chk('  NOTHING UNMARKED IS RED WHILE IT CAN STILL BE GREEN',
+      blank('Monthly', 2026, 11, 10) === '.' &&
+      blank('Monthly', 2026, 11, 11) === 'n' &&
+      blank('Weekly', 2026, 10, 9) === '.' &&
+      blank('Weekly', 2026, 10, 10) === 'n' &&
+      blank('Daily', 2026, 10, 2) === 'n');
+  chk('  the fifth week of December has until Monday 4 January',
+      new Date(obj.objSlotDue('2026-12', 'Weekly', 4)).toDateString() ===
+      'Mon Jan 04 2027');
 
   const spanTheirs = await keepPost('/api/objectives/note-period',
     { ref_id: 'AAN-T2', from: KM[0] + '-01', to: KM[0] + '-05', note: 'Zed' },

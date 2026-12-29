@@ -91,6 +91,7 @@ function loadOriginal() {
 
 const OLD = loadOriginal();
 const NEW = require('./objectives');
+NEW.RULES.grace = false;      // the days to mark in are newer than the original
 
 let same = 0;
 const differences = [];

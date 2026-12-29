@@ -401,8 +401,8 @@ async function refitLog(client, ref, from, to) {
   ---------------------------------------------------------------------------
 
   Where one of a module does the work for everybody named on it, their note is
-  put on the others' squares too: the same words, the same time and so the
-  same colour. It keeps the name of whoever wrote it, and says who it is for.
+  put on the others' squares too: the same words and the same time, and yellow,
+  because they did not do it themselves. It keeps the name of whoever wrote it, and says who it is for.
 
   It stays one note, the way the note of a period does. Changed or taken away
   by its writer it is changed or taken away on all of them. Changed by one of

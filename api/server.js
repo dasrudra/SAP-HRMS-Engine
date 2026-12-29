@@ -2122,7 +2122,10 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
           delete markedAt[String(slot)];
         }
 
-        return { marks: marks, markedAt: markedAt };
+        const kept = { marks: marks, markedAt: markedAt };
+        markedAt = objRead.timesOf(markedAt, had && had.notes,
+                                   objWrite.objTickOwner(me, task));
+        return kept;
       },
       { name: me.name, id: me.id },
       /*
@@ -2349,6 +2352,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
     let saved = null;
     let noteMarks = null;
+    let noteNow = null;
     let shared = null;               // the note as it was, of a unique role
     const at = Date.now();
     const twinsIn = function (notes) {
@@ -2430,8 +2434,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
         no change at all, because it already decides green from yellow
         by WHEN the square was marked:
 
-            marked_at <= the end of its own period   ->  green
-            marked_at >  the end of its own period   ->  yellow
+            marked_at <= the last day it can be marked in time ->  green
+            marked_at >  that day, see objSlotDue              ->  yellow
 
         Which gives exactly the rule that was asked for, for free:
 
@@ -2471,6 +2475,7 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
         if (text) markedAt[k] = at; else delete markedAt[k]; });
 
       noteMarks = { marks: marks, markedAt: markedAt };
+      noteNow = notes;
       return Object.assign(fields, noteMarks);
     }, { name: me.name, id: me.id }, noteOwner, others, months);
 
@@ -2513,8 +2518,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       built to avoid.
     */
     if (noteMarks && task) {
-      const state = obj.objTaskState(task, noteMarks.marks, period,
-                                     new Date(), noteMarks.markedAt);
+      const state = obj.objTaskState(task, noteMarks.marks, period, new Date(),
+        objRead.timesOf(noteMarks.markedAt, noteNow, noteOwner));
       return res.json({
         ok: true, kind: kind, id: ref, period: period, slot: slot,
         note: saved,

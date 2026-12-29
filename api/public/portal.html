@@ -7087,7 +7087,7 @@
         : 'Not due in ' + escapeHtml(objMonthName(data.period)));
     }
     if (t.late && t.late === t.marked && !t.silent && !t.missed) {
-      return say(t.done + ' of ' + t.elapsed + ' &middot; marked late',
+      return say(t.done + ' of ' + t.elapsed + ' &middot; delayed',
                  'is-late');
     }
     if (!t.elapsed) {

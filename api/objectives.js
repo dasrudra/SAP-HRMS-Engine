@@ -311,6 +311,34 @@ function objSlotEnd(period, frequency, slot) {
 }
 
 
+/*
+  A REPORT IS CHECKED AFTER THE DAYS IT IS ABOUT, so a week can be marked in
+  time until the Monday after it, and a month until the 10th of the next.
+  Objective.gs had no such days: equivalence-test turns them off to compare.
+*/
+const RULES = { grace: true };
+
+/**
+ * The last moment a slot can be marked in time. A day has only itself, and an
+ * entry of a SMART objective the last of its months.
+ */
+function objSlotDue(period, frequency, slot) {
+  const end = objSlotEnd(period, frequency, slot);
+  const freq = String(frequency || '').trim().toUpperCase();
+  if (!RULES.grace || ['DAILY', 'QUARTERLY', 'SMART'].indexOf(freq) !== -1) {
+    return end;
+  }
+
+  const d = new Date(end);
+  if (freq === 'WEEKLY') {
+    do { d.setDate(d.getDate() + 1); } while (d.getDay() !== 1);
+  } else {
+    d.setDate(d.getDate() + 10);
+  }
+  return d.getTime();
+}
+
+
 /**
  * How many of this month's slots have closed.   [Objective.gs:457]
  *
@@ -323,13 +351,13 @@ function objSlotsElapsed(period, frequency, now) {
 
   const today = objDate(now) || new Date();
   const nowPeriod = objPeriodOf(today);
-  if (period < nowPeriod) return slots;        // the month is closed
+  if (period < nowPeriod && !RULES.grace) return slots;   // the month is closed
   if (period > nowPeriod) return 0;            // it has not started
 
   const ms = today.getTime();
   let n = 0;
   for (let i = 0; i < slots; i++) {
-    if (objSlotEnd(period, frequency, i) < ms) n++;
+    if (objSlotDue(period, frequency, i) < ms) n++;
   }
   return n;
 }
@@ -401,7 +429,10 @@ function objTaskState(task, marks, period, now, markedAt) {
     const ch = s.charAt(i);
     const at = when[String(i)] || 0;
     if (ch === OBJ_DONE) {
-      const isLate = at > 0 && at > objSlotEnd(period, task.frequency, i);
+      // Marked for them by somebody else is never on time: see timesOf in
+      // objectives-read.js.
+      const isLate = at > 0 && (at > objSlotDue(period, task.frequency, i) ||
+                                Boolean(when.covered && when.covered[i]));
       if (isLate) late++;
       marksState.push({ slot: i, state: isLate ? 'late' : 'done', at: at });
     } else if (i < elapsed) {
@@ -634,7 +665,7 @@ function objPlanMonthState(milestone, entry, period, now, counted, fraction) {
     };
   }
 
-  const state = objTaskState({ frequency: 'Monthly' },
+  const state = objTaskState({ frequency: 'SMART' },
                              entry ? entry.marks : '', period, now,
                              entry ? entry.markedAt : null);
   const cell = state.cells[0] || { state: 'pending', at: 0 };
@@ -937,6 +968,7 @@ module.exports = {
   WORK_DAYS,
   OBJ_PENDING, OBJ_DONE, OBJ_MISSED,
   objDate, objPeriodOf, objMarksRead, objMarksSet, objMarksBlank,
+  RULES, objSlotDue,
   objMarksCount, objSlotEnd, objSlotsElapsed, objSlotsOpen, objTaskState,
   OBJ_KIND_PLAN, OBJ_KIND_TASK, PERIOD_START, PERIOD_END,
   objTally, objPeriodCell, objPeriods, objPeriodIndex, objLogKey,
