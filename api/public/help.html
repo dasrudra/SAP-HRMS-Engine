@@ -337,12 +337,11 @@
     the two: a number telling you there is something to read, above a list
     that does not have it."
 
-    Sixty seconds. Every tick is a round trip, so it earns that by only
-    running while somebody is looking at this screen, and it stops itself
-    when they leave.
+    Three seconds, and what it asks is only whether anybody has written
+    anything: /api/messages/stamp. The list is read when somebody has.
   */
-  const INBOX_POLL_MS = 60000;
-  let inboxTimer = null;
+  const INBOX_POLL_MS = 3000;
+  let inboxTimer = null, inboxStamp = null;
 
 
   /**
@@ -369,7 +368,11 @@
       // A background tab costs the same round trip and nobody is reading it.
       if (document.hidden) return;
       if (inboxBusy()) return;
-      loadInbox();
+      get('/api/messages/stamp').then(function (out) {
+        if (out.stamp === inboxStamp || inboxBusy()) return;
+        return loadInbox().then(function (read) {
+          if (read) inboxStamp = out.stamp; });
+      }).catch(function () { /* the next one tries again */ });
     }, INBOX_POLL_MS);
   }
 
@@ -392,6 +395,7 @@
       state.threads = out.threads || [];
       renderInbox(state.threads);
       easShell.setBadge('help', out.waiting);
+      return true;
     } catch (err) {
       if (String(err && err.message) === 'signed out') return;
       // A failed refresh leaves the cards that are already there. They are
@@ -496,6 +500,8 @@
     // this list, and having it snap shut the moment you answered would
     // mean reopening it to read what you just wrote.
     const wasOpen = state.openKey;
+    const typing = list.contains(document.activeElement) &&
+                   document.activeElement.matches('[data-reply]');
 
     list.innerHTML = people.map(function (g) {
       return cardHtml(g, g.key === wasOpen);
@@ -506,12 +512,15 @@
     wireClips();
     // The tray is markup the redraw just threw away; what was picked is
     // in `picked`, which outlives it. Without this, choosing a screenshot
-    // and then letting the sixty-second poll land loses it off the screen
+    // and then letting a refresh land loses it off the screen
     // while it is still sitting in the next reply.
     Object.keys(picked).forEach(drawShots);
     wireReplyButtons();
     wireAttachButtons();
     wireDeleteButtons();
+    // And the box somebody was about to type in is still the one they are in.
+    const box = typing && list.querySelector('.thread.is-open [data-reply]');
+    if (box) box.focus();
   }
 
 

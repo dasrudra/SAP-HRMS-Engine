@@ -61,8 +61,9 @@
 (function () {
   'use strict';
 
-  /* MSGR_POLL_MS in App.html. Only while the panel is open. */
-  var POLL_MS = 45000;
+  /* How often it asks whether there is anything new, open and shut. */
+  var LOOK_MS = 3000;
+  var LOOK_SHUT_MS = 15000;
   /* CHAT_MAX_IMAGE / CHAT_MAX_IMAGES in api/messenger-write.js. */
   var SHOT_MAX = 3 * 1024 * 1024;
   var SHOT_MAX_N = 3;
@@ -74,6 +75,7 @@
   var OPEN_ID = '';
   var PICKED = [];
   var TIMER = null;
+  var STAMP = null;           // what the messages here were read at
 
   function byId(id) { return document.getElementById(id); }
 
@@ -507,16 +509,19 @@
       every dot when the panel opens would hide a reply nobody has looked
       at yet, which is why this is here and not in openPanel.
     */
-    if (thread.unread) {
-      fetch('/api/messages/read', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json',
-                   Authorization: 'Bearer ' + token() },
-        body: JSON.stringify({ thread_id: id })
-      }).catch(function () { /* the dot comes back on the next poll */ });
-      thread.unread = 0;
-      unread(THREADS.reduce(function (n, t) { return n + (t.unread || 0); }, 0));
-    }
+    if (thread.unread) markRead(thread);
+  }
+
+
+  function markRead(thread) {
+    fetch('/api/messages/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json',
+                 Authorization: 'Bearer ' + token() },
+      body: JSON.stringify({ thread_id: thread.id })
+    }).catch(function () { /* the dot comes back on the next poll */ });
+    thread.unread = 0;
+    unread(THREADS.reduce(function (n, t) { return n + (t.unread || 0); }, 0));
   }
 
 
@@ -751,6 +756,7 @@
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (!j || j.ok !== true) return;
+        STAMP = j.stamp;
         paintFaq(j.faq || []);
         THREADS = j.threads || [];
         NAME_ON_ACCOUNT = Boolean(j.nameOnAccount);
@@ -765,23 +771,44 @@
   }
 
 
-  /**
-   * While the panel is open, and only then.
-   *
-   * A panel nobody has opened does not need to know about a reply that
-   * has not arrived; the dot is what the closed bar is for, and it is
-   * refreshed whenever the panel is opened. Polling with it shut would be
-   * a request every 45 seconds from every open tab in the department.
-   */
+  /** The messages again, onto whatever is showing. */
   function poll() {
     if (!SIGNED_IN) return;
     refresh().then(function () {
       if (OPEN_ID) {
         var still = THREADS.filter(function (t) { return t.id === OPEN_ID; })[0];
-        if (still) { paintThread(still.messages || []); return; }
+        if (still) {
+          paintThread(still.messages || []);
+          if (still.unread && !byId('msgrPanel').hidden) {
+            scrollThread();
+            markRead(still);
+          }
+          return;
+        }
       }
       showList();
-    }).catch(function () { /* the next tick tries again */ });
+    }).catch(function () { /* the next look tries again */ });
+  }
+
+
+  /**
+   * Whether anything has been written, and only then the messages. Shut, it is
+   * for the dot. A tab nobody is looking at waits until somebody is.
+   */
+  function look() {
+    if (!SIGNED_IN || document.hidden || STAMP === null) return;
+    fetch('/api/messages/stamp',
+          { headers: { Authorization: 'Bearer ' + token() } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && j.ok === true && j.stamp !== STAMP) poll();
+      })
+      .catch(function () { /* the next look tries again */ });
+  }
+
+  function watch(open) {
+    if (TIMER) { clearInterval(TIMER); TIMER = null; }
+    if (SIGNED_IN) TIMER = setInterval(look, open ? LOOK_MS : LOOK_SHUT_MS);
   }
 
 
@@ -817,15 +844,14 @@
     */
     if (shell) shell.classList.toggle('is-open', Boolean(on));
 
-    if (TIMER) { clearInterval(TIMER); TIMER = null; }
+    watch(on);
     if (!on) return;
+    look();
 
     loadFaq();
     var box = byId('msgrText');
     if (box) box.focus();
     scrollThread();
-
-    if (SIGNED_IN) TIMER = setInterval(poll, POLL_MS);
   }
 
 
@@ -837,6 +863,7 @@
    * load would be wrong from the first sign-out onwards.
    */
   function follow() {
+    document.addEventListener('visibilitychange', look);
     var card = byId('signinCard');
     var shell = byId('msgr');
     if (!shell) return;
@@ -866,6 +893,7 @@
         show('msgrIdWrap', false);
         show('msgrClip', true);
         refresh().then(showList).catch(function () { showList(); });
+        watch(!byId('msgrPanel').hidden);
       } else {
         /*
           BACK TO THE SIGN-IN PANEL, AND EMPTIED. Somebody else may be in
@@ -874,6 +902,7 @@
           signs in next.
         */
         THREADS = [];
+        STAMP = null;
         FAQ_LOADED = false;
         NAME_ON_ACCOUNT = false;
         unread(0);

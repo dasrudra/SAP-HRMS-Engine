@@ -1222,9 +1222,9 @@ let expected400 = 0;
   console.log('  The refresh that the original never had');
   // =======================================================================
   await open(p, 'ADMIN');
-  check('the inbox refreshes itself every sixty seconds',
+  check('the inbox looks for something new every three seconds',
         await p.evaluate(function () {
-          return window.__helpScreen.pollMs === 60000;
+          return window.__helpScreen.pollMs === 3000;
         }));
   check('AND NOT WHILE A REPLY IS HALF TYPED - an auto-refresh that eats a ' +
         'sentence is an auto-refresh people turn off',

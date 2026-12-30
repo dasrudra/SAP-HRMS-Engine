@@ -894,6 +894,12 @@ async function main() {
   check('SOMEBODY ON THE RESET WORD CAN SIGN IN',
         fresh.code === 200 && fresh.body.mustChange === true,
         fresh.code + ' ' + JSON.stringify(fresh.body.mustChange));
+  const lastSaid = async function () {
+    return (await db.query(`SELECT event FROM auth_log WHERE employee_id = $1
+      ORDER BY at DESC, event LIMIT 2`, [VIEWER])).map(function (r) {
+        return r.event; }); };
+  check('  AND IS NOT WRITTEN DOWN AS SIGNED IN, because they are not in yet',
+        (await lastSaid())[0] === 'DEFAULT', JSON.stringify(await lastSaid()));
 
   const freshTok = fresh.body.token;
   const stillOpen = [];
@@ -922,6 +928,9 @@ async function main() {
                              confirm: 'Mine-Now-91' });
   check('  but CHOOSING ONE is open, because nothing else could be',
         chose.code === 200, chose.code + ' ' + JSON.stringify(chose.body));
+  check('  and that is when they have signed in',
+        (await lastSaid()).join() === 'SIGNIN,PASSWORD',
+        JSON.stringify(await lastSaid()));
 
   check('  and once chosen, the same account reaches everything again',
         (await call('GET', '/api/portal/boot',

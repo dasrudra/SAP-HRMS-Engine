@@ -469,6 +469,7 @@ app.use(function (req, res, next) {
   // Asked every few seconds by every open Everyone tab. A line for each
   // would bury the ones that matter.
   if (req.path === '/api/objectives/stamp' ||
+      req.path === '/api/messages/stamp' ||
       req.path === '/api/version') return next();
 
   const started = Date.now();
@@ -655,7 +656,13 @@ app.post('/api/login', async function (req, res) {
       still needed. The log row is the other half: without it the sign-in
       log has nothing in it but the events a master causes.
     */
-    await accounts.noteSignIn(acct.employee_id, acct.role);
+    // On a password somebody else set they are not in yet: nothing opens until
+    // they choose their own, and that is when they have signed in.
+    if (acct.must_change) {
+      await accounts.logAuth(acct.employee_id, 'DEFAULT', acct.role, '');
+    } else {
+      await accounts.noteSignIn(acct.employee_id, acct.role);
+    }
 
     res.json({
       ok: true,
@@ -2679,6 +2686,29 @@ async function findSmart(id) {
 // ===========================================================================
 
 // ---------------------------------------------------------------------------
+// GET /api/messages/stamp - whether anybody has written anything since.
+// ---------------------------------------------------------------------------
+/*
+  An open chat and the inbox ask this every three seconds, and read the
+  messages again only when the answer has changed, so a reply is there as it is
+  sent. It is a number in memory that goes up with every message: no question
+  to the database, no line in the log, and nothing about who wrote what.
+*/
+let messageStamp = Date.now();
+app.use('/api/messages', function (req, res, next) {
+  if (req.method === 'POST' && req.path !== '/read') {
+    res.on('finish', function () {
+      if (res.statusCode === 200) messageStamp++;
+    });
+  }
+  next();
+});
+app.get('/api/messages/stamp', tokenOk, function (req, res) {
+  res.json({ ok: true, stamp: messageStamp });
+});
+
+
+// ---------------------------------------------------------------------------
 // GET /api/messages/mine - this person's own conversations.
 // ---------------------------------------------------------------------------
 /*
@@ -2977,11 +3007,13 @@ app.post('/api/messages/delete', requireAuth, requireMaster,
 app.get('/api/messages/boot', requireAuth, async function (req, res) {
   try {
     const me = req.user.employeeId;
+    const stamp = messageStamp;      // before they are read, never after
     const threads = await msgRead.myThreads(me);
     const rank = rankOf(req.user.role);
 
     res.json({
       ok: true,
+      stamp: stamp,
       signedIn: true,
       faq: await content.faqEntries(),
       threads: threads,

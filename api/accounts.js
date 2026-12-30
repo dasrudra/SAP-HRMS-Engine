@@ -655,7 +655,7 @@ async function changeMyPassword(employeeId, current, next, confirm) {
   const { verifyPassword } = require('./password');
 
   const rows = await db.query(
-    'SELECT password_hash, role FROM account WHERE employee_id = $1',
+    'SELECT password_hash, role, must_change FROM account WHERE employee_id = $1',
     [employeeId]);
   if (!rows.length) throw noSuchAccount(employeeId);
 
@@ -682,6 +682,8 @@ async function changeMyPassword(employeeId, current, next, confirm) {
 
   await logAuth(employeeId, 'PASSWORD', rows[0].role,
                 'changed by the account holder');
+  // They go straight in from here, without the sign-in card.
+  if (rows[0].must_change) await noteSignIn(employeeId, rows[0].role);
   return { username: employeeId };
 }
 
