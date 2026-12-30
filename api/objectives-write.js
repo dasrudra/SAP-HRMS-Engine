@@ -332,18 +332,21 @@ async function moveObjLog(client, to, from, alike) {
  * fifth week. Where several land on one square it is marked from the first of
  * them and keeps all their notes. A mark that stood for a week or a month
  * goes to the day it was made on, or to the last of the days it stood for.
+ *
+ * `places` is only what is kept with that many places.
  */
-async function refitLog(client, ref, from, to) {
+async function refitLog(client, ref, from, to, places) {
   const kind = function (f) {
-    const k = String(f || '').trim().toUpperCase();
-    return k === 'DAILY' || k === 'WEEKLY' ? k : ''; };
+    const k = obj.objFreq(f);
+    return ['DAILY', 'WEEKLY', 'BIWEEKLY'].indexOf(k) !== -1 ? k : ''; };
   const was = kind(from), is = kind(to);
   if (was === is) return;
 
   const rows = (await client.query(
     `SELECT period, owner_id, marks, marked_at, notes FROM obj_log
-      WHERE kind = $1 AND ref_id = $2 FOR UPDATE`,
-    [obj.OBJ_KIND_TASK, ref])).rows;
+      WHERE kind = $1 AND ref_id = $2
+        AND ($3::int IS NULL OR length(marks) = $3) FOR UPDATE`,
+    [obj.OBJ_KIND_TASK, ref, places || null])).rows;
   for (const r of rows) {
     const times = r.marked_at || {}, said = r.notes || {};
     const work = obj.objWorkingDays(r.period);
@@ -353,8 +356,7 @@ async function refitLog(client, ref, from, to) {
 
     const dayOf = function (slot) {
       if (was === 'DAILY') return work[slot] || end;
-      const first = was ? slot * 7 + 1 : 1;
-      const last = was ? Math.min(end, first + 6) : end;
+      const [first, last] = obj.objSlotDays(r.period, from, slot);
       const at = new Date(Number(times[slot]) || 0);
       const day = at.getDate();
       return obj.objPeriodOf(at) === r.period && day >= first && day <= last
@@ -362,6 +364,7 @@ async function refitLog(client, ref, from, to) {
     };
     const slotOf = function (day) {
       if (is === 'WEEKLY') return Math.floor((day - 1) / 7);
+      if (is === 'BIWEEKLY') return day < 15 ? 0 : 1;
       if (!is) return 0;
       return Math.max(0,
         work.filter(function (d) { return d <= day; }).length - 1);
@@ -395,14 +398,37 @@ async function refitLog(client, ref, from, to) {
 }
 
 
+/**
+ * Bi-Weekly was one square a month until it was two. A mark made then is kept
+ * with one place, so each is moved once and a second run finds none.
+ */
+async function refitBiWeekly() {
+  const roles = (await db.query('SELECT objective_id, frequency FROM obj_task'))
+    .filter(function (t) { return obj.objFreq(t.frequency) === 'BIWEEKLY'; });
+  const client = await db.pool.connect();
+  try {
+    await client.query('BEGIN');
+    for (const t of roles) {
+      await refitLog(client, t.objective_id, 'Monthly', t.frequency, 1);
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(function () {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+
 /*
   ---------------------------------------------------------------------------
   ON BEHALF OF - one person's note, on the squares of others on the same role
   ---------------------------------------------------------------------------
 
   Where one of a module does the work for everybody named on it, their note is
-  put on the others' squares too: the same words and the same time, and yellow,
-  because they did not do it themselves. It keeps the name of whoever wrote it, and says who it is for.
+  put on the others' squares too: the same words, the same time and so the
+  same colour. It keeps the name of whoever wrote it, and says who it is for.
 
   It stays one note, the way the note of a period does. Changed or taken away
   by its writer it is changed or taken away on all of them. Changed by one of
@@ -529,4 +555,4 @@ async function carryNote(task, me, was, note, people) {
 
 module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog,
                    behalfOf, squaresOf, freeOf, twinsOf, putNote, carryNote,
-                   moveObjLog, refitLog, ROLE_RANK };
+                   moveObjLog, refitLog, refitBiWeekly, ROLE_RANK };

@@ -4989,6 +4989,16 @@
   }
 
   /** '2026-11' -> 'Nov', for the caption beside a percentage. */
+  /** Bi-Weekly, however it is typed: two squares, to the 14th and after. */
+  function objIsBi(freq) {
+    return /^b[iy][ -]?weekly$/i.test(String(freq || '').trim());
+  }
+  function objHalf(slot, data) {
+    // A hyphen that does not break the line in a square.
+    return slot ? '15\u2011' + (((data && data.days) || {}).count || 31)
+      : '1\u201114';
+  }
+
   function objMonthShort(period) {
     const m = Number(String(period || '').split('-')[1]);
     return m ? OBJ_MONTHS[m - 1].slice(0, 3) : '';
@@ -5656,7 +5666,7 @@
       if (f) freqs[f] = (freqs[f] || 0) + 1;
     });
 
-    const ORDER = ['Daily', 'Weekly', 'Monthly', 'Quarterly'];
+    const ORDER = ['Daily', 'Weekly', 'Bi-Weekly', 'Monthly', 'Quarterly'];
     const found = Object.keys(freqs).sort(function (a, b) {
       const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
       return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
@@ -6077,7 +6087,8 @@
       const n = t.notes[slot];
       const c = t.cells[slot] || {};
       const tag = freq === 'DAILY' ? data.days.work[slot]
-        : freq === 'WEEKLY' ? 'W' + (slot + 1) : objMonthShort(data.period);
+        : freq === 'WEEKLY' ? 'W' + (slot + 1)
+        : objIsBi(freq) ? objHalf(slot, data) : objMonthShort(data.period);
       return '<li><i class="' + (OBJ_CELL[c.state] || '') + '">' + tag +
           '</i><div><b>' +
           escapeHtml(objSlotLabel(t.frequency, slot, data.period, data)) +
@@ -6888,6 +6899,11 @@
              (month ? OBJ_MONTHS[month - 1] : '');
     }
 
+    if (objIsBi(f)) {
+      return objHalf(i, data).replace('\u2011', ' to ') + ' ' +
+             (month ? OBJ_MONTHS[month - 1] : '');
+    }
+
     if (f === 'QUARTERLY') {
       return 'The quarter ending ' + objMonthName(period);
     }
@@ -7244,7 +7260,8 @@
       // Monthly and quarterly have one slot, and it is named rather than
       // numbered - "W1" for a thing that happens once a month is noise.
       for (let i = 0; i < t.slots; i++) {
-        cells += cell(i, objMonthShort(data.period), ' is-week');
+        cells += cell(i, objIsBi(freq) ? objHalf(i, data)
+          : objMonthShort(data.period), ' is-week');
       }
     }
 
@@ -7425,7 +7442,8 @@
     const day = function (i) {
       const work = (data.days || {}).work || [];
       return data.period + '-' + String(
-        String(t.frequency).toUpperCase() === 'WEEKLY' ? i * 7 + 1 : work[i])
+        String(t.frequency).toUpperCase() === 'WEEKLY' ? i * 7 + 1
+          : objIsBi(t.frequency) ? i * 14 + 1 : work[i])
         .padStart(2, '0'); };
     const from = pwDate(note.from || day(on[0]));
     const to = pwDate(note.to || day(on[on.length - 1]));

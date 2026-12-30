@@ -2122,10 +2122,7 @@ app.post('/api/objectives/tick-task', requireAuth, async function (req, res) {
           delete markedAt[String(slot)];
         }
 
-        const kept = { marks: marks, markedAt: markedAt };
-        markedAt = objRead.timesOf(markedAt, had && had.notes,
-                                   objWrite.objTickOwner(me, task));
-        return kept;
+        return { marks: marks, markedAt: markedAt };
       },
       { name: me.name, id: me.id },
       /*
@@ -2352,7 +2349,6 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
 
     let saved = null;
     let noteMarks = null;
-    let noteNow = null;
     let shared = null;               // the note as it was, of a unique role
     const at = Date.now();
     const twinsIn = function (notes) {
@@ -2475,7 +2471,6 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
         if (text) markedAt[k] = at; else delete markedAt[k]; });
 
       noteMarks = { marks: marks, markedAt: markedAt };
-      noteNow = notes;
       return Object.assign(fields, noteMarks);
     }, { name: me.name, id: me.id }, noteOwner, others, months);
 
@@ -2518,8 +2513,8 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
       built to avoid.
     */
     if (noteMarks && task) {
-      const state = obj.objTaskState(task, noteMarks.marks, period, new Date(),
-        objRead.timesOf(noteMarks.markedAt, noteNow, noteOwner));
+      const state = obj.objTaskState(task, noteMarks.marks, period,
+                                     new Date(), noteMarks.markedAt);
       return res.json({
         ok: true, kind: kind, id: ref, period: period, slot: slot,
         note: saved,
@@ -2620,7 +2615,6 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
       return res.status(role.status).json({ ok: false, error: role.error });
     }
     const task = role.task;
-    const freq = String(task.frequency).toUpperCase();
     const owner = objWrite.objTickOwner(me, task);
     const asked = await objWrite.behalfOf(me, task.id, body.for);
 
@@ -2630,12 +2624,10 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
       return x >= from.slice(0, 7) && x <= to.slice(0, 7); })) {
       const first = p === from.slice(0, 7) ? Number(from.slice(8)) : 1;
       const last = p === to.slice(0, 7) ? Number(to.slice(8)) : 31;
-      const days = obj.objWorkingDays(p);
       const slots = [];
       for (let i = 0; i < obj.objSlotCount(p, task.frequency); i++) {
-        const a = freq === 'DAILY' ? days[i] : freq === 'WEEKLY' ? i * 7 + 1 : 1;
-        const b = freq === 'DAILY' ? days[i] : freq === 'WEEKLY' ? i * 7 + 7 : 31;
-        if (a <= last && b >= first) slots.push(String(i));
+        const on = obj.objSlotDays(p, task.frequency, i);
+        if (on[0] <= last && on[1] >= first) slots.push(String(i));
       }
       if (slots.length) want[p] = slots;
     }
@@ -6034,6 +6026,10 @@ app.listen(PORT, HOST, function () {
      to how that is read holds from the first start and not the next upload. */
   require('./objective-roles').rebuildOwners().catch(function (e) {
     console.error('  The unique roles could not be shared out: ' + e.message);
+  });
+  /* What was marked while a Bi-Weekly role had one square for the month. */
+  require('./objectives-write').refitBiWeekly().catch(function (e) {
+    console.error('  The Bi-Weekly marks could not be moved: ' + e.message);
   });
   const lan = lanAddresses();
   console.log('');

@@ -5651,9 +5651,9 @@ chk('  a changed row is not also counted as unchanged',
   const colMade = (await keepNote(Object.assign({ note: 'Arif did it' },
                                                 colAsk), FA)).body.states;
   const col2 = [await seenBy(CN), await seenBy(FA)];
-  chk('ON BEHALF OF SOMEBODY IT IS GREEN FOR WHO DID IT AND YELLOW FOR THEM',
-      col1.join() === 'y,l', col1.join());
-  chk('  and green for them once they write on it themselves',
+  chk('ON BEHALF OF SOMEBODY IT IS THE SAME COLOUR FOR THEM, green in time',
+      col1.join() === 'y,y', col1.join());
+  chk('  and it stays green when they write on it themselves',
       colMade === 'y' && col2.join() === 'y,y', colMade + ' ' + col2.join());
   const eachMonth = function (t) { return monthsNow.map(function (m) {
     return m + '/0 ' + t + ' Ytrue'; }).join(); };
@@ -5698,6 +5698,56 @@ chk('  a changed row is not also counted as unchanged',
   chk('  the fifth week of December has until Monday 4 January',
       new Date(obj.objSlotDue('2026-12', 'Weekly', 4)).toDateString() ===
       'Mon Jan 04 2027');
+
+  /* ---- Bi-Weekly: the 1st to the 14th, and the 15th to the end ---- */
+  chk('A BI-WEEKLY ROLE HAS TWO SQUARES A MONTH, however it is typed',
+      ['Bi-Weekly', 'Biweekly', 'By-weekly', 'BI WEEKLY'].every(function (f) {
+        return obj.objSlotCount('2026-12', f) === 2; }) &&
+      obj.objSlotCount('2026-12', 'RMG: Byweekly/Monthly') === 1);
+  chk('  the first in time until Monday the 21st, the second until 4 January',
+      [0, 1].map(function (i) {
+        return new Date(obj.objSlotDue('2026-12', 'Bi-Weekly', i))
+          .toDateString(); }).join() === 'Mon Dec 21 2026,Mon Jan 04 2027');
+  chk('  and the second is not open before the 15th',
+      obj.objSlotsOpen('2026-12', 'Bi-Weekly', new Date(2026, 11, 14, 12)) === 1 &&
+      obj.objSlotsOpen('2026-12', 'Bi-Weekly', new Date(2026, 11, 15, 12)) === 2);
+  const biAt = new Date(2026, 11, 29, 10).getTime();
+  const biKept = async function (marks, times, period) {
+    await db.query(`INSERT INTO obj_log (period, kind, ref_id, owner_id, marks,
+        value, status, marked_at, notes)
+      VALUES ($1, 'TASK', 'AAN-T9', $2, $3, 0, '', $4, $5)`,
+      [period, FA, marks, JSON.stringify(times), JSON.stringify(
+        Object.keys(times).reduce(function (a, k) {
+          a[k] = { t: 'n' + k, id: FA, at: times[k], made: times[k] };
+          return a; }, {}))]); };
+  const biHas = async function () {
+    return (await db.query(`SELECT marks, marked_at, notes FROM obj_log
+      WHERE ref_id = 'AAN-T9' ORDER BY period`)).map(function (r) {
+        return r.marks + ':' + Object.keys(r.marked_at) + ':' +
+          Object.keys(r.notes).map(function (k) { return r.notes[k].t; }); })
+      .join(' '); };
+  await db.query(`INSERT INTO obj_task (objective_id, objective_name, grp, kpi,
+      frequency) VALUES ('AAN-T9', 'Zed every two weeks', 'ZED', false,
+      'Bi-Weekly')`);
+  try {
+    await biKept('Y', { 0: biAt }, '2026-12');
+    await biKept('Y.', { 0: biAt }, '2027-01');
+    await write.refitBiWeekly();
+    const biOnce = await biHas();
+    await write.refitBiWeekly();
+    chk('WHAT WAS MARKED WHILE IT HAD ONE SQUARE GOES TO THE HALF IT WAS MADE IN',
+        biOnce === '.Y:1:n0 Y.:0:n0', biOnce);
+    chk('  and only once', await biHas() === biOnce, await biHas());
+    await db.query("DELETE FROM obj_log WHERE ref_id = 'AAN-T9'");
+    await biKept('Y.YY.', { 0: biAt, 2: biAt, 3: biAt }, '2026-12');
+    await write.refitLog(db.pool, 'AAN-T9', 'Weekly', 'Bi-Weekly');
+    const biWeek = await biHas();
+    chk('  A WEEKLY ROLE MADE BI-WEEKLY KEEPS ITS WEEKS, two to a square',
+        biWeek === 'YY:0,1:n0,n2 / n3', biWeek);
+  } finally {
+    await db.query("DELETE FROM obj_log WHERE ref_id = 'AAN-T9'");
+    await db.query("DELETE FROM obj_task WHERE objective_id = 'AAN-T9'");
+  }
 
   const spanTheirs = await keepPost('/api/objectives/note-period',
     { ref_id: 'AAN-T2', from: KM[0] + '-01', to: KM[0] + '-05', note: 'Zed' },

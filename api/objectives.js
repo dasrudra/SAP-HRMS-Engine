@@ -201,7 +201,8 @@ function objIsQuarterEnd(period) {
  * fallback as String(r[9] || 'Monthly') on the read side.
  */
 function objSlotCount(period, frequency) {
-  const freq = String(frequency || '').trim().toUpperCase();
+  const freq = objFreq(frequency);
+  if (freq === 'BIWEEKLY')  return 2;
   if (freq === 'DAILY')     return objWorkingDays(period).length;
   if (freq === 'WEEKLY')    return Math.ceil(objDaysInMonth(period) / 7);
   if (freq === 'QUARTERLY') return objIsQuarterEnd(period) ? 1 : 0;
@@ -286,6 +287,30 @@ function objMarksCount(marks, mark, upto) {
 
 
 /**
+ * A frequency, as everything here asks after it. Bi-Weekly has been typed as
+ * Biweekly and By-weekly in the sheet. It is newer than Objective.gs: two
+ * squares a month, the 1st to the 14th and the 15th to the end.
+ */
+function objFreq(frequency) {
+  const freq = String(frequency || '').trim().toUpperCase();
+  return /^B[IY][ -]?WEEKLY$/.test(freq) ? 'BIWEEKLY' : freq;
+}
+
+
+/** The days of the month a slot is for, as [first, last]. */
+function objSlotDays(period, frequency, slot) {
+  const freq = objFreq(frequency), end = objDaysInMonth(period);
+  if (freq === 'DAILY') {
+    const day = objWorkingDays(period)[slot] || end;
+    return [day, day];
+  }
+  if (freq === 'WEEKLY') return [slot * 7 + 1, Math.min(slot * 7 + 7, end)];
+  if (freq === 'BIWEEKLY') return slot ? [15, end] : [1, 14];
+  return [1, end];
+}
+
+
+/**
  * The last moment a slot could be marked and still count as on time.
  *                                                    [Objective.gs:564]
  * A daily slot closes at the end of its own date, a weekly one at the end
@@ -296,24 +321,14 @@ function objMarksCount(marks, mark, upto) {
 function objSlotEnd(period, frequency, slot) {
   const y = Number(String(period).slice(0, 4));
   const m = Number(String(period).slice(5, 7));
-  const days = objDaysInMonth(period);
-  const freq = String(frequency || '').trim().toUpperCase();
-  const i = Number(slot) || 0;
-
-  let last = days;
-  if (freq === 'DAILY') {
-    const work = objWorkingDays(period);
-    last = work[i] || days;
-  } else if (freq === 'WEEKLY') {
-    last = Math.min((i + 1) * 7, days);
-  }
+  const last = objSlotDays(period, frequency, Number(slot) || 0)[1];
   return new Date(y, m - 1, last, 23, 59, 59, 999).getTime();
 }
 
 
 /*
-  A REPORT IS CHECKED AFTER THE DAYS IT IS ABOUT, so a week can be marked in
-  time until the Monday after it, and a month until the 10th of the next.
+  A REPORT IS CHECKED AFTER THE DAYS IT IS ABOUT, so a week, or two of
+  them, can be marked in time until the Monday after, and a month until the 10th of the next.
   Objective.gs had no such days: equivalence-test turns them off to compare.
 */
 const RULES = { grace: true };
@@ -324,13 +339,13 @@ const RULES = { grace: true };
  */
 function objSlotDue(period, frequency, slot) {
   const end = objSlotEnd(period, frequency, slot);
-  const freq = String(frequency || '').trim().toUpperCase();
+  const freq = objFreq(frequency);
   if (!RULES.grace || ['DAILY', 'QUARTERLY', 'SMART'].indexOf(freq) !== -1) {
     return end;
   }
 
   const d = new Date(end);
-  if (freq === 'WEEKLY') {
+  if (freq === 'WEEKLY' || freq === 'BIWEEKLY') {
     do { d.setDate(d.getDate() + 1); } while (d.getDay() !== 1);
   } else {
     d.setDate(d.getDate() + 10);
@@ -381,7 +396,7 @@ function objSlotsOpen(period, frequency, now) {
   if (period < nowPeriod) return slots;   // the month is over; all of it
   if (period > nowPeriod) return 0;       // it has not started
 
-  const freq = String(frequency || '').trim().toUpperCase();
+  const freq = objFreq(frequency);
   const day = today.getDate();
 
   if (freq === 'DAILY') {
@@ -393,6 +408,7 @@ function objSlotsOpen(period, frequency, now) {
   if (freq === 'WEEKLY') {
     return Math.min(slots, Math.floor((day - 1) / 7) + 1);
   }
+  if (freq === 'BIWEEKLY') return day < 15 ? 1 : 2;
   return slots;                           // the month has begun, so it is open
 }
 
@@ -429,10 +445,7 @@ function objTaskState(task, marks, period, now, markedAt) {
     const ch = s.charAt(i);
     const at = when[String(i)] || 0;
     if (ch === OBJ_DONE) {
-      // Marked for them by somebody else is never on time: see timesOf in
-      // objectives-read.js.
-      const isLate = at > 0 && (at > objSlotDue(period, task.frequency, i) ||
-                                Boolean(when.covered && when.covered[i]));
+      const isLate = at > 0 && at > objSlotDue(period, task.frequency, i);
       if (isLate) late++;
       marksState.push({ slot: i, state: isLate ? 'late' : 'done', at: at });
     } else if (i < elapsed) {
@@ -968,7 +981,7 @@ module.exports = {
   WORK_DAYS,
   OBJ_PENDING, OBJ_DONE, OBJ_MISSED,
   objDate, objPeriodOf, objMarksRead, objMarksSet, objMarksBlank,
-  RULES, objSlotDue,
+  RULES, objSlotDue, objFreq, objSlotDays,
   objMarksCount, objSlotEnd, objSlotsElapsed, objSlotsOpen, objTaskState,
   OBJ_KIND_PLAN, OBJ_KIND_TASK, PERIOD_START, PERIOD_END,
   objTally, objPeriodCell, objPeriods, objPeriodIndex, objLogKey,

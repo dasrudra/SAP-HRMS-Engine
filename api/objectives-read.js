@@ -145,31 +145,6 @@ async function readObjTasks() {
 
 
 /**
- * When each square was marked, as objTaskState reads it.
- *
- * `covered` is the ones somebody else marked on behalf of this owner. The work
- * was done, and not by them, so on theirs it is yellow. One they have since
- * written on themselves is their own again.
- */
-function timesOf(markedAt, notes, owner) {
-  const out = {};
-  Object.keys(markedAt || {}).forEach(function (k) {
-    const n = Number(markedAt[k]);
-    if (n > 0) out[String(Number(k))] = n;
-  });
-  const covered = {};
-  Object.keys(notes || {}).forEach(function (k) {
-    const n = notes[k];
-    if (owner && n && String(n.id) !== String(owner) &&
-        (n.for || []).some(function (p) {
-          return String(p.id) === String(owner); })) covered[k] = true;
-  });
-  if (Object.keys(covered).length) out.covered = covered;
-  return out;
-}
-
-
-/**
  * The log, keyed the way every caller looks it up.
  *
  *   { byKey: { '2026-11|TASK|OJT-005': { marks, markedAt, value, ... } } }
@@ -213,6 +188,12 @@ async function readObjLog(ownerId, leadOf, monthsOf) {
 
   const byKey = {};
   rows.forEach(function (r) {
+    const markedAt = {};
+    Object.keys(r.marked_at || {}).forEach(function (k) {
+      const n = Number(r.marked_at[k]);
+      if (n > 0) markedAt[String(Number(k))] = n;
+    });
+
     byKey[objLogKey(r.period, r.kind, r.ref_id, r.owner_id)] = {
       period: r.period,
       kind: r.kind,
@@ -225,7 +206,7 @@ async function readObjLog(ownerId, leadOf, monthsOf) {
       byId: r.by_id || '',
       at: r.at ? new Date(r.at).getTime() : 0,
       history: r.history || [],
-      markedAt: timesOf(r.marked_at, r.notes, r.owner_id),
+      markedAt: markedAt,
       notes: r.notes || {}
     };
   });
@@ -450,4 +431,4 @@ function expandByOwner(tasks, owners) {
 
 
 module.exports = { readObjPlan, readObjTasks, readObjLog, rowOf, objStamp,
-                   timesOf, expandByOwner, pairId, splitPairId, PAIR };
+                   expandByOwner, pairId, splitPairId, PAIR };

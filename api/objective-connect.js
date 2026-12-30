@@ -371,9 +371,7 @@ const CLOSING = /smart objective\s*3\b/i;
  * THE WHOLE MONTH IS WHAT IT IS OUT OF, from its first day. Most of these
  * close with the month, and one marked today is on the card today.
  *
- * `late` is when the last mark was made that was made after its time. One made
- * on behalf of somebody is yellow for them and not for the closing, which was
- * done in time whoever did it.
+ * `late` is when the last mark was made that was made after its time.
  */
 function closing(tasks, log, periods, now) {
   const out = {};
@@ -394,10 +392,7 @@ function closing(tasks, log, periods, now) {
         x.n++;
       });
       st.cells.forEach(function (c) {
-        if (c.state === 'late' &&
-            c.at > obj.objSlotDue(p, t.frequency, c.slot)) {
-          late = Math.max(late, c.at);
-        }
+        if (c.state === 'late') late = Math.max(late, c.at);
       });
     });
     if (!all.n) return;
