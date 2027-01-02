@@ -2349,7 +2349,9 @@ app.post('/api/objectives/note', requireAuth, async function (req, res) {
         return !Object.keys(has).some(function (m) {
           return own && objWrite.twinsOf(has[m].notes, wasOn).length; }) &&
           !Object.keys(days).some(function (m) {
-            return objWrite.freeOf(has[m], days[m]).length; });
+            return (objWrite.wasFor(wasOn, me, p.id)
+              ? objWrite.freeOf(has[m], days[m])
+              : objWrite.freeOf(has[m], days[m], p.id, me.id)).length; });
       });
       people = people.filter(function (p) { return left.indexOf(p) === -1; });
     }
@@ -2584,8 +2586,8 @@ async function roleToNote(me, ref) {
   note on each of those days today, so today is green and the days before it
   are yellow by the rule every other note goes by.
 
-  A DAY THAT IS MARKED IS LEFT AS IT IS. Writing over it would lose its note,
-  and turn a green day yellow.
+  A DAY SOMEBODY MARKED THEMSELVES IS LEFT AS IT IS. Writing over it would lose
+  its note, and turn a green day yellow. One marked on their behalf is not.
 
   A role that is monthly has each month the period touches. And `for` is who
   else it is on behalf of: the days they have not marked are marked too.
@@ -2645,7 +2647,8 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
       asked.map(function (p) { return p.id; })));
     const room = function (id) {
       return months.some(function (m) {
-        return objWrite.freeOf((has[id] || {})[m], want[m]).length; }); };
+        return objWrite.freeOf((has[id] || {})[m], want[m], id,
+                               me.id).length; }); };
     const people = asked.filter(function (p) { return room(p.id); });
     const note = { t: text, by: me.name, id: me.id, at: at, made: at, n: 1,
                    from: from, to: to, for: people };
@@ -2655,7 +2658,8 @@ app.post('/api/objectives/note-period', requireAuth, async function (req, res) {
       for (const m of months) {
         marked += await objWrite.putNote(m, task, id,
           { name: me.name, id: me.id }, note,
-          function (had) { return objWrite.freeOf(had, want[m]); });
+          function (had) {
+            return objWrite.freeOf(had, want[m], id, me.id); });
       }
     }
     if (!marked) return bad('Everything in that period is marked already.');

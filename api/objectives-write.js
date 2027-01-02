@@ -434,7 +434,9 @@ async function refitBiWeekly() {
   by its writer it is changed or taken away on all of them. Changed by one of
   the others it becomes theirs, and the writer's no longer reaches it.
 
-  A SQUARE SOMEBODY HAS MARKED FOR THEMSELVES IS NEVER WRITTEN OVER.
+  A SQUARE SOMEBODY HAS MARKED FOR THEMSELVES IS NEVER WRITTEN OVER. One that
+  was marked on behalf of them is, by the next one who chooses them: see
+  freeOf. Whoever marked it before does not get it back by changing their own.
 */
 
 /** The people asked for, as [{ id, name }], or an Error to be shown. */
@@ -469,11 +471,26 @@ async function squaresOf(ref, ids) {
 }
 
 
-/** Those of `slots` that nobody has marked or written on yet. */
-function freeOf(row, slots) {
+/**
+ * Those of `slots` that nobody has marked or written on yet - and, for a
+ * `writer` who is putting a note on the squares of `owner`, those that
+ * somebody else had marked on the owner's behalf.
+ */
+function freeOf(row, slots, owner, writer) {
   return slots.filter(function (k) {
-    return !row || (String(row.marks || '').charAt(Number(k)) !== obj.OBJ_DONE &&
-                    !(row.notes || {})[k]); });
+    const note = ((row && row.notes) || {})[k];
+    if (note) {
+      return Boolean(writer && note.id && note.id !== owner &&
+                     note.id !== writer);
+    }
+    return !row ||
+           String(row.marks || '').charAt(Number(k)) !== obj.OBJ_DONE; });
+}
+
+/** Whether `was`, a note of `me`, is for this person already. */
+function wasFor(was, me, id) {
+  return Boolean(was && was.id === me.id && (was.for || []).some(
+    function (p) { return p.id === id; }));
 }
 
 
@@ -546,7 +563,8 @@ async function carryNote(task, me, was, note, people) {
       const days = twinsOf(own[p].notes, like);
       if (days.length) {
         await putNote(p, task, id, who, note, function (had) {
-          return freeOf(had, days); });
+          return wasFor(was, me, id) ? freeOf(had, days)
+            : freeOf(had, days, id, me.id); });
       }
     }
   }
@@ -554,5 +572,5 @@ async function carryNote(task, me, was, note, people) {
 
 
 module.exports = { objWhoAmI, objMayTick, objTickOwner, writeObjLog,
-                   behalfOf, squaresOf, freeOf, twinsOf, putNote, carryNote,
+                   behalfOf, squaresOf, freeOf, wasFor, twinsOf, putNote, carryNote,
                    moveObjLog, refitLog, refitBiWeekly, ROLE_RANK };

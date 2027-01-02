@@ -5623,6 +5623,45 @@ chk('  a changed row is not also counted as unchanged',
       (await on4(3, 'No', { for: ['20995405'] })).status === 400 &&
       !(await has('AAN-T4'))[CN]);
 
+  /*
+    ---- and the next one to do it takes over what they say, and no more ----
+
+    One marks it for both. Arif marks his own, for nobody. Then Arif puts Bina
+    on it: hers is his now, and the first one's is left alone throughout.
+  */
+  await on4(3, 'First', { for: [FA, FB] });
+  await on4(3, 'Arif did', {}, FA);
+  const next1 = await has('AAN-T4');
+  await on4(3, 'Arif did', { for: [FB] }, FA);
+  const next2 = await has('AAN-T4');
+  const next3Said = await on4(3, 'First again', { for: [FA, FB] });
+  const next3 = await has('AAN-T4');
+  const at3 = function (h) { return [CN, FA, FB].map(function (w) {
+    return (h[w] || []).filter(function (x) {
+      return x.indexOf(KM[0] + '/3 ') === 0; }).join()
+      .replace(KM[0] + '/3 ', '').replace(' Ytrue', ''); }).join(', '); };
+  chk('SOMEBODY IT WAS MARKED FOR MARKS THEIR OWN, and nobody else\'s changes',
+      at3(next1) === 'First, Arif did, First', at3(next1));
+  chk('  AND WHOEVER THEY CHOOSE GETS THEIRS, in place of the one before',
+      at3(next2) === 'First, Arif did, Arif did', at3(next2));
+  chk('  which the first one does not take back by changing their own',
+      at3(next3) === 'First again, Arif did, Arif did' &&
+      next3Said.body.left.join() === 'Zed Arif,Zed Bina', at3(next3));
+  await on4(3, '', {});
+  chk('  nor take away with it',
+      at3(await has('AAN-T4')) === ', Arif did, Arif did');
+  await on4(3, '', {}, FA);
+  await on4(3, 'First', { for: [FA, FB] });
+  await keepPost('/api/objectives/note-period', { ref_id: 'AAN-T4',
+    from: KM[0] + '-01', to: KM[0] + '-10', for: [FB], note: 'Arif days' }, FA);
+  const next5 = await has('AAN-T4');
+  chk('  and a period does the same, on their own days too',
+      at3(next5) === 'First, Arif days, Arif days' &&
+      next5[FA].indexOf(said(1, 'Arif now')) !== -1 &&
+      next5[FB].indexOf(said(1, 'Bina own')) !== -1, JSON.stringify(next5));
+  await on4(3, '', {});
+  await on4(3, '', {}, FA);
+
   const forSpan = await span({ ref_id: 'AAN-T4', from: KM[0] + '-01',
     to: KM[0] + '-10', for: [FA, FB], note: 'Zed week' });
   const for5 = await has('AAN-T4');
