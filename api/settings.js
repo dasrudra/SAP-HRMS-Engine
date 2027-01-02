@@ -105,7 +105,56 @@ async function setSignups(open, by) {
 }
 
 
+/* ---- the ribbon along the bottom of the portal's Home ------------------- */
+
+const RIBBON = 'ribbon';
+const RIBBON_MAX = 200;
+
+/* What the Summary page offers, in this order. OFF puts the footer back. */
+const RIBBONS = [
+  { id: 'NEWYEAR', label: 'Happy New Year' },
+  { id: 'EID', label: 'Eid Mubarak' },
+  { id: 'BIJOYA', label: 'Bijoya Dashami' },
+  { id: 'BOISHAKH', label: 'Shuvo Nababarsha' },
+  { id: 'APP', label: 'WebApp Contents' },
+  { id: 'NOTICE', label: 'Notice only' },
+  { id: 'OFF', label: 'No ribbon' }
+];
+
+function isRibbon(id) {
+  return RIBBONS.some(function (r) { return r.id === id; });
+}
+
+/** The ribbon up now. Happy New Year until somebody chooses another. */
+async function ribbon() {
+  const rows = await db.query(
+    `SELECT s.value, s.changed_by, t.full_name AS name
+       FROM app_setting s
+       LEFT JOIN team t ON t.employee_id = s.changed_by
+      WHERE s.key = $1`, [RIBBON]);
+  let kept = {};
+  try { kept = JSON.parse(rows[0].value) || {}; } catch (e) { /* none yet */ }
+  if (!isRibbon(kept.kind)) return { kind: 'NEWYEAR', text: '', by: '' };
+  return { kind: kept.kind, text: String(kept.text || ''),
+           by: rows[0].name || rows[0].changed_by };
+}
+
+/** Puts one up. Returns what is wrong with it, or ''. */
+async function setRibbon(kind, text, by) {
+  const said = String(text === undefined || text === null ? '' : text)
+    .replace(/\s+/g, ' ').trim();
+  if (!isRibbon(kind)) return 'Choose a ribbon from the list.';
+  if (kind === 'NOTICE' && !said) return 'Type the notice first.';
+  if (said.length > RIBBON_MAX) {
+    return 'Keep the notice to ' + RIBBON_MAX + ' letters or fewer.';
+  }
+  await putSetting(RIBBON, JSON.stringify({ kind: kind, text: said }), by);
+  return '';
+}
+
+
 module.exports = {
   SIGNUPS, OPEN, CLOSED,
-  setting, putSetting, signupsOpen, setSignups
+  setting, putSetting, signupsOpen, setSignups,
+  RIBBON, RIBBONS, RIBBON_MAX, ribbon, setRibbon
 };

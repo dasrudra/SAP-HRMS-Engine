@@ -686,6 +686,32 @@ app.post('/api/login', async function (req, res) {
 
 
 // ---------------------------------------------------------------------------
+// GET and POST /api/ribbon - the ribbon on the portal's Home.
+// ---------------------------------------------------------------------------
+/* ANY LOGIN MAY CHANGE IT, which is what was asked for to begin with. */
+app.get('/api/ribbon', requireAuth, async function (req, res) {
+  try {
+    res.json({ ok: true, ribbon: await settings.ribbon(),
+               kinds: settings.RIBBONS });
+  } catch (err) {
+    fail(res, err, 'could not read the ribbon');
+  }
+});
+
+app.post('/api/ribbon', requireAuth, async function (req, res) {
+  try {
+    const b = req.body || {};
+    const wrong = await settings.setRibbon(b.kind, b.text,
+                                           req.user.employeeId);
+    if (wrong) { res.status(400).json({ ok: false, error: wrong }); return; }
+    res.json({ ok: true, ribbon: await settings.ribbon() });
+  } catch (err) {
+    fail(res, err, 'could not save the ribbon');
+  }
+});
+
+
+// ---------------------------------------------------------------------------
 // GET /api/signups - whether anybody may create their own login.
 // ---------------------------------------------------------------------------
 /*

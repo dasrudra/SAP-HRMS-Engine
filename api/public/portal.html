@@ -1618,6 +1618,11 @@
     </div>
   </div>
 
+  <!-- On Home, in the footer's place. Filled by drawRibbon. -->
+  <div class="ribbon" id="ribbon" role="region" aria-label="Ribbon" hidden>
+    <div class="ribbon-run" id="ribbonRun"></div>
+  </div>
+
   <footer class="portal-foot">
     <span>Enterprise Application Services &#xB7; Tekvision (BD) Ltd</span>
     <span class="portal-foot-dim">Youngone Holdings</span>
@@ -2074,6 +2079,144 @@
     250-row table and most visits to the portal never go near it; a front
     door that pays for every page before showing one is a slow front door.
   */
+  // =======================================================================
+  // THE RIBBON ON HOME, chosen on the Summary page
+  // =======================================================================
+
+  const RIBBON_ART = {
+    star: '<path d="M12 1.5l2.5 8 8 2.5-8 2.5-2.5 8-2.5-8-8-2.5 8-2.5z"/>',
+    burst: '<g fill="none" stroke="currentColor" stroke-width="2" ' +
+      'stroke-linecap="round"><path d="M12 2v5M12 17v5M2 12h5M17 12h5' +
+      'M4.9 4.9l3.6 3.6M15.5 15.5l3.6 3.6M19.1 4.9l-3.6 3.6' +
+      'M8.5 15.5l-3.6 3.6"/></g><circle cx="12" cy="12" r="1.7"/>',
+    moon: '<path d="M19.5 15.2A9 9 0 1 1 11 2.6a7.2 7.2 0 0 0 8.5 12.6z"/>' +
+      '<path d="M18 3l1.1 2.9L22 7l-2.9 1.1L18 11l-1.1-2.9L14 7l2.9-1.1z"/>',
+    lantern: '<path d="M12 1v3" stroke="currentColor" stroke-width="1.6"/>' +
+      '<path d="M8.5 4h7l1.5 3H7z"/><path fill-rule="evenodd" d="M7 8h10l1 ' +
+      '4-2.5 6h-7L6 12zm5 1.8c-2 2.3-2 4.2 0 5.7 2-1.5 2-3.4 0-5.7z"/>' +
+      '<path d="M8.5 19h7v1.8h-7zM11.2 21h1.6v2.4h-1.6z"/>',
+    lotus: '<path d="M12 3c3 3.4 3.6 8 0 14-3.6-6-3-10.6 0-14z"/>' +
+      '<path d="M6.2 6.6C9 8.6 10.7 12 10.9 17.3 6.6 15 5 11 6.2 6.6z' +
+      'M17.8 6.6c1.2 4.4-.4 8.4-4.7 10.7.2-5.3 1.9-8.7 4.7-10.7z"/>' +
+      '<path d="M1.8 12c4 .3 6.7 2.2 8.6 6.4C6 19.4 2.8 17.2 1.8 12z' +
+      'M22.2 12c-1 5.2-4.2 7.4-8.6 6.4 1.9-4.2 4.6-6.1 8.6-6.4z"/>',
+    lamp: '<path d="M12 2c3 3.6 3.4 5.4 3.4 7a3.4 3.4 0 0 1-6.8 0' +
+      'c0-1.6.4-3.4 3.4-7z"/><path d="M2 14h20c-1 5-4.6 7.5-10 7.5' +
+      'S3 19 2 14z"/>',
+    sun: '<circle cx="12" cy="12" r="4.6"/><path fill="none" ' +
+      'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" ' +
+      'd="M12 1.8v2.8M12 19.4v2.8M1.8 12h2.8M19.4 12h2.8M4.8 4.8l2 2' +
+      'M17.2 17.2l2 2M19.2 4.8l-2 2M6.8 17.2l-2 2"/>',
+    flower: '<g><circle cx="12" cy="5.8" r="3.7"/><circle cx="17.9" ' +
+      'cy="10.1" r="3.7"/><circle cx="15.7" cy="17" r="3.7"/><circle ' +
+      'cx="8.3" cy="17" r="3.7"/><circle cx="6.1" cy="10.1" r="3.7"/>' +
+      '</g><circle class="ribbon-eye" cx="12" cy="12" r="2.8"/>',
+    horn: '<path d="M3 9.5v5h3.2L15 20V4L6.2 9.5z"/><path fill="none" ' +
+      'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+      'd="M18 9c1.6 1.7 1.6 4.3 0 6M20.7 6.3c3.1 3.2 3.1 8.2 0 11.4"/>'
+  };
+
+  /** What each ribbon says, and the two drawings that go between. */
+  function ribbonOf(kind) {
+    const now = new Date();
+    const year = now.getFullYear() + (now.getMonth() === 11 ? 1 : 0);
+    return {
+      NEWYEAR: { art: ['star', 'burst'],
+        say: ['Happy New Year ' + year, 'Welcome ' + year] },
+      EID: { art: ['moon', 'lantern'], say: ['Eid Mubarak'] },
+      BIJOYA: { art: ['lotus', 'lamp'], say: ['Shuvo Bijoya Dashami'] },
+      BOISHAKH: { art: ['sun', 'flower'], say: ['Shuvo Nababarsha'] },
+      APP: { art: [], say: [] },
+      NOTICE: { art: ['horn', 'star'], say: [] }
+    }[kind];
+  }
+
+  let ribbonUp = '';
+
+  async function loadRibbon() {
+    try {
+      const out = await get('/api/ribbon');
+      const key = JSON.stringify([out.ribbon.kind, out.ribbon.text]);
+      if (key !== ribbonUp && state.view === 'home') {
+        drawRibbon(out.ribbon);
+        ribbonUp = key;
+      }
+    } catch (e) { /* Home is whole without it */ }
+  }
+
+  function drawRibbon(r) {
+    const bar = byId('ribbon');
+    const run = byId('ribbonRun');
+    const is = ribbonOf(r.kind);
+    const say = is ? is.say.concat(r.text || []) : [];
+    const tabs = r.kind !== 'APP' ? [] :
+      Array.from(document.querySelectorAll('.portal-tab')).filter(
+        function (t) { return !t.hidden && t.dataset.view !== 'home'; });
+
+    run.textContent = '';
+    bar.hidden = !say.length && !tabs.length;
+    byId('portalRoot').classList.toggle('has-ribbon', !bar.hidden);
+    if (bar.hidden) return;
+    bar.className = 'ribbon is-' + r.kind.toLowerCase();
+
+    let drawn = 0;
+    function one(set, text, tab) {
+      if (is.art.length) {
+        set.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" ' +
+          'fill="currentColor" aria-hidden="true">' +
+          RIBBON_ART[is.art[drawn++ % is.art.length]] + '</svg>');
+      }
+      const word = document.createElement(tab ? 'button' : 'span');
+      word.textContent = text;
+      word.className = text === r.text ? 'is-typed' : '';
+      if (tab) {
+        word.type = 'button';
+        word.addEventListener('click', function () { tab.click(); });
+      }
+      set.appendChild(word);
+    }
+    function fill(set) {
+      tabs.forEach(function (t) { one(set, t.textContent.trim(), t); });
+      say.forEach(function (s) { one(set, s); });
+      // An even count, so the two drawings keep taking turns at the join.
+      if (drawn % 2) say.forEach(function (s) { one(set, s); });
+    }
+
+    /*
+      TWO HALVES THE SAME, moved by exactly one of them, so the loop has no
+      seam. A half has to be wider than any window it will be seen in.
+    */
+    const first = document.createElement('div');
+    first.className = 'ribbon-half';
+    run.appendChild(first);
+    fill(first);
+    const wide = first.scrollWidth || 1;
+    const need = 2 * Math.max(window.innerWidth, window.screen.width);
+    const times = Math.min(60, Math.ceil(need / wide));
+    for (let i = 1; i < times; i++) fill(first);
+    const second = document.createElement('div');
+    second.className = 'ribbon-half';
+    drawn = 0;
+    for (let i = 0; i < times; i++) fill(second);
+    second.setAttribute('aria-hidden', 'true');
+    run.appendChild(second);
+    // Everything after the first time round is a repeat, and is not stopped at.
+    const each = first.children.length / times;
+    Array.from(run.querySelectorAll('button, span')).forEach(function (w) {
+      const at = Array.from(w.parentNode.children).indexOf(w);
+      if (w.parentNode === first && at < each) return;
+      w.setAttribute('aria-hidden', 'true');
+      if (w.tagName === 'BUTTON') w.tabIndex = -1;
+    });
+    run.style.animationDuration = Math.round(first.scrollWidth / 45) + 's';
+  }
+
+  // Somebody may have changed it while this page was open.
+  setInterval(function () {
+    if (state.token && state.view === 'home' && !document.hidden) loadRibbon();
+  }, 60 * 1000);
+
+
   function onView(name) {
     /*
       THE DOTS REPAINT ONLY WHILE THE TEAM PAGE IS UP. A minute-timer
@@ -2084,6 +2227,8 @@
     */
     if (name === 'team') startTeamPresence();
     else stopTeamPresence();
+
+    if (name === 'home') loadRibbon();
 
     if (name === 'team') { loadTeam(); return; }
 

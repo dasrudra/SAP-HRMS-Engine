@@ -78,6 +78,8 @@
   body { background: var(--bg); }
   /* Only while the shell is not around it - see uploads.html. */
   body > .page { max-width: 1320px; margin: 0 auto; padding: 28px 20px 60px; }
+  .ribbon-say { flex: 1 1 320px; max-width: 620px; }
+  #ribbonNote.is-bad { color: var(--red-ink); }
   .signin { max-width: 400px; margin: 60px auto; }
   .signin label { display: block; font-size: 12px; color: var(--text-dim);
                   margin: 14px 0 4px; }
@@ -112,6 +114,24 @@
           The team, and every indicator's target, bands and achievement
           in one place.
         </p>
+      </div>
+    </div>
+
+    <!-- The ribbon on the portal's Home. Anybody signed in may change it. -->
+    <div class="card">
+      <div class="card-head">Ribbon</div>
+      <div class="grant-row">
+        <label class="grant-field">
+          <span>Ribbon</span>
+          <select id="ribbonKind" class="select"></select>
+        </label>
+        <label class="grant-field ribbon-say">
+          <span>Notice</span>
+          <input id="ribbonText" class="select" type="text" maxlength="200"
+                 placeholder="Type any notice" autocomplete="off">
+        </label>
+        <button class="btn btn-primary" id="ribbonGo">Show ribbon</button>
+        <span class="filter-count" id="ribbonNote" role="status"></span>
       </div>
     </div>
 
@@ -329,8 +349,57 @@
     renderDatabase(boot);
     renderRebuild(boot);
 
+    loadRibbon();
     await loadReadings();
   }
+
+
+  // =======================================================================
+  // THE RIBBON
+  // =======================================================================
+
+  function ribbonSays(text, bad) {
+    const note = document.getElementById('ribbonNote');
+    note.textContent = text;
+    note.classList.toggle('is-bad', Boolean(bad));
+  }
+
+  async function loadRibbon() {
+    try {
+      const out = await get('/api/ribbon');
+      const pick = document.getElementById('ribbonKind');
+      pick.textContent = '';
+      out.kinds.forEach(function (k) {
+        pick.appendChild(new Option(k.label, k.id));
+      });
+      pick.value = out.ribbon.kind;
+      document.getElementById('ribbonText').value = out.ribbon.text;
+      ribbonSays(out.ribbon.by ? 'Set by ' + out.ribbon.by : '');
+    } catch (err) { ribbonSays(err.message, true); }
+  }
+
+  async function saveRibbon() {
+    const go = document.getElementById('ribbonGo');
+    if (go.disabled) return;
+    go.disabled = true;
+    try {
+      const out = await api('POST', '/api/ribbon', {
+        kind: document.getElementById('ribbonKind').value,
+        text: document.getElementById('ribbonText').value
+      });
+      document.getElementById('ribbonText').value = out.ribbon.text;
+      ribbonSays(out.ribbon.kind === 'OFF' ? 'Ribbon removed from Home.'
+                                           : 'Now showing on Home.');
+    } catch (err) {
+      ribbonSays(err.message, true);
+    } finally {
+      go.disabled = false;
+    }
+  }
+
+  document.getElementById('ribbonGo').addEventListener('click', saveRibbon);
+  document.getElementById('ribbonText').addEventListener('keydown',
+    function (e) { if (e.key === 'Enter') saveRibbon(); });
 
 
   /**

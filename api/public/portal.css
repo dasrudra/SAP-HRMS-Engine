@@ -1915,6 +1915,81 @@
   }
   .portal-foot-dim { color: var(--text-mut); }
 
+  /* ---------- the ribbon, in the footer's place on Home ---------- */
+  .ribbon { display: none; }
+  .portal.has-ribbon[data-page="home"] .portal-foot { display: none; }
+  .portal.has-ribbon[data-page="home"] .ribbon {
+    display: block; flex: 0 0 auto; height: 46px; overflow: hidden;
+    position: relative; z-index: 1;
+    border-top: 1px solid rgba(255, 255, 255, .22);
+  }
+  /* Messages stands on the ribbon rather than over its words. */
+  body:has(.portal.has-ribbon[data-page="home"]) .msgr { bottom: 56px; }
+  .ribbon-run {
+    display: flex; width: max-content; height: 100%;
+    animation: ribbon-run 120s linear infinite;
+  }
+  .ribbon-half { display: flex; align-items: center; flex: none; }
+  .ribbon-half > svg {
+    flex: none; width: 20px; height: 20px; margin-right: 26px;
+    color: var(--rb-art); filter: drop-shadow(0 0 6px var(--rb-art));
+    animation: ribbon-glow 2.8s ease-in-out infinite;
+  }
+  .ribbon-half > svg:nth-of-type(even) { animation-delay: -1.4s; }
+  .ribbon-half > span, .ribbon-half > button {
+    flex: none; margin: 0 26px 0 0; padding: 0; border: 0; background: none;
+    font: 700 16px/44px ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    letter-spacing: .1em; text-transform: uppercase; white-space: nowrap;
+    color: var(--rb-dim); transition: color .25s ease, text-shadow .25s ease;
+  }
+  .ribbon-half > .is-typed { text-transform: none; letter-spacing: .03em; }
+  .ribbon-half > button { margin-right: 58px; cursor: pointer; }
+  .ribbon-half > span:hover, .ribbon-half > button:hover,
+  .ribbon-half > button:focus-visible {
+    color: var(--rb-lit); text-shadow: 0 0 16px var(--rb-lit);
+  }
+  .ribbon-half > button:focus-visible {
+    outline: 2px solid var(--rb-lit); outline-offset: -8px;
+  }
+  .ribbon.is-newyear {
+    --rb-dim: #f6e3ae; --rb-lit: #ffffff;
+    --rb-art: #ffcf4d;
+    background: linear-gradient(90deg, #0b1440, #3a1470 35%, #6b1457 65%,
+                                #0b1440);
+  }
+  .ribbon.is-eid {
+    --rb-dim: #e6f3d3; --rb-lit: #ffffff;
+    --rb-art: #f5cf63;
+    background: linear-gradient(90deg, #04382c, #0a6a4c 50%, #04382c);
+  }
+  .ribbon.is-bijoya {
+    --rb-dim: #ffe9c9; --rb-lit: #ffffff;
+    --rb-art: #ffc247;
+    background: linear-gradient(90deg, #6d0a14, #b3161f 50%, #6d0a14);
+  }
+  .ribbon.is-boishakh {
+    --rb-dim: #b0121b; --rb-lit: #6d0710;
+    --rb-art: #e0442a;
+    background: linear-gradient(90deg, #fff3d6, #ffffff 30%, #ffe2b0 65%,
+                                #fff3d6);
+    box-shadow: inset 0 3px 0 #c8161d;
+  }
+  .ribbon-eye { fill: #ffd257; }
+  .ribbon.is-app {
+    --rb-dim: #8fa0c4; --rb-lit: #f2a65a;
+    background: #0b1224;
+  }
+  .ribbon.is-notice {
+    --rb-dim: #ffffff; --rb-lit: #ffe08a;
+    --rb-art: #ffe08a;
+    background: linear-gradient(90deg, #123a9c, #2563eb 50%, #123a9c);
+  }
+  @keyframes ribbon-run { to { transform: translateX(-50%); } }
+  @keyframes ribbon-glow { 50% { opacity: .5; transform: scale(.82); } }
+  @media (prefers-reduced-motion: reduce) {
+    .ribbon-run, .ribbon-half > svg { animation: none; }
+  }
+
 
   /* =========================================================
      THE WRITTEN PAGES - About us, Partners
