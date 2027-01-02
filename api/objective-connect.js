@@ -58,7 +58,7 @@ const SMART = [
   { is: /knowledge[- ]sharing session/, every: 6 },
   { is: /documents? per month/, from: 'LEARN' },
   { is: /assignment milestone|team initiative/, from: 'ASSIGNMENT', every: 6,
-    was: /team initiative/,
+    was: /one team initiative/,
     say: 'Complete 100% of Assignment milestones on time (If any).' },
   { is: /tvl culture/, every: 3 },
   { is: /go-to-market/, every: 6 },
@@ -296,8 +296,8 @@ const READ = {
   },
 
   /** The documents added to the library or updated in each month. */
-  LEARN: async function (months) {
-    const all = await learnWrite.byMonth();
+  LEARN: async function (months, periods, need) {
+    const all = await learnWrite.byMonth(need);
     const out = {};
     months.forEach(function (p) { out[p] = { value: all[p] || 0 }; });
     return out;
@@ -338,11 +338,12 @@ async function counts(plan, periods, now) {
 
   const asked = {};
   plan.rows.forEach(function (r) {
-    r.milestones.forEach(function (m) { if (READ[m.auto]) asked[m.auto] = 1; });
+    r.milestones.forEach(function (m) {
+      if (READ[m.auto]) asked[m.auto] = Number(m.target) || 1; });
   });
   await Promise.all(Object.keys(asked).map(async function (from) {
     try {
-      const got = await READ[from](months, periods);
+      const got = await READ[from](months, periods, asked[from]);
       Object.keys(got).forEach(function (p) { out[p][from] = got[p]; });
     } catch (err) {
       console.error('[objectives] ' + from + ' could not be counted: ' +
@@ -448,9 +449,9 @@ function finishing(m, got) {
 /**
  * One month of an objective the portal counts: its figure and its colour.
  *
- * NOTHING IS RED WHILE ITS MONTH IS STILL RUNNING. It has no colour until
- * there is something to count, yellow on the way, and green as soon as it is
- * there. Once the month has closed, nothing at all is red.
+ * NOTHING IS RED WHILE IT CAN STILL BE DONE IN TIME, see objSlotDue. It has
+ * no colour until there is something to count, yellow on the way, and green as
+ * soon as it is there. After that, nothing at all is red.
  */
 function counted(m, period, now, auto) {
   const current = obj.objPeriodOf(now);
@@ -494,15 +495,14 @@ function counted(m, period, now, auto) {
   if (fraction >= 1) {
     // In time when the last one that was needed is.
     out.at = got.late || (got.times || [])[target - 1] || 0;
-    out.state = got.late || out.at > obj.objSlotEnd(period, 'Monthly', 0)
+    out.state = got.late || out.at > obj.objSlotDue(period, 'Monthly', 0)
       ? 'late' : 'done';
     return out;
   }
 
   const missed = !fraction || got.band === 'RED';
-  // Its roles can still be marked in time for some days after the month.
-  const over = m.auto === 'CLOSING'
-    ? now.getTime() > obj.objSlotDue(period, 'Monthly', 0) : period < current;
+  // What it counts can still be done in time for some days after the month.
+  const over = now.getTime() > obj.objSlotDue(period, 'Monthly', 0);
   out.state = missed && over ? 'missed'
     : fraction ? 'part' : 'pending';
   return out;

@@ -88,13 +88,30 @@ const LEARN_FALLBACK_TYPE = 'Document';
 /**
  * The four folders of the library, which are the types a document can have.
  * What the Drive folder called a User Guideline is a User Manual here.
+ *
+ * `codes` is what the name of a file in it has after TVL_EAS_, as in
+ * TVL_EAS_SOP_Subject or Title. The page reads them too.
  */
 const LEARN_FOLDERS = [
-  { name: 'SOP',                        accent: 0 },
-  { name: 'Policy',                     accent: 2 },
-  { name: 'User Manual',                accent: 1 },
-  { name: 'New Process & Modification', accent: 3 }
+  { name: 'SOP',                        accent: 0, codes: ['SOP'] },
+  { name: 'Policy',                     accent: 2, codes: ['POL'] },
+  { name: 'User Manual',                accent: 1, codes: ['UML'] },
+  { name: 'New Process & Modification', accent: 3, codes: ['NPR', 'MOD'] }
 ];
+
+/** The folder a document is named for, or null when its name is not one. */
+function learnNamed(name) {
+  const said = /^TVL_EAS_([A-Z]{3})_.*[^\s_]/i.exec(String(name || '').trim());
+  return (said && LEARN_FOLDERS.filter(function (f) {
+    return f.codes.indexOf(said[1].toUpperCase()) !== -1; })[0]) || null;
+}
+/** How one in this folder is named, or in any of them. */
+function learnRule(type) {
+  return LEARN_FOLDERS.filter(function (f) { return !type || f.name === type; })
+    .map(function (f) { return f.codes.map(function (c) {
+      return 'TVL_EAS_' + c + '_Subject'; }).join(' or '); }).join(', ');
+}
+
 function learnFolder(type) {
   const t = String(type || '').trim() || LEARN_FALLBACK_TYPE;
   return t === 'User Guideline' ? 'User Manual' : t;
@@ -1262,7 +1279,7 @@ module.exports = {
     definitions follow, for the same reason.
   */
   rcaMonthOf, rcaMonths, rcaByMonth,
-  LEARN_TYPES, LEARN_MODULES, LEARN_FOLDERS,
+  LEARN_TYPES, LEARN_MODULES, LEARN_FOLDERS, learnNamed, learnRule,
   LEARN_BUSINESS, LEARN_FALLBACK_TYPE, LEARN_FRESH_DAYS,
   shortDate, idStamp,
   faqEntries,

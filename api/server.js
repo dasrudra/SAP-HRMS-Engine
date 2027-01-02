@@ -3687,6 +3687,9 @@ app.post('/api/learn/archive', requireAuth, requireAdmin,
 app.post('/api/learn/chunk', requireAuth, requireAdmin,
   async function (req, res) {
     try {
+      // Said before it is sent and not after: one of these can be 100 MB.
+      const named = learnWrite.unnamed((req.body || {}).name);
+      if (named) return res.status(400).json({ ok: false, message: named });
       const out = await learnFile.addPiece(req.body, req.user.employeeId);
       res.status(out.ok ? 200 : 400).json(out);
     } catch (err) {

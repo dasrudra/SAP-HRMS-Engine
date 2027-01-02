@@ -1085,7 +1085,7 @@ async function main() {
   let lrn = await shelfOf();
   let srv = await serverShelf();
   const everyDoc = srv.count;
-  const mineOnly = function (d) { return d.title.indexOf('TEST-PRT') === 0; };
+  const mineOnly = function (d) { return d.title.indexOf('TEST-PRT') !== -1; };
   srv.docs = srv.docs.filter(mineOnly);
   srv.count = srv.docs.length;
 
@@ -1165,7 +1165,7 @@ async function main() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json',
                Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') },
-    body: JSON.stringify({ uploadId: HAND_ID.slice(2), name: 'TEST-PRT-h.pdf',
+    body: JSON.stringify({ uploadId: HAND_ID.slice(2), name: 'TVL_EAS_SOP_TEST-PRT-h.pdf',
                            size: 3, index: 0, total: 1, data: 'WmVk' })
   });
   await fetch(BASE + '/api/learn/add', {
@@ -1173,7 +1173,7 @@ async function main() {
     headers: { 'Content-Type': 'application/json',
                Authorization: 'Bearer ' + signToken(ADMIN_ID, 'ADMIN') },
     body: JSON.stringify({
-      title: 'TEST-PRT Added By Hand.pdf',
+      title: 'TVL_EAS_SOP_TEST-PRT-h',
       file: HAND_ID,
       type: 'SOP', module: 'MM', business: 'RMG'
     })
@@ -1267,6 +1267,10 @@ async function main() {
           return document.querySelectorAll('[data-update]').length;
         }) === srv.count && covered === 0, covered + ' covered');
 
+  /* it is from before the names had a rule, and is offered its own by it */
+  const newName = 'TVL_EAS_' + { SOP: 'SOP', Policy: 'POL',
+    'User Manual': 'UML' }[OLD_DOC.type] + '_' +
+    OLD_DOC.title.replace(/\.[a-z0-9]+$/i, '');
   await p.click(updBtn);
   const updForm = await p.evaluate(function () {
     const v = function (n) {
@@ -1276,8 +1280,8 @@ async function main() {
             v('title'), v('type'), v('module'), v('business'),
             document.getElementById('modalConfirm').textContent].join(' | ');
   });
-  check('  it opens the form with what is there already',
-        updForm === [OLD_DOC.title, '', OLD_DOC.title, OLD_DOC.type, OLD_DOC.module,
+  check('  it opens the form with what is there already, named by the rule',
+        updForm === [OLD_DOC.title, '', newName, OLD_DOC.type, OLD_DOC.module,
                      OLD_DOC.business, 'Update it'].join(' | '), updForm);
   await p.click('#modalConfirm');
   await p.waitForFunction(function () {
@@ -1290,10 +1294,10 @@ async function main() {
     'FROM learn WHERE file_id = $1', [OLD_DOC.file_id]))[0];
   check('SAVED AS IT IS, THE DOCUMENT IS ONE THAT WAS UPDATED TODAY',
         updSaid === 'Updated' && updRow.today === true &&
-        updRow.title === OLD_DOC.title && updRow.size === OLD_DOC.size,
+        updRow.title === newName && updRow.size === OLD_DOC.size,
         updSaid + ' ' + JSON.stringify(updRow));
-  await db.query('UPDATE learn SET updated = $2 WHERE file_id = $1',
-                 [OLD_DOC.file_id, OLD_DOC.updated]);
+  await db.query('UPDATE learn SET updated = $2, title = $3 WHERE file_id = $1',
+                 [OLD_DOC.file_id, OLD_DOC.updated, OLD_DOC.title]);
   await db.query("DELETE FROM obj_log WHERE kind = 'LEARN' AND ref_id LIKE " +
                  "'TEST-PRT-%'");
   await open(p, 'USER');
@@ -1344,27 +1348,29 @@ async function main() {
     return !/drive/i.test(f.innerHTML) && !f.querySelector('[name="link"]') &&
       /\.pdf,.*\.docx,/.test(document.getElementById('lrnFile').accept); });
   check('NEW DOCUMENT ASKS FOR A FILE AND NOT FOR A DRIVE LINK', lrnNoDrive);
-  await p.fill('#modalBody [name="title"]', 'TEST-PRT zed manual');
-  await p.click('#modalConfirm');
-  check('  nor is one added to no folder', await lrnSaid('It was not added') &&
-        /which folder/.test(await p.textContent('#modalBody')));
-  await p.click('#modalConfirm');
-  await p.waitForSelector('#lrnFile');
-  await p.selectOption('#modalBody [name="type"]', 'User Manual');
-  await p.selectOption('#modalBody [name="module"]', 'MM');
   await p.click('#modalConfirm');
   check('  without one it says so', await lrnSaid('It was not added') &&
         /Choose the file/.test(await p.textContent('#modalBody')));
   await p.click('#modalConfirm');
   await p.waitForSelector('#lrnFile');
-  const lrnKept = await p.inputValue('#modalBody [name="title"]');
-  await p.fill('#modalBody [name="title"]', '');
-  await p.setInputFiles('#lrnFile', { name: 'TEST-PRT_zed_manual.pdf',
+  await p.setInputFiles('#lrnFile', { name: 'TEST-PRT zed.pdf',
+    mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+  await p.click('#modalConfirm');
+  check('A FILE THAT IS NOT NAMED BY THE RULE IS REFUSED, and the rule said',
+        await lrnSaid('It was not added') &&
+        /TVL_EAS_SOP_Subject/.test(await p.textContent('#modalBody')));
+  await p.click('#modalConfirm');
+  await p.waitForSelector('#lrnFile');
+  await p.selectOption('#modalBody [name="type"]', 'New Process & Modification');
+  const lrnTwo = await p.textContent('#lrnRule');
+  await p.selectOption('#modalBody [name="module"]', 'MM');
+  await p.setInputFiles('#lrnFile', { name: 'TVL_EAS_UML_TEST-PRT zed manual.pdf',
     mimeType: 'application/pdf', buffer: pdfBytes });
-  check('  what was typed is still there, and an empty title is the name of ' +
-        'the file', lrnKept === 'TEST-PRT zed manual' &&
-        await p.inputValue('#modalBody [name="title"]') ===
-          'TEST-PRT zed manual', lrnKept);
+  check('  ONE THAT IS CHOOSES ITS OWN FOLDER',
+        await p.inputValue('#modalBody [name="type"]') === 'User Manual' &&
+        await p.textContent('#lrnRule') === 'File name: TVL_EAS_UML_Subject' &&
+        lrnTwo === 'File name: TVL_EAS_NPR_Subject or TVL_EAS_MOD_Subject' &&
+        await p.inputValue('#modalBody [name="module"]') === 'MM', lrnTwo);
   let lrnBar = '';
   await p.route('**/api/learn/chunk', async function (route) {
     lrnBar = await p.textContent('.lrn-sending').catch(function () { return ''; });
@@ -1374,12 +1380,12 @@ async function main() {
   check('A FILE FROM THE PC GOES INTO THE LIBRARY', await lrnSaid('Added'),
         await p.textContent('#modalBody'));
   check('  with a bar while it is on its way, that goes',
-        /Uploading TEST-PRT_zed_manual\.pdf/.test(lrnBar) &&
+        /Uploading TVL_EAS_UML_TEST-PRT zed manual\.pdf/.test(lrnBar) &&
         !(await p.$('.lrn-sending')), lrnBar);
   await p.click('#modalConfirm');
   await p.unroute('**/api/learn/chunk');
 
-  const zedId = await lrnCardOf('TEST-PRT zed manual');
+  const zedId = await lrnCardOf('TVL_EAS_UML_TEST-PRT zed manual');
   await p.click('.lrn-card[data-id="' + zedId + '"]');
   let lrnShows = await lrnSettled();
   check('AND OPENS THERE, FROM THIS SERVER',
@@ -1387,18 +1393,18 @@ async function main() {
   const lrnSaved = await Promise.all([p.waitForEvent('download'),
                                    p.click('#lrnDownload')]);
   check('  Download saves the file under its own name',
-        lrnSaved[0].suggestedFilename() === 'TEST-PRT_zed_manual.pdf' &&
+        lrnSaved[0].suggestedFilename() === 'TVL_EAS_UML_TEST-PRT zed manual.pdf' &&
         require('fs').statSync(await lrnSaved[0].path()).size === pdfBytes.length,
         lrnSaved[0].suggestedFilename());
   await p.click('#lrnBack');
 
   await p.click('[data-update="' + zedId + '"]');
-  await p.setInputFiles('#lrnFile', { name: 'TEST-PRT-zed v2.rtf',
+  await p.setInputFiles('#lrnFile', { name: 'TVL_EAS_UML_TEST-PRT zed manual.rtf',
     mimeType: 'text/html', buffer: Buffer.from('{\\rtf1 Zed, again.}') });
   await p.click('#modalConfirm');
   check('A NEW FILE IS PUT ON THE SAME CARD', await lrnSaid('Updated'));
   await p.click('#modalConfirm');
-  const zedNew = await lrnCardOf('TEST-PRT zed manual');
+  const zedNew = await lrnCardOf('TVL_EAS_UML_TEST-PRT zed manual');
   await p.click('.lrn-card[data-id="' + zedNew + '"]');
   lrnShows = await lrnSettled();
   check('  A WORD FILE OPENS AS PAGES, or says why this server cannot',
@@ -1409,7 +1415,7 @@ async function main() {
   await p.click('#lrnBack');
   await p.click('.lrn-shelf[data-shelf="archived"]');
   await p.waitForTimeout(300);
-  const lrnPast = await lrnCardOf('TEST-PRT zed manual');
+  const lrnPast = await lrnCardOf('TVL_EAS_UML_TEST-PRT zed manual');
   await p.click('.lrn-card[data-id="' + zedId + '"]');
   lrnShows = await lrnSettled();
   check('  AND THE OLD ONE IS READ UNDER PREVIOUS VERSION',
@@ -6267,7 +6273,8 @@ async function main() {
         ovA.arcs.map(function (a) { return a[0]; }).join() ===
           'is-y,is-l,is-n' && ovA.arcs[0][1] > 0 && ovA.arcs[1][1] > 0 &&
         ovB.arcs[0][1] <= 0 && ovB.arcs[1][1] <= 0 &&
-        (ovMonth === objSrv.current || (ovA.arcs[2][1] > 50 &&
+        (engine.objSlotsElapsed(ovMonth, 'Weekly', new Date()) < wSlots ||
+         ovMonth === objSrv.current || (ovA.arcs[2][1] > 50 &&
                                         ovB.arcs[2][1] > 90)),
         JSON.stringify([ovA.arcs, ovB.arcs]));
 
@@ -9034,6 +9041,7 @@ async function main() {
     // Somebody with no photograph. Their initials are drawn instead.
     '404 ' + BASE + '/api/team/photo/',
     '/api/knowledge',              // the untitled share, Knowledge section
+    '/api/learn/chunk',            // a file not named by the rule
     '/api/learn/add'               // the viewer's refused add, Learnings
   ];
   const unexpected = badRequests.filter(function (r) {

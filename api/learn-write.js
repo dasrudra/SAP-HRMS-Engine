@@ -80,6 +80,8 @@ function problemWith(fields) {
   if (!known(f.type, content.LEARN_FOLDERS)) {
     return 'Pick which folder it goes in.';
   }
+  const named = misnamed(String(f.title).trim(), String(f.type).trim());
+  if (named) return named;
   if (!known(f.module, content.learnModuleList())) {
     return 'Pick which module it belongs to.';
   }
@@ -95,6 +97,31 @@ function problemWith(fields) {
   }
   return '';
 }
+
+
+/** What is wrong with the name of one in this folder, or ''. */
+function misnamed(name, type) {
+  const folder = content.learnNamed(name);
+  if (!folder) {
+    return 'The name has to be ' + content.learnRule(type) + ', and this one ' +
+           'is "' + name + '".';
+  }
+  return folder.name === type ? ''
+    : '"' + name + '" is the name of one in ' + folder.name + '. Choose that ' +
+      'folder, or name it ' + content.learnRule(type) + '.';
+}
+
+/** What is wrong with the name of a file for the library, or ''. */
+function unnamed(name) {
+  return content.learnNamed(titleOf(name)) ? ''
+    : '"' + String(name || '').slice(0, 260) + '" is not named for the ' +
+      'library. Rename the file and choose it again: ' +
+      content.learnRule() + '.';
+}
+
+/** A file's name without its extension, which is the title it has here. */
+function titleOf(name) {
+  return String(name || '').trim().replace(/\.[a-z0-9]{1,8}$/i, ''); }
 
 
 /** Runs `work` in one transaction. An answer of { ok: false } undoes it. */
@@ -124,14 +151,16 @@ const NO_FILE = 'The file did not arrive. Choose it again.';
  * @return {{ok: boolean, error: string, id: string, title: string}}
  */
 async function add(fields, by) {
+  if (!fields.file) return no('Choose the file.');
   const wrong = problemWith(fields);
   if (wrong) return no(wrong);
-  if (!fields.file) return no('Choose the file.');
 
-  const title = String(fields.title).trim();
   return together(async function (client) {
     const file = await files.take(client, String(fields.file), by);
     if (!file) return no(NO_FILE);
+    const title = titleOf(file.name);
+    const named = misnamed(title, String(fields.type).trim());
+    if (named) return no(named);
     await client.query(
       `INSERT INTO learn (file_id, title, type, module, business, kind,
                           size, updated, path, archived, added_by, added_at)
@@ -160,23 +189,52 @@ async function add(fields, by) {
 */
 const KEPT = 'LEARN';
 
-/** The months a document changed in, as its own two dates have it. */
+/*
+  THE FIRST DAYS OF A MONTH ARE STILL IN TIME FOR THE ONE BEFORE, and a
+  document does not say which of the two it is for. It is for the one before
+  while that one is short, and from December: what was counted until then
+  stays where it was.
+*/
+const SHARED_FROM = '2026-12';
+
+/** When a document changed, as [month, time]: it has two dates of its own. */
 function monthsOf(row) {
   return [row.updated, row.added_at].filter(Boolean).map(function (at) {
-    return obj.objPeriodOf(new Date(at)); });
+    return [obj.objPeriodOf(new Date(at)), new Date(at).getTime()]; });
 }
 
-/** How many documents were added or updated in each month: { '2026-11': 3 }. */
-async function byMonth() {
+/**
+ * How many documents were added or updated in each month: { '2026-11': 3 }.
+ * With `need`, a month short of it has those of the days after it too.
+ */
+async function byMonth(need) {
   const seen = {};
-  const add = function (month, id) {
-    (seen[month] = seen[month] || {})[id] = true; };
+  const add = function (month, id, at) {
+    const m = seen[month] = seen[month] || {};
+    m[id] = Math.min(at, m[id] || at); };
 
   (await db.query('SELECT file_id, updated, added_at FROM learn'))
     .forEach(function (r) {
-      monthsOf(r).forEach(function (month) { add(month, r.file_id); }); });
-  (await db.query('SELECT period, ref_id FROM obj_log WHERE kind = $1', [KEPT]))
-    .forEach(function (r) { add(r.period, r.ref_id); });
+      monthsOf(r).forEach(function (m) { add(m[0], r.file_id, m[1]); }); });
+  (await db.query('SELECT period, ref_id, at FROM obj_log WHERE kind = $1',
+                  [KEPT]))
+    .forEach(function (r) {
+      add(r.period, r.ref_id, new Date(r.at).getTime()); });
+
+  obj.objPeriods().forEach(function (month, i, all) {
+    const after = seen[all[i + 1]];
+    if (!need || month < SHARED_FROM || !after) return;
+    const mine = seen[month] = seen[month] || {};
+    const due = obj.objSlotDue(month, 'Monthly', 0);
+    Object.keys(after).filter(function (id) {
+      return after[id] <= due && !mine[id]; })
+      .sort(function (a, b) { return after[a] - after[b]; })
+      .slice(0, Math.max(0, need - Object.keys(mine).length))
+      .forEach(function (id) {
+        mine[id] = after[id];
+        delete after[id];
+      });
+  });
 
   const out = {};
   Object.keys(seen).forEach(function (month) {
@@ -197,20 +255,23 @@ async function keepMonths(client, ids) {
   const rows = (await client.query(
     'SELECT file_id, updated, added_at FROM learn ' +
     'WHERE $1::text[] IS NULL OR file_id = ANY($1)', [ids || null])).rows;
-  const periods = [], refs = [];
+  const periods = [], refs = [], times = [];
   rows.forEach(function (r) {
-    monthsOf(r).forEach(function (month) {
-      if (months.indexOf(month) === -1) return;
-      periods.push(month);
+    monthsOf(r).forEach(function (m) {
+      if (months.indexOf(m[0]) === -1) return;
+      periods.push(m[0]);
       refs.push(r.file_id);
+      times.push(new Date(m[1]));
     });
   });
   if (!refs.length) return;
   await client.query(
     `INSERT INTO obj_log (period, kind, ref_id, at)
-     SELECT DISTINCT t.period, $1, t.ref_id, now()
-       FROM unnest($2::text[], $3::text[]) AS t(period, ref_id)
-     ON CONFLICT DO NOTHING`, [KEPT, periods, refs]);
+     SELECT t.period, $1, t.ref_id, min(t.at)
+       FROM unnest($2::text[], $3::text[], $4::timestamptz[])
+            AS t(period, ref_id, at)
+      GROUP BY t.period, t.ref_id
+     ON CONFLICT DO NOTHING`, [KEPT, periods, refs, times]);
 }
 
 
@@ -230,7 +291,7 @@ async function update(id, fields, by) {
   const wrong = problemWith(fields);
   if (wrong) return no(wrong);
 
-  const title = String(fields.title).trim();
+  let title = String(fields.title).trim();
   const about = [title, String(fields.type).trim(),
                  String(fields.module).trim(),
                  String(fields.business || '').trim()];
@@ -253,6 +314,9 @@ async function update(id, fields, by) {
 
     const file = await files.take(client, String(fields.file), by);
     if (!file) return no(NO_FILE);
+    title = about[0] = titleOf(file.name);
+    const named = misnamed(title, about[1]);
+    if (named) return no(named);
     await client.query(
       `INSERT INTO learn (file_id, title, type, module, business, kind, size,
                           updated, path, archived, added_by, added_at)
@@ -299,6 +363,6 @@ async function remove(id) {
 
 
 module.exports = {
-  kindFromTitle, problemWith, known, add, update, remove,
+  kindFromTitle, problemWith, unnamed, known, add, update, remove,
   byMonth, keepMonths, KINDS
 };

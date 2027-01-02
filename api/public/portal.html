@@ -2910,7 +2910,7 @@
   function learnVisible() {
     const lib = shelf();
     const docs = (lib && lib.docs) || [];
-    const q = LEARN.q.trim().toLowerCase();
+    const q = LEARN.q.replace(/_/g, ' ').trim().toLowerCase();
 
     return docs.filter(function (d) {
       if (LEARN.type && d.type !== LEARN.type) return false;
@@ -2926,7 +2926,8 @@
         search."
       */
       return (d.title + ' ' + d.type + ' ' + d.module + ' ' +
-              d.business + ' ' + d.path).toLowerCase().indexOf(q) !== -1;
+              d.business + ' ' + d.path).replace(/_/g, ' ')
+        .toLowerCase().indexOf(q) !== -1;
     });
   }
 
@@ -3477,11 +3478,13 @@
         (d.now ? '<span class="lrn-form-now">' + escapeHtml(d.now) + '</span>'
                : '') +
         '<input id="lrnFile" type="file" accept="' +
-          escapeHtml((lib.accept || []).join()) + '"></label>' +
-      '<label>Title' +
-        '<input name="title" type="text" autocomplete="off" ' +
-          'placeholder="SAP S4HANA MM Manual" ' +
-          'value="' + escapeHtml(d.title || '') + '"></label>' +
+          escapeHtml((lib.accept || []).join()) + '">' +
+        '<span class="lrn-form-now" id="lrnRule"></span></label>' +
+      (d.id
+        ? '<label>Title<input name="title" type="text" autocomplete="off" ' +
+          'value="' + escapeHtml(d.title || '') + '"></label>'
+        : '<input name="title" type="hidden" value="' +
+          escapeHtml(d.title || '') + '">') +
       '<div class="lrn-form-two">' +
         '<label>Folder<select name="type">' +
           options(lib.folders, d.type, (lib.folders || []).some(function (f) {
@@ -3493,6 +3496,51 @@
       '<label>Business<select name="business">' +
         options(lib.businesses, d.business, 'None') + '</select></label>' +
     '</div>';
+  }
+
+
+  /** TVL_EAS_SOP_, as a document in this folder starts, for each it may. */
+  function learnStarts(type) {
+    const at = ((shelf() || {}).folders || []).filter(function (f) {
+      return f.name === type; })[0];
+    return ((at && at.codes) || []).map(function (c) {
+      return 'TVL_EAS_' + c + '_'; });
+  }
+
+  /** The folder a file is named for, or ''. The server asks the same. */
+  function learnFolderOf(name) {
+    return ((shelf() || {}).folders || []).map(function (f) { return f.name; })
+      .filter(function (type) {
+        return learnStarts(type).some(function (s) {
+          return name.toUpperCase().indexOf(s) === 0; }); })[0] || '';
+  }
+
+  /** The form, once it is on the page: the name says the folder. */
+  function wireLearnForm() {
+    const form = document.querySelector('#modalBody .lrn-form');
+    const type = form.querySelector('[name="type"]');
+    const title = form.querySelector('[name="title"]');
+    const rule = function () {
+      byId('lrnRule').textContent = type.value
+        ? 'File name: ' + learnStarts(type.value).map(function (s) {
+          return s + 'Subject'; }).join(' or ')
+        : ''; };
+    rule();
+    type.addEventListener('change', function () {
+      const was = learnFolderOf(title.value);
+      if (title.type === 'text' && was) {
+        title.value = learnStarts(type.value)[0] + title.value.slice(12);
+      }
+      rule();
+    });
+    byId('lrnFile').addEventListener('change', function (e) {
+      if (!e.target.files[0]) return;
+      const name = e.target.files[0].name.replace(/\.[^.]*$/, '');
+      const at = learnFolderOf(name);
+      title.value = name;
+      if (at) type.value = at;
+      rule();
+    });
   }
 
 
@@ -3521,7 +3569,10 @@
   function updateDoc(button) {
     const d = learnDocById(button.getAttribute('data-update'));
     if (!d) return Promise.resolve();
-    return saveDoc({ id: d.id, title: d.title, now: d.name || d.title,
+    // One from before the names had a rule is offered its own name by it.
+    const title = learnFolderOf(d.title) ? d.title
+      : (learnStarts(d.type)[0] || '') + d.title.replace(/\.[a-z0-9]{1,8}$/i, '');
+    return saveDoc({ id: d.id, title: title, now: d.name || d.title,
                      type: d.type, module: d.module, business: d.business },
       '/api/learn/update', {
         title: 'Update this document',
@@ -3554,18 +3605,15 @@
         title: say.title,
         subtitle: say.subtitle,
         body: learnFormHtml(Object.assign({}, draft,
-                                          { now: file ? file.name : d.now })),
+                                          { id: d.id, now: file ? file.name : d.now })),
         confirmLabel: say.confirmLabel
       });
       byId('lrnFile').addEventListener('change', function (e) {
         if (!e.target.files[0]) return;
         file = e.target.files[0];
         sent = '';
-        const box = document.querySelector('#modalBody [name="title"]');
-        if (!box.value.trim()) {
-          box.value = file.name.replace(/\.[^.]*$/, '').replace(/_+/g, ' ');
-        }
       });
+      wireLearnForm();
       const got = await asked;
       if (!got) return;
       draft = got;

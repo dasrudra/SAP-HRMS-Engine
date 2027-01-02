@@ -327,28 +327,25 @@ function objSlotEnd(period, frequency, slot) {
 
 
 /*
-  A REPORT IS CHECKED AFTER THE DAYS IT IS ABOUT, so a week, or two of
-  them, can be marked in time until the Monday after, and a month until the 10th of the next.
+  A REPORT IS CHECKED AFTER THE DAYS IT IS ABOUT, so a week can be marked
+  in time until the Monday after it, half a month for five days after it, and
+  a month until the 10th of the next. An entry of a SMART objective is a month,
+  the last one it covers.
   Objective.gs had no such days: equivalence-test turns them off to compare.
 */
 const RULES = { grace: true };
 
-/**
- * The last moment a slot can be marked in time. A day has only itself, and an
- * entry of a SMART objective the last of its months.
- */
+/** The last moment a slot can be marked in time. A day has only itself. */
 function objSlotDue(period, frequency, slot) {
   const end = objSlotEnd(period, frequency, slot);
   const freq = objFreq(frequency);
-  if (!RULES.grace || ['DAILY', 'QUARTERLY', 'SMART'].indexOf(freq) !== -1) {
-    return end;
-  }
+  if (!RULES.grace || freq === 'DAILY' || freq === 'QUARTERLY') return end;
 
   const d = new Date(end);
-  if (freq === 'WEEKLY' || freq === 'BIWEEKLY') {
+  if (freq === 'WEEKLY') {
     do { d.setDate(d.getDate() + 1); } while (d.getDay() !== 1);
   } else {
-    d.setDate(d.getDate() + 10);
+    d.setDate(d.getDate() + (freq === 'BIWEEKLY' ? 5 : 10));
   }
   return d.getTime();
 }
@@ -678,7 +675,7 @@ function objPlanMonthState(milestone, entry, period, now, counted, fraction) {
     };
   }
 
-  const state = objTaskState({ frequency: 'SMART' },
+  const state = objTaskState({ frequency: 'Monthly' },
                              entry ? entry.marks : '', period, now,
                              entry ? entry.markedAt : null);
   const cell = state.cells[0] || { state: 'pending', at: 0 };

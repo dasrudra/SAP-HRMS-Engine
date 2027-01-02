@@ -4906,7 +4906,10 @@ chk('  a changed row is not also counted as unchanged',
     return r.state + ' ' + r.value;
   };
   const rcas = function (times) { return { value: times.length, times: times }; };
-  chk('NOTHING IS RED UNTIL ITS MONTH IS OVER',
+  chk('NOTHING IS RED UNTIL THE 10TH AFTER ITS MONTH',
+      con.counted({ id: 'C', auto: 'LEARN', per: 'MONTH', countType: 'NUMBER',
+        target: 2 }, '2026-11', new Date(2026, 11, 10, 12),
+        { LEARN: { value: 0 } }).state === 'pending' &&
       cSay('RCA', '2026-12', rcas([])) === 'pending 0' &&
       cSay('RCA', '2026-11', rcas([])) === 'missed 0' &&
       cSay('LEARN', '2026-12', { value: 0 }) === 'pending 0' &&
@@ -4924,10 +4927,12 @@ chk('  a changed row is not also counted as unchanged',
       cMonth('RCA', '2026-12', rcas([inDec])).says === '1 of 2' &&
       cMonth('LEARN', '2026-11', { value: 3 }).says === '3 of 2');
   /* the second one written is the one that got it there */
-  const cLate = cMonth('RCA', '2026-11', rcas([inNov, inDec]));
-  chk('WRITTEN UP AFTER THE MONTH HAS CLOSED IS LATE, WHEN IT WAS NEEDED',
-      cLate.state === 'late' && cLate.at === inDec &&
-      cSay('RCA', '2026-11', rcas([inNov, inNov, inDec])) === 'done 3',
+  const after10 = new Date(2026, 11, 12, 12).getTime();
+  const cLate = cMonth('RCA', '2026-11', rcas([inNov, after10]));
+  chk('WRITTEN UP AFTER THE 10TH OF THE NEXT MONTH IS LATE, WHEN IT WAS NEEDED',
+      cLate.state === 'late' && cLate.at === after10 &&
+      cSay('RCA', '2026-11', rcas([inNov, inDec])) === 'done 2' &&
+      cSay('RCA', '2026-11', rcas([inNov, inNov, after10])) === 'done 3',
       cLate.state + ' ' + cLate.at);
   chk('  and a month that has not come has nothing to say',
       equal([cMonth('RCA', '2027-01', rcas([inDec, inDec])).state,
@@ -5032,7 +5037,7 @@ chk('  a changed row is not also counted as unchanged',
     portal was empty: the card said "0 of 2" with two yellow months over it.
   */
   const cOld = { byKey: {} };
-  [['2026-10', inOct], ['2026-11', inDec]].forEach(function (x) {
+  [['2026-10', inOct], ['2026-11', after10]].forEach(function (x) {
     cOld.byKey[obj.objLogKey(x[0], obj.OBJ_KIND_PLAN, 'C')] = {
       marks: 'Y', markedAt: { 0: x[1] }, value: 2, by: 'Zed', history: [],
       notes: { 0: { t: 'Zed typed it', at: x[1] } } }; });
@@ -5704,10 +5709,10 @@ chk('  a changed row is not also counted as unchanged',
       ['Bi-Weekly', 'Biweekly', 'By-weekly', 'BI WEEKLY'].every(function (f) {
         return obj.objSlotCount('2026-12', f) === 2; }) &&
       obj.objSlotCount('2026-12', 'RMG: Byweekly/Monthly') === 1);
-  chk('  the first in time until Monday the 21st, the second until 4 January',
+  chk('  each in time for the five days after it: the 19th, and 5 January',
       [0, 1].map(function (i) {
         return new Date(obj.objSlotDue('2026-12', 'Bi-Weekly', i))
-          .toDateString(); }).join() === 'Mon Dec 21 2026,Mon Jan 04 2027');
+          .toDateString(); }).join() === 'Sat Dec 19 2026,Tue Jan 05 2027');
   chk('  and the second is not open before the 15th',
       obj.objSlotsOpen('2026-12', 'Bi-Weekly', new Date(2026, 11, 14, 12)) === 1 &&
       obj.objSlotsOpen('2026-12', 'Bi-Weekly', new Date(2026, 11, 15, 12)) === 2);
@@ -5792,14 +5797,21 @@ chk('  a changed row is not also counted as unchanged',
       projOn.stamp !== projWas.stamp && projDone.stamp !== projOn.stamp &&
       projGone.stamp === projWas.stamp);
 
-  const docWas = await cValue('AAN-3');
+  /* in the first days of a month it is for the one before, if that is short */
+  const docValue = async function () {
+    const page = await screen(CN, 'USER');
+    const m = entryOf(page, 'AAN-3');
+    return { auto: m.auto, stamp: page.stamp, n: m.months.reduce(
+      function (n, x) { return n + (Number(x.says.split(' ')[0]) || 0); }, 0) };
+  };
+  const docWas = await docValue();
   await cPost('/api/learn/chunk', { uploadId: '2099ZEDCONNECTDOCUMENT',
-    name: 'Zed manual.pdf', size: 3, index: 0, total: 1, data: 'WmVk' }, 'ADMIN');
-  await cPost('/api/learn/add', { title: 'Zed manual',
+    name: 'TVL_EAS_SOP_Zed manual.pdf', size: 3, index: 0, total: 1, data: 'WmVk' }, 'ADMIN');
+  await cPost('/api/learn/add', { title: 'TVL_EAS_SOP_Zed manual',
     file: 'LF2099ZEDCONNECTDOCUMENT', type: 'SOP', module: 'MM' }, 'ADMIN');
-  const docIs = await cValue('AAN-3');
+  const docIs = await docValue();
   await cPost('/api/learn/delete', { id: 'LF2099ZEDCONNECTDOCUMENT' }, 'ADMIN');
-  const docGone = await cValue('AAN-3');
+  const docGone = await docValue();
   chk('AND SO IS A DOCUMENT ADDED TO THE LIBRARY',
       docWas.auto === 'LEARN' && docIs.n === docWas.n + 1 &&
       docGone.n === docWas.n && docIs.stamp !== docWas.stamp &&

@@ -136,7 +136,7 @@ async function main() {
   console.log('');
   console.log('  What it refuses, and why');
   // =======================================================================
-  const good = { title: 'Trial SOP ' + RUN, file: HAND,
+  const good = { title: 'TVL_EAS_SOP_Trial ' + RUN, file: HAND,
                  type: 'SOP', module: 'MM', business: 'RMG' };
 
   check('a document with everything filled in is accepted',
@@ -144,6 +144,22 @@ async function main() {
   check('no title is refused',
         /needs a title/.test(write.problemWith(
           Object.assign({}, good, { title: '  ' }))));
+  const named = function (title, type) {
+    return write.problemWith(Object.assign({}, good,
+                                           { title: title, type: type })); };
+  check('A NAME THAT IS NOT BY THE RULE IS REFUSED, WITH THE RULE',
+        ['Trial', 'TVL EAS SOP Trial', 'TVL_EAS_SOP_', 'TVL_EAS_XYZ_Trial',
+         'My TVL_EAS_SOP_Trial'].every(function (t) {
+          return /has to be TVL_EAS_SOP_Subject/.test(named(t, 'SOP')); }),
+        named('Trial', 'SOP'));
+  check('  each folder has its own, and the last of them has two',
+        [['SOP', 'SOP'], ['POL', 'Policy'], ['UML', 'User Manual'],
+         ['NPR', 'New Process & Modification'],
+         ['MOD', 'New Process & Modification']].every(function (x) {
+          return named('TVL_EAS_' + x[0] + '_Trial', x[1]) === ''; }));
+  check('  and one named for another folder is told which',
+        /is the name of one in Policy/.test(named('TVL_EAS_POL_Trial', 'SOP')),
+        named('TVL_EAS_POL_Trial', 'SOP'));
   check('A TYPE THE LIBRARY DOES NOT USE IS REFUSED - a document filed ' +
         'under a type no chip matches is one nobody finds again',
         /which folder/.test(write.problemWith(
@@ -175,7 +191,7 @@ async function main() {
   const big = Buffer.alloc(2 * files.CHUNK + 77);
   for (let i = 0; i < big.length; i += 4) big.writeUInt32LE((i * 2654435761) % 4294967296, Math.min(i, big.length - 4));
   big.write('%PDF-1.4');
-  const NAME = 'Trial \u2013 SOP ' + RUN + '.pdf';
+  const NAME = 'TVL_EAS_SOP_Trial \u2013 ' + RUN + '.pdf';
   r = await upload(HAND, NAME, big, viewer);
   check('  nor send a file for one', r.code === 403, String(r.code));
   r = await call('/api/learn/add', good, admin);
@@ -185,13 +201,16 @@ async function main() {
                     admin)).body.error === 'Choose the file.', r.body.error);
 
   const bad = [
-    [await upload(HAND, 'page.html', Buffer.from('<b>x</b>'), admin),
+    [await upload(HAND, 'TVL_EAS_SOP_page.html', Buffer.from('<b>x</b>'), admin),
      /takes PDF, Word/],
-    [await upload(HAND, 'a.pdf', big.subarray(0, 9), admin, 101 * 1048576),
+    [await upload(HAND, 'TVL_EAS_SOP_a.pdf', big.subarray(0, 9), admin, 101 * 1048576),
      /bigger than 100 MB/],
-    [await upload(HAND, 'a.pdf', big.subarray(0, 9), admin, 10),
+    [await upload(HAND, 'TVL_EAS_SOP_a.pdf', big.subarray(0, 9), admin, 10),
      /arrived incomplete/],
-    [await call('/api/learn/chunk', { uploadId: HAND.slice(2), name: 'a.pdf',
+    [await upload(HAND, 'a.pdf', big.subarray(0, 9), admin),
+     /not named for the library/],
+    [await call('/api/learn/chunk', { uploadId: HAND.slice(2),
+       name: 'TVL_EAS_SOP_a.pdf',
        size: 9, index: 1, total: 2, data: 'AAAA' }, admin),
      /earlier pieces/]];
   check('a page, one too big, one cut short and one with a piece missing ' +
@@ -219,8 +238,8 @@ async function main() {
   const row = (await db.query(
     'SELECT title, type, module, business, kind, added_by, archived ' +
     'FROM learn WHERE file_id = $1', [HAND]))[0];
-  check('it is stored with what was chosen',
-        Boolean(row) && row.type === 'SOP' && row.module === 'MM' &&
+  check('it is stored with what was chosen, under the name of its file',
+        Boolean(row) && row.title === NAME.slice(0, -4) && row.type === 'SOP' && row.module === 'MM' &&
         row.business === 'RMG', JSON.stringify(row || {}));
   check('  the glyph is worked out from the file, not asked for',
         row.kind === 'pdf', row.kind);
@@ -361,7 +380,7 @@ async function main() {
       'SELECT title, type, module, kind, size, added_by, archived, ' +
       '       now() - updated < interval \'1 minute\' AS today ' +
       'FROM learn WHERE file_id = $1', [id]))[0]; };
-  const old = { title: 'Trial manual ' + RUN, type: 'SOP', module: 'MM',
+  const old = { title: 'TVL_EAS_SOP_Trial manual ' + RUN, type: 'SOP', module: 'MM',
                 link: OLD, business: '' };
 
   const freshWas = await inMonth(thisMonth);
@@ -373,6 +392,27 @@ async function main() {
   check('A DOCUMENT COUNTS IN THE MONTH IT WAS LAST UPDATED IN',
         await inMonth(thisMonth) === freshWas &&
         (!closed || await inMonth(closed) === closedWas + 1));
+
+  /*
+    THE FIRST DAYS OF A MONTH ARE FOR THE ONE BEFORE, WHILE THAT IS SHORT.
+    February and March of 2027, and more asked for than either has: `over` is
+    what January has, which may have any.
+  */
+  const feb = async function (day, need) {
+    await db.query('UPDATE learn SET updated = $2 WHERE file_id = $1',
+                   [OLD, '2027-03-' + day + ' 12:00']);
+    const m = await write.byMonth(need);
+    return [m['2027-02'] || 0, m['2027-03'] || 0]; };
+  const inTime = await feb('10', 9999), tooLate = await feb('11', 9999);
+  const plain = await feb('10');
+  check('A DOCUMENT OF THE FIRST TEN DAYS COUNTS IN THE MONTH BEFORE, if short',
+        inTime[0] === plain[0] + 1 && inTime[1] === plain[1] - 1 &&
+        tooLate.join() === plain.join(),
+        [inTime, tooLate, plain].join(' | '));
+  check('  and in its own when the one before has enough',
+        (await feb('10', plain[0])).join() === plain.join() || !plain[0]);
+  await db.query('UPDATE learn SET updated = $2 WHERE file_id = $1',
+                 [OLD, (closed || '2020-01') + '-10 10:00+06']);
 
   const send = function (over, who) {
     return call('/api/learn/update', Object.assign({ id: OLD }, old, over),
@@ -391,11 +431,11 @@ async function main() {
         await inMonth(thisMonth) === freshWas + 1 &&
         (!closed || await inMonth(closed) === closedWas + 1),
         [await inMonth(closed), await inMonth(thisMonth)].join(' and '));
-  await send({ title: 'Trial manual, again ' + RUN });
+  await send({ title: 'TVL_EAS_SOP_Trial manual, again ' + RUN });
   doc = await docAt(OLD);
   check('  twice in a month is one document, with the title it has now',
         await inMonth(thisMonth) === freshWas + 1 &&
-        doc.title === 'Trial manual, again ' + RUN, doc.title);
+        doc.title === 'TVL_EAS_SOP_Trial manual, again ' + RUN, doc.title);
 
   const refused = [
     [await send({ title: '' }), /needs a title/],
@@ -411,8 +451,8 @@ async function main() {
 
   const soffice = require('./preview').converterInstalled();
   const docx = Buffer.from('{\\rtf1 Trial manual, second version.}' + ' '.repeat(2000));
-  await upload(NEW, 'Trial manual v2.rtf', docx, admin);
-  r = await send({ file: NEW, title: 'Trial manual v2 ' + RUN, module: 'SD' });
+  await upload(NEW, 'TVL_EAS_SOP_Trial manual v2.rtf', docx, admin);
+  r = await send({ file: NEW, module: 'SD' });
   doc = await docAt(NEW);
   check('WITH A NEW FILE IT IS THE SAME DOCUMENT, WITH THAT FILE',
         r.code === 200 && r.body.id === NEW && Boolean(doc) &&
@@ -423,7 +463,7 @@ async function main() {
                                'FROM learn WHERE file_id = $1', [OLD]))[0];
   check('  AND THE ONE IT HAD IS ON PREVIOUS VERSION, as it was',
         past.archived === true && past.archived_by === '20990001' &&
-        past.updated === null && past.title === 'Trial manual, again ' + RUN,
+        past.updated === null && past.title === 'TVL_EAS_SOP_Trial manual, again ' + RUN,
         JSON.stringify(past));
   check('  in every month it was counted in, and still once in each',
         await inMonth(thisMonth) === freshWas + 1 &&
@@ -463,7 +503,7 @@ async function main() {
   const back = await docAt(OLD);
   check('AN IMPORT DOES NOT BRING BACK ONE THAT WAS REPLACED',
         back.archived === true && back.today === null &&
-        (await docAt(NEW)).title === 'Trial manual v2 ' + RUN &&
+        (await docAt(NEW)).title === 'TVL_EAS_SOP_Trial manual v2' &&
         await inMonth(thisMonth) >= freshWas + 1 &&
         (!closed || await inMonth(closed) === closedWas + 1),
         JSON.stringify(back) + [await inMonth(closed),
